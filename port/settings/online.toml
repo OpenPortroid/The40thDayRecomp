@@ -1,0 +1,51 @@
+# ao40recomp - online co-op (Campaign -> Online Private / Public Co-op)
+#
+# Loaded at startup like hardware.toml; --flags on the command line override
+# these. Flat `key = value` only. Details: docs/online_coop.md.
+#
+# Online play goes one of three ways (ao2_net_mode):
+#
+# openportroid  The OpenPortroid server (openportroid.com): anyone on the internet,
+#               no VPN, no ports to open. The host is whoever starts the game
+#               in the menu (Private Co-op: the host invites). The game goes
+#               straight between the PCs when the routers let it (NAT
+#               punching), else through the server.
+# lan           LAN or a virtual network (Radmin VPN, ZeroTier, Tailscale...):
+#               the host sets ao2_coop_server = true (its game then runs the
+#               lobby server, TCP 18131, 18485, 13505 in), the partner sets
+#               ao2_coop_host = the host's address. Both: UDP 1000 both ways,
+#               UDP 18491 (players list, invites).
+# steam         lan's roles, and Steam on top while the Steam client runs
+#               (Spacewar, app 480; built only with the Steamworks SDK in
+#               steamworks/sdk): Steam friends and the players of this game's
+#               Steam lobbies get virtual addresses (127.64.0.0/10) and all
+#               traffic goes through Steam's relays, no VPN or open ports. A
+#               hosted game gets a Steam lobby; whoever enters it is invited
+#               and accepts by itself (src/steam_net.cpp). A draft: not tested.
+#
+# Both players need the same build of the game (co-op is a lockstep
+# simulation: both PCs must compute identical results). Allow ao40recomp.exe
+# when Windows Firewall asks (for all network types: a VPN adapter usually
+# counts as a public network).
+ao2_net_mode = "openportroid"
+
+# openportroid: the server and its UDP port.
+ao2_openportroid_server = "openportroid.com"
+ao2_openportroid_port = 18500
+
+# lan, host: true. Partner: false.
+ao2_coop_server = false
+
+# lan, partner: the host's IP address, e.g. "26.12.34.56". Host: leave empty.
+ao2_coop_host = ""
+
+# The name the other player sees (empty = this computer's name, max 15).
+net_gamertag = ""
+
+# Invites (Campaign -> Online Private Co-op): the lobby's "Invite Friend"
+# button opens the players window - everyone running the game on the LAN or
+# the same VPN is found automatically (UDP 18491). The invited player gets a
+# notice and accepts with F6; F8 opens the window at any time (invites, add a
+# player by address). Friends found only by address (over the internet without
+# a VPN): their IPs here, comma separated, e.g. "203.0.113.7, 26.1.2.3".
+ao2_friends = ""

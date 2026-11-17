@@ -1,0 +1,11 @@
+# 01_011: GPS_AL_reveal_main to the scene with the choice (E spares him: WalkAway; execute is V), on to the start of 01_012
+# The scene starts on the way, at about (629 5925), and holds the player there: the action's point is just past it.
+1059 6256 117
+820 6251 117
+809 6032 117
+710 6028 117
+640 5950 113
+629 5905 113
+629 5905 113 use Trigger_1 WalkAway
+680 5817 124
+753 5818 117

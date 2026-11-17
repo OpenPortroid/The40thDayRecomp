@@ -1,0 +1,31 @@
+# from 02_031 (-151 3084 -1700) to 02_032, GPS group emb_ToCrane, 83 from the goal
+# near: -53 3124 -1669 use TriggerVolume_25 OpenDoor
+# near: 49 2826 -1669 use TriggerVolume_26 OpenDoor
+# near: 49 2826 -1669 use TriggerVolume_26 OpenDoor
+# near: 49 2826 -1669 use TriggerVolume_26 OpenDoor
+# near: 386 3663 -1686 use Trigger_1 RiotShield_Detach
+# near: 471 3785 -1544 use Trigger_2 Use
+-151 3084 -1700
+-105 3128 -1687
+1 3123 -1697
+10 2822 -1695
+310 2834 -1697
+328 3718 -1697
+732 3718 -1697
+863 3680 -1696
+1322 3728 -1696
+1337 3841 -1696
+1275 3841 -1694
+1116 3840 -1617
+1033 3840 -1617
+1029 3907 -1617
+1072 3909 -1617
+1253 3911 -1547
+1321 3915 -1547
+1320 3722 -1547
+875 3721 -1547
+520 3722 -1547
+# the garage door takes two, the partner comes to the other trigger
+520 3722 -1547 use Trigger_9 Use
+415 3723 -1547
+441 3644 -1550

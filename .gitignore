@@ -1,0 +1,21 @@
+# Game files, builds and working folders stay out of git.
+*.iso
+*.xex
+/work/
+out/
+build.log
+*.log
+*.exe
+*.dll
+*.pdb
+*.dmp
+*.bin
+*.pkl
+*.png
+__pycache__/
+*.pyc
+/CLAUDE.md
+/sdk/
+/steamworks/
+*.hdr
+*.xexp

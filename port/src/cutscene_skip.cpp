@@ -1,0 +1,627 @@
+// cutscene_skip.cpp - Skip cutscenes and movies with Enter or Space.
+//
+// The game has two kinds of cutscenes, and the skip key ends whichever is
+// playing:
+//
+// - Full-screen Bink movies (the logos at startup, level intros). The movie
+//   player's tick sub_82BF3EA8 (rendering thread, r3 = player; Bink handle at
+//   +88: frame count +8, current frame +12) ends a movie that is not looping
+//   (+64 & 0x80) when the current frame reaches the frame count: it stops the
+//   player (sub_82BF1098), tells the world and returns 0. A skip makes the
+//   current frame the last one, so the movie ends on that path - exactly as
+//   if it had played through (the next movie of a playlist follows). Looping
+//   movies (the loading screen) are the game's own wait and are left alone.
+//   The startup logos (the movies of the player's playlist) end this way
+//   without a key (ao2_skip_startup_movies), every movie with
+//   ao2_auto_skip_cutscenes - which also sends CANCELMATINEE once a second
+//   while the player's controller is in cinematic mode
+//   (Controller.bCinematicMode).
+//
+// - In-engine cinematics (Kismet matinees, USeqAct_Interp). Unreal Engine 3
+//   ends them with the console command CANCELMATINEE (ULocalPlayer::Exec,
+//   sub_82BC9CB8, called through the local player's FExec at +60): while the
+//   player's controller is in cinematic mode every playing and skippable
+//   matinee (+312: 0x80000000 playing, 0x00200000 skippable) with the player
+//   in one of its groups jumps to its end, and the game info gets
+//   MatineeCancelled. The game never sends the command itself and most of
+//   its matinees are not marked skippable, so playing matinees are marked
+//   skippable for the duration of the command. It runs on the game thread,
+//   once a frame (game_thread.cpp).
+//
+// Online co-op is a lockstep simulation (coop.h). A movie is outside of it:
+// the player who skipped waits on a black screen until the partner's movie
+// ended, so the skip is passed on (coop_invite.h SendSkip) and the partner's
+// game ends its movie too - it takes the notice only from a game on the same
+// lockstep frame, i.e. its own partner. An in-engine cinematic is part of the
+// simulation, and ending it on one machine would desync the game: with a
+// partner connected the key leaves those alone.
+#include "cutscene_skip.h"
+
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <rex/cvar.h>
+#include <rex/ppc.h>
+#include <rex/runtime.h>
+#include <rex/ui/ui_event.h>
+#include <rex/ui/window.h>
+#include <rex/ui/window_listener.h>
+
+#include "coop.h"
+#include "coop_invite.h"
+#include "game_constants.h"
+#include "ue3_reflect.h"
+
+REXCVAR_DEFINE_BOOL(ao2_skip_cutscenes, true, "Input", "Enter or Space skips the playing cutscene or movie");
+REXCVAR_DEFINE_BOOL(ao2_skip_unskippable, true, "Input",
+                    "The skip key also ends in-engine cinematics the game itself does not let skip");
+
+REXCVAR_DEFINE_BOOL(ao2_skip_fires_events, true, "Input",
+                    "A skipped in-engine cinematic still fires the events it would have fired up to its end (level "
+                    "streaming, mesh swaps)");
+
+REXCVAR_DEFINE_BOOL(ao2_skip_startup_movies, true, "Input", "The startup logo movies are skipped without a key");
+REXCVAR_DEFINE_BOOL(ao2_auto_skip_cutscenes, false, "Input",
+                    "Every cutscene is skipped without a key: full-screen movies and, in single player, in-engine "
+                    "cinematics");
+
+namespace
+{
+  using clock = std::chrono::steady_clock;
+
+  // A press nobody acted on within this time is dropped (not in a cutscene).
+  constexpr auto kRequestLifetime = std::chrono::milliseconds(500);
+  // The game thread leaves the request to the movie player while that ticked
+  // a movie this recently.
+  constexpr auto kMovieActive = std::chrono::milliseconds(250);
+  // The partner's skip waits this long for this game's movie (it may still be
+  // loading the level), and counts for a game this many lockstep frames apart.
+  constexpr auto kRemoteLifetime = std::chrono::seconds(20);
+  constexpr uint32_t kRemoteFrames = 600;
+
+  // Movie player.
+  constexpr uint32_t kMovieLooping = 0x80; // player +64
+  constexpr uint32_t kMovieMinFrame = 8;   // Bink frame from which a movie may be ended
+  constexpr uint32_t kMovieInLevelFrames = 300;
+
+  // Matinees.
+  constexpr uint32_t kObjects = 0x83780308;          // GObjObjects (data, count)
+  constexpr uint32_t kInterpClass = 0x837B9804;      // cached USeqAct_Interp::StaticClass()
+  constexpr uint32_t kInterpIterator = 0x82A28CE8;   // TObjectIterator<USeqAct_Interp>(r3 = iterator): fills the cache
+  constexpr uint32_t kLocalPlayerExec = 0x82BC9CB8;  // (FExec* = local player + 60, command, output device)
+  constexpr uint32_t kInterpFlags = 312;
+  constexpr uint32_t kInterpPlaying = 0x80000000;
+  constexpr uint32_t kInterpSkippable = 0x00200000;
+
+  std::atomic<int64_t> g_request{0};      // clock ticks of the last press, 0 = none
+  std::atomic<int64_t> g_remote{0};       // clock ticks of the partner's skip, 0 = none
+  std::atomic<int64_t> g_movie_ticked{0}; // clock ticks of the last tick of a playing movie
+  std::atomic<int64_t> g_movie_playing{0}; // the same, movies that end by themselves only
+  std::atomic<bool> g_story_matinee{false};
+  // Any matinee plays (GameThreadTick's check, every 250 ms).
+  std::atomic<bool> g_any_matinee{false};
+  std::atomic<int64_t> g_story_started{0}; // clock ticks of the last story matinee's start
+  // Longer than a scene: the level's background matinees, which play on from its start.
+  constexpr auto kStoryMatineeTime = std::chrono::seconds(60);
+  rex::ui::Window *g_window = nullptr;
+
+  // One file for every instantiation of Logf.
+  FILE *LogFile()
+  {
+    static FILE *f = std::fopen("cutscene_skip.log", "w");
+    return f;
+  }
+
+  template <typename... Args>
+  void Logf(const char *format, Args... args)
+  {
+    FILE *f = LogFile();
+    if (f)
+    {
+      std::fprintf(f, format, args...);
+      std::fflush(f);
+    }
+  }
+
+  uint32_t LoadU32(const uint8_t *base, uint32_t addr)
+  {
+    uint32_t v;
+    std::memcpy(&v, base + addr, 4);
+    return std::byteswap(v);
+  }
+  void StoreU32(uint8_t *base, uint32_t addr, uint32_t value)
+  {
+    value = std::byteswap(value);
+    std::memcpy(base + addr, &value, 4);
+  }
+
+  int64_t Now()
+  {
+    return clock::now().time_since_epoch().count();
+  }
+  bool Within(int64_t ticks, clock::duration time)
+  {
+    return ticks && clock::duration(Now() - ticks) <= time;
+  }
+
+  // Takes the pending request; false when there is none (or it is stale).
+  bool TakeRequest()
+  {
+    int64_t request = g_request.exchange(0, std::memory_order_relaxed);
+    return request && REXCVAR_GET(ao2_skip_cutscenes) && Within(request, kRequestLifetime);
+  }
+
+  // The partner's skip (movies only).
+  bool TakeRemote()
+  {
+    int64_t request = g_remote.exchange(0, std::memory_order_relaxed);
+    return request && REXCVAR_GET(ao2_skip_cutscenes) && Within(request, kRemoteLifetime);
+  }
+
+  // Calls a guest function (r3..r5) on this thread; the context is restored
+  // afterwards. The callee gets its own stack below `stack_top`.
+  uint32_t CallGuest(PPCContext &ctx, uint8_t *base, uint32_t fn, uint32_t stack_top, uint64_t r3, uint64_t r4 = 0,
+                     uint64_t r5 = 0)
+  {
+    PPCContext saved = ctx;
+    ctx.r1.u64 = stack_top;
+    ctx.r3.u64 = r3;
+    ctx.r4.u64 = r4;
+    ctx.r5.u64 = r5;
+    rex::runtime::ResolveIndirectFunction(fn)(ctx, base);
+    uint32_t result = ctx.r3.u32;
+    ctx = saved;
+    return result;
+  }
+
+  // The first local player's controller if it has a pawn (GEngine +820: the
+  // players; +64 controller; +528 pawn), else 0.
+  uint32_t PlayingController(const uint8_t *base)
+  {
+    uint32_t engine = LoadU32(base, 0x837B7DF4);
+    uint32_t players = engine ? LoadU32(base, engine + 820) : 0;
+    uint32_t player = players && int32_t(LoadU32(base, engine + 824)) > 0 ? LoadU32(base, players) : 0;
+    uint32_t controller = player ? LoadU32(base, player + 64) : 0;
+    return ao2::ue3::IsLive(base, controller) && LoadU32(base, controller + 528) ? controller : 0;
+  }
+
+  // Whether the movie the player shows may be ended now (rendering thread).
+  // A level intro covers the loading of its level, and ended before the level
+  // was there the game crashed (the movie's textures freed twice) or never
+  // finished loading. The playlist's logos may end once they play. Any other
+  // movie may end when a player that was not there at its start has spawned
+  // (the level it covered is loaded), or - a movie inside a level - after
+  // kMovieInLevelFrames.
+  bool MovieMayEnd(const uint8_t *base, uint32_t player, uint32_t frame)
+  {
+    static uint32_t movie = 0, controller_at_start = 0;
+    uint32_t bink = LoadU32(base, player + 88);
+    if (bink != movie || frame <= 1)
+    {
+      movie = bink;
+      controller_at_start = PlayingController(base);
+    }
+    if (frame < kMovieMinFrame)
+    {
+      return false;
+    }
+    if (int32_t(LoadU32(base, player + 152)) != -1)
+    {
+      return true;
+    }
+    uint32_t now = PlayingController(base);
+    return now && (now != controller_at_start || frame >= kMovieInLevelFrames);
+  }
+
+  class KeyListener : public rex::ui::WindowInputListener
+  {
+  public:
+    void OnKeyDown(rex::ui::KeyEvent &e) override
+    {
+      auto key = e.virtual_key();
+      if ((key == rex::ui::VirtualKey::kReturn || key == rex::ui::VirtualKey::kSpace) && !e.prev_state() &&
+          g_window && g_window->HasFocus())
+      {
+        ao2::skip::Request();
+      }
+    }
+  };
+
+  KeyListener g_listener;
+
+  bool InImage(uint32_t addr)
+  {
+    return addr >= GameConstants::kImageBase && addr < GameConstants::kImageEnd - 64;
+  }
+
+  bool IsA(const uint8_t *base, uint32_t object, uint32_t cls)
+  {
+    // UObject::Class at +52, UStruct::SuperField at +60.
+    uint32_t c = LoadU32(base, object + 52);
+    for (int depth = 0; c && depth < 32; ++depth, c = LoadU32(base, c + 60))
+    {
+      if (c == cls)
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The local player with a controller: the object whose FExec (+60) has
+  // ULocalPlayer::Exec in its vtable.
+  uint32_t FindLocalPlayer(const uint8_t *base)
+  {
+    static uint32_t exec_vtable = 0; // found once: the same for every local player
+    uint32_t objects = LoadU32(base, kObjects);
+    uint32_t count = LoadU32(base, kObjects + 4);
+    for (uint32_t i = 0; objects && i < count; ++i)
+    {
+      uint32_t object = LoadU32(base, objects + i * 4);
+      if (!object)
+      {
+        continue;
+      }
+      uint32_t vtable = LoadU32(base, object + 60);
+      if (exec_vtable ? vtable != exec_vtable : !InImage(vtable))
+      {
+        continue;
+      }
+      if (!exec_vtable)
+      {
+        bool found = false;
+        for (uint32_t slot = 0; slot < 4 && !found; ++slot)
+        {
+          found = LoadU32(base, vtable + slot * 4) == kLocalPlayerExec;
+        }
+        if (!found)
+        {
+          continue;
+        }
+        exec_vtable = vtable;
+      }
+      if (LoadU32(base, object + 64)) // the player's controller (the class default object has none)
+      {
+        return object;
+      }
+    }
+    return 0;
+  }
+
+  // Ends the playing in-engine cinematic. Game thread.
+  void SkipMatinee(PPCContext &ctx, uint8_t *base)
+  {
+    if (ao2::coop::InNetworkGame(base))
+    {
+      Logf("matinee: left alone in a network game\n");
+      return;
+    }
+    // Below the caller's frame and its red zone; scratch memory goes between
+    // this and the caller's stack pointer.
+    uint32_t top = (ctx.r1.u32 - 1024) & ~15u;
+    uint32_t cls = LoadU32(base, kInterpClass);
+    if (!cls)
+    {
+      CallGuest(ctx, base, kInterpIterator, top, top + 768);
+      cls = LoadU32(base, kInterpClass);
+    }
+    uint32_t objects = LoadU32(base, kObjects);
+    uint32_t count = LoadU32(base, kObjects + 4);
+
+    // Mark the playing matinees skippable for the command.
+    std::vector<uint32_t> marked;
+    uint32_t playing = 0;
+    for (uint32_t i = 0; cls && objects && i < count; ++i)
+    {
+      uint32_t object = LoadU32(base, objects + i * 4);
+      if (!object || !IsA(base, object, cls))
+      {
+        continue;
+      }
+      uint32_t flags = LoadU32(base, object + kInterpFlags);
+      if (!(flags & kInterpPlaying))
+      {
+        continue;
+      }
+      ++playing;
+      if (!(flags & kInterpSkippable) && REXCVAR_GET(ao2_skip_unskippable))
+      {
+        StoreU32(base, object + kInterpFlags, flags | kInterpSkippable);
+        marked.push_back(object);
+      }
+    }
+    if (!playing)
+    {
+      Logf("matinee: none playing\n");
+      return;
+    }
+    // The jump to the end leaves out the event keys of the matinee's event
+    // tracks (InterpTrackEvent) between here and its end unless a track has
+    // bFireEventsWhenJumpingForwards, and no track of the game has it. Those
+    // events drive the level's Kismet: streaming the next part of the level
+    // in and the old one out (01_00 JB_gear: Str_Unload_Streets1,
+    // Str_Load_Streets3), swapping and unhiding meshes, ... Without them the
+    // level after the cutscene misses whole parts. So the tracks fire their
+    // events on the jump, as if the matinee had played through.
+    std::vector<uint32_t> firing;
+    int32_t jump_offset = -1;
+    uint32_t jump_mask = 0;
+    uint32_t event_cls = ao2::ue3::FindClass(base, "InterpTrackEvent");
+    if (REXCVAR_GET(ao2_skip_fires_events) && event_cls &&
+        ao2::ue3::BoolProperty(base, "InterpTrackEvent", "bFireEventsWhenJumpingForwards", jump_offset, jump_mask))
+    {
+      for (uint32_t i = 0; objects && i < count; ++i)
+      {
+        uint32_t object = LoadU32(base, objects + i * 4);
+        if (!object || !IsA(base, object, event_cls))
+        {
+          continue;
+        }
+        uint32_t flags = LoadU32(base, object + jump_offset);
+        if (!(flags & jump_mask))
+        {
+          StoreU32(base, object + jump_offset, flags | jump_mask);
+          firing.push_back(object);
+        }
+      }
+    }
+    uint32_t local_player = FindLocalPlayer(base);
+    uint32_t handled = 0;
+    if (local_player)
+    {
+      // The command text (TCHAR is char in this build) in scratch memory
+      // above the callee's stack.
+      static const char kCommand[] = "CANCELMATINEE";
+      uint32_t text = top + 512;
+      std::memcpy(base + text, kCommand, sizeof(kCommand));
+      handled = CallGuest(ctx, base, kLocalPlayerExec, top, local_player + 60, text, 0);
+    }
+    for (uint32_t object : marked)
+    {
+      StoreU32(base, object + kInterpFlags, LoadU32(base, object + kInterpFlags) & ~kInterpSkippable);
+    }
+    for (uint32_t object : firing)
+    {
+      StoreU32(base, object + jump_offset, LoadU32(base, object + jump_offset) & ~jump_mask);
+    }
+    uint32_t still_playing = 0;
+    for (uint32_t i = 0; cls && objects && i < count; ++i)
+    {
+      uint32_t object = LoadU32(base, objects + i * 4);
+      if (object && IsA(base, object, cls) && (LoadU32(base, object + kInterpFlags) & kInterpPlaying))
+      {
+        ++still_playing;
+      }
+    }
+    Logf("matinee: local player=%08X controller=%08X playing=%u (marked skippable %zu, event tracks %zu) exec=%u -> still playing %u\n",
+         local_player, local_player ? LoadU32(base, local_player + 64) : 0, playing, marked.size(), firing.size(), handled,
+         still_playing);
+  }
+} // namespace
+
+namespace ao2::skip
+{
+  void Attach(rex::ui::Window *window)
+  {
+    if (!window || g_window)
+    {
+      return;
+    }
+    g_window = window;
+    // Above the input drivers (0), below the ImGui overlays (64).
+    window->AddInputListener(&g_listener, 33);
+  }
+
+  void Request()
+  {
+    g_request.store(Now(), std::memory_order_relaxed);
+  }
+
+  void RemoteRequest(uint32_t frame)
+  {
+    auto *runtime = rex::Runtime::instance();
+    const uint8_t *base = runtime ? runtime->virtual_membase() : nullptr;
+    if (!base || !ao2::coop::InNetworkGame(base))
+    {
+      return;
+    }
+    uint32_t mine = ao2::coop::SyncFrame(base);
+    uint32_t apart = mine > frame ? mine - frame : frame - mine;
+    Logf("movie: a player skipped on frame %u, this game is on %u%s\n", frame, mine,
+         apart <= kRemoteFrames ? "" : " (not the partner)");
+    if (apart <= kRemoteFrames)
+    {
+      g_remote.store(Now(), std::memory_order_relaxed);
+    }
+  }
+} // namespace ao2::skip
+
+// Movie player tick (rendering thread): r3 = player; returns 0 when the
+// movie ended.
+extern "C" REX_FUNC(__imp__sub_82BF3EA8);
+extern "C" REX_FUNC(sub_82BF3EA8)
+{
+  uint32_t player = ctx.r3.u32;
+  uint32_t bink = player ? LoadU32(base, player + 88) : 0;
+  if (bink)
+  {
+    g_movie_ticked.store(Now(), std::memory_order_relaxed);
+    bool looping = (LoadU32(base, player + 64) & kMovieLooping) != 0;
+    if (!looping)
+    {
+      g_movie_playing.store(Now(), std::memory_order_relaxed);
+    }
+    // Automatic: the startup logos (the player's playlist), or every movie.
+    bool automatic = !looping && LoadU32(base, bink + 12) < LoadU32(base, bink + 8) &&
+                     (REXCVAR_GET(ao2_auto_skip_cutscenes) ||
+                      (REXCVAR_GET(ao2_skip_startup_movies) && int32_t(LoadU32(base, player + 152)) != -1));
+    bool started = MovieMayEnd(base, player, LoadU32(base, bink + 12));
+    bool local = started && (TakeRequest() || automatic);
+    // The partner's skip stays for the movie that is not the loading screen.
+    bool remote = !local && !looping && g_remote.load(std::memory_order_relaxed) && TakeRemote();
+    if (local || remote)
+    {
+      uint32_t frame = LoadU32(base, bink + 12);
+      uint32_t frames = LoadU32(base, bink + 8);
+      Logf("movie: player=%08X frame %u/%u index %d/%d%s%s\n", player, frame, frames,
+           int32_t(LoadU32(base, player + 152)), int32_t(LoadU32(base, player + 144)),
+           looping ? " looping: left alone" : " -> ended", remote ? " (the partner skipped)" : "");
+      if (!looping && frame < frames)
+      {
+        StoreU32(base, bink + 8, frame);
+        if (local && ao2::coop::InNetworkGame(base))
+        {
+          ao2::invite::SendSkip(ao2::coop::SyncFrame(base));
+        }
+      }
+    }
+  }
+  __imp__sub_82BF3EA8(ctx, base);
+}
+
+namespace ao2::skip
+{
+  // The local player's controller is in cinematic mode (an in-engine
+  // cinematic plays).
+  bool InCinematicMode(uint8_t *base)
+  {
+    uint32_t player = FindLocalPlayer(base);
+    uint32_t controller = player ? LoadU32(base, player + 64) : 0;
+    int32_t offset = -1;
+    uint32_t mask = 0;
+    return ao2::ue3::IsLive(base, controller) &&
+           ao2::ue3::BoolProperty(base, "Controller", "bCinematicMode", offset, mask) &&
+           (LoadU32(base, controller + uint32_t(offset)) & mask);
+  }
+
+  // The object in GObjObjects slot `slot` if it is a playing matinee, else 0.
+  // While a level loads or unloads, objects in the list may sit in freed
+  // memory: a fault reading one is a no.
+  uint32_t PlayingMatineeAt(const uint8_t *base, uint32_t slot, uint32_t cls)
+  {
+    __try
+    {
+      uint32_t object = LoadU32(base, slot);
+      return object && IsA(base, object, cls) && (LoadU32(base, object + kInterpFlags) & kInterpPlaying) ? object
+                                                                                                         : 0;
+    }
+    __except (1 /* EXCEPTION_EXECUTE_HANDLER */)
+    {
+      return 0;
+    }
+  }
+
+  // Matinees (USeqAct_Interp) playing now. Only reads game memory: it runs
+  // a few times a second, also while a level loads (calling the game's
+  // iterator then crashed the game).
+  std::vector<uint32_t> PlayingMatinees(uint8_t *base)
+  {
+    uint32_t cls = LoadU32(base, kInterpClass);
+    if (!cls)
+    {
+      cls = ao2::ue3::FindClass(base, "SeqAct_Interp");
+    }
+    uint32_t objects = LoadU32(base, kObjects);
+    uint32_t count = LoadU32(base, kObjects + 4);
+    std::vector<uint32_t> playing;
+    for (uint32_t i = 0; cls && objects && i < count; ++i)
+    {
+      if (uint32_t object = PlayingMatineeAt(base, objects + i * 4, cls))
+      {
+        playing.push_back(object);
+      }
+    }
+    return playing;
+  }
+
+  // "Name (in Outer)" of a matinee for the log.
+  std::string MatineeName(const uint8_t *base, uint32_t object)
+  {
+    uint32_t outer = LoadU32(base, object + 40);
+    return ao2::ue3::ObjectName(base, object) + " (in " + (outer ? ao2::ue3::ObjectName(base, outer) : "?") + ")";
+  }
+
+  void GameThreadTick(PPCContext &ctx, uint8_t *base)
+  {
+    // Cutscene state changes in the log: test scripts stop recording at the
+    // end of a cutscene (record.py / blinkcatch.py --until-cutscene-end).
+    // The names are taken at the start: an ended matinee's level may be gone.
+    static clock::time_point next_check{};
+    static std::vector<std::pair<uint32_t, std::string>> matinees;
+    {
+      uint32_t cls = LoadU32(base, kInterpClass);
+      if (!cls)
+      {
+        cls = ao2::ue3::FindClass(base, "SeqAct_Interp");
+      }
+      uint32_t objects = LoadU32(base, kObjects);
+      uint32_t count = LoadU32(base, kObjects + 4);
+        {
+        next_check = clock::now() + std::chrono::milliseconds(250);
+      for (uint32_t m : now_matinees)
+      {
+        if (std::find_if(matinees.begin(), matinees.end(), [&](const auto &e) { return e.first == m; }) ==
+            matinees.end())
+        {
+          matinees.emplace_back(m, MatineeName(base, m));
+          Logf("cinematic: matinee start %08X %s\n", m, matinees.back().second.c_str());
+          if (matinees.back().second.ends_with("(in Main_Sequence)"))
+          {
+            g_story_started.store(Now(), std::memory_order_relaxed);
+          }
+        }
+      }
+      std::erase_if(matinees, [&](const auto &e) {
+        if (std::find(now_matinees.begin(), now_matinees.end(), e.first) != now_matinees.end())
+        {
+          return false;
+        }
+        Logf("cinematic: matinee end %08X %s\n", e.first, e.second.c_str());
+        return true;
+      });
+      g_any_matinee.store(!matinees.empty(), std::memory_order_relaxed);
+      g_story_matinee.store(std::any_of(matinees.begin(), matinees.end(), [](const auto &e) {
+                              return e.second.ends_with("(in Main_Sequence)");
+                            }),
+                            std::memory_order_relaxed);
+    }
+    if (g_request.load(std::memory_order_relaxed) &&
+        !Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive) && TakeRequest())
+    {
+      SkipMatinee(ctx, base);
+      return;
+    }
+    static clock::time_point next_auto{};
+    if (!REXCVAR_GET(ao2_auto_skip_cutscenes) || ao2::coop::InNetworkGame(base) || clock::now() < next_auto)
+    {
+      return;
+    }
+    next_auto = clock::now() + std::chrono::seconds(1);
+    if (InCinematicMode(base))
+    {
+      SkipMatinee(ctx, base);
+    }
+  }
+
+  bool MoviePlaying()
+  {
+    return Within(g_movie_playing.load(std::memory_order_relaxed), kMovieActive);
+  }
+
+  bool MatineePlaying()
+  {
+    return g_any_matinee.load(std::memory_order_relaxed);
+  }
+
+  bool StoryMatineePlaying()
+  {
+    return g_story_matinee.load(std::memory_order_relaxed) &&
+           Within(g_story_started.load(std::memory_order_relaxed), kStoryMatineeTime);
+  }
+} // namespace ao2::skip

@@ -1,0 +1,40 @@
+# ao40recomp - hardware / rendering settings
+#
+# Loaded automatically at startup (see OnConfigurePaths in
+# src/ao40recomp_app.h). --flag on the command line and REX_* environment
+# variables always override values from this file.
+#
+# Flat key = value only
+
+gpu_plugin = "xenos"
+graphics_backend = "any"
+host_present_from_non_ui_thread	= true
+
+window_width = 1280
+window_height = 720
+fullscreen = false
+monitor = 0
+
+d3d12_adapter = -1
+headless = false
+
+# trace, debug, info, warn, error
+log_level = "info"
+
+# Native D3D12 renderer (on) or the SDK's Xenos emulation plugin (off).
+ao2_native_gpu = "on"
+ao2_native_gpu_resolution_scale = 1.0
+
+# Log files: the runtime log (logs/ao40recomp_NNN.log) and the port's own
+# *.log (native_gpu.log, ...). false = none at all.
+log_to_files = true
+
+# Frame rate: the game's limiter runs at ao2_fps_target instead of the
+# console's 30 (false = the original 30 FPS).
+ao2_fps_unlock = true
+ao2_fps_target = 120
+
+# The simulation steps at ao2_sim_hz, the frames in between only draw
+# (single player; no interpolation yet).
+ao2_decouple = true
+ao2_sim_hz = 60

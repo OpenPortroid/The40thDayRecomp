@@ -1,0 +1,25 @@
+# Mid-asm hooks for Army of Two: The 40th Day (454108D8). Code bytes are
+# compiled into C++ by codegen, so patching instructions in guest memory at
+# runtime has no effect; these hooks run the logic instead.
+# Implementations: src/midasm_hooks.cpp.
+
+# Frame limiter (sub_8276EB90, the same code as the first game's): the
+# `lfs f0,3268(r11)` loads K, and the limiter waits until (K / f1) -
+# elapsed(f30) has passed (f1 from a virtual call: the engine's frame rate).
+# The hook sets K = f1 / target so the frame time is at least 1 / target.
+# Never no wait at all (the first game hung on its loading screen with zero
+# frame times).
+[[midasm_hook]]
+address = 0x8276EC90
+name = "AO2FrameLimiterHook"
+registers = ["f0", "f1", "f30"]
+after_instruction = true
+
+# D3D presentation interval (sub_82EC0F30, the swap's VdSwap parameters): the
+# device's D3DPRESENT_INTERVAL ([dev+13596]) TWO -> `li r11,2` = a frame every
+# other vblank (30 FPS). The hook picks the interval for the unlocked rate.
+[[midasm_hook]]
+address = 0x82EC1014
+name = "AO2PresentIntervalHook"
+registers = ["r11"]
+after_instruction = true

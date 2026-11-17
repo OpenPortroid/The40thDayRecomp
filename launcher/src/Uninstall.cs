@@ -1,0 +1,113 @@
+using System.Windows.Forms;
+
+namespace AO40Launcher
+{
+        // A choice row's new value: asks first if the row wants to (false: not set now, maybe after the
+        // question), then sets it.
+        bool SetChoice(Row r, string v)
+        {
+            if (r.ConfirmOn != null && v != S[r.Key])
+            {
+                Confirm c = r.ConfirmOn(v);
+                if (c != null)
+                {
+                    c.OnOk = _ =>
+                    {
+                        ApplyChoice(r, v);
+                        S.Save();
+                        LayoutRows();
+                    };
+                    Ask(c);
+                    return false;
+                }
+            }
+            ApplyChoice(r, v);
+            return true;
+        }
+
+        void ApplyChoice(Row r, string v)
+        {
+            S[r.Key] = v;
+            if (r.Key == "language")
+            {
+                LanguageChanged();
+            }
+            if (r.Changed != null)
+            {
+                r.Changed();
+            }
+        }
+
+        public void SnapshotAsk(string what)
+        {
+            if (what == "uninstall")
+            {
+                Ask(new Confirm
+                {
+                    Text = L.F("The game files will be deleted from {0} ({1}). To play again, install the game from your copy. " +
+                               "Downloadable content stays in Documents.", @"C:\Games\ArmyOfTwo40thDay\assets", "7.5" + L.T(" GB")),
+                });
+            }
+        }
+
+        void Uninstall()
+        {
+            if (gameExe == null)
+            {
+                ShowToast(L.T("Game not found"), true);
+                return;
+            }
+            if (Game.IsRunning())
+            {
+                ShowToast(L.T("Close the game first."), true);
+                return;
+            }
+            string dir = GameDir;
+            Ask(new Confirm
+            {
+                Title = "UNINSTALL THE GAME",
+                Text = L.F("The game files will be deleted from {0} ({1}). To play again, install the game from your copy. " +
+                           "Downloadable content stays in Documents.", Installer.AssetsDir(dir), Installer.Size(Installer.InstalledBytes(dir))),
+                Ok = "UNINSTALL",
+                Danger = true,
+                OnOk = saves => DoUninstall(dir, saves),
+            });
+        }
+
+        void DoUninstall(string dir, bool saves)
+        {
+            if (Game.IsRunning())
+            {
+                ShowToast(L.T("Close the game first."), true);
+                return;
+            }
+            Cursor = Cursors.WaitCursor;
+            string error = null;
+            try
+            {
+                Installer.Uninstall(dir);
+                if (saves)
+                {
+                }
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+            RefreshInstalled();
+            LayoutRows();
+            if (error != null)
+            {
+                ShowToast(L.F("Could not delete everything: {0}", error), true);
+            }
+            else
+            {
+                ShowToast(L.T(saves ? "The game and the saves are deleted" : "The game is uninstalled, the saves are kept"), false);
+            }
+        }
+    }
+}

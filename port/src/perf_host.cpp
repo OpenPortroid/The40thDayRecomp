@@ -1,0 +1,369 @@
+// perf_host.cpp - The port's own ImGui layers over the picture.
+//
+// Native renderer only: each layer is an ImGuiDrawer of our own that records
+// into one of the renderer's overlay layers (gpu/native/overlay.h); each
+// present asks for the next ImGui frame on the UI thread.
+//
+//   drawer that is no input listener (it would capture the mouse on clicks),
+//   so they take no input. F2 (ao2_fps_overlay_key) switches off / FPS /
+//   detailed.
+// - Port windows (OpenWindow; the players window of coop_invite.cpp, the F1
+//   debug menu of debug_menu.cpp): a
+//   drawer with input. While one is open the game gets no input: the input
+//   system's active callback is false (pads and keyboard are neutral, and the
+//   keyboard/mouse driver releases the mouse, so the cursor works in the
+//   window), and a listener under ImGui's keeps key presses and mouse
+//   movement from the cutscene skip listener. Key releases still pass, so no
+//
+// In the first game's port this lives in debug_menu.cpp, next to the debug
+// menu; here the menu (debug_menu.cpp) is one of the port windows.
+#include "perf_host.h"
+
+#include <atomic>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+
+#include <imgui.h>
+
+#include <rex/cvar.h>
+#include <rex/input/input_system.h>
+#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/imgui_drawer.h>
+#include <rex/ui/keybinds.h>
+#include <rex/ui/presenter.h>
+#include <rex/ui/window.h>
+#include <rex/ui/window_listener.h>
+#include <rex/ui/windowed_app_context.h>
+
+#include "coop_invite.h"
+#include "debug_menu.h"
+#include "gpu/native/overlay.h"
+#include "perf_overlay.h"
+#include "ui_theme.h"
+
+REXCVAR_DECLARE(std::string, ao2_players_key);
+REXCVAR_DECLARE(std::string, ao2_invite_accept_key);
+REXCVAR_DECLARE(std::string, ao2_debug_menu_key);
+
+REXCVAR_DEFINE_STRING(ao2_fps_overlay_key, "F2", "GPU",
+                      "Key that switches the frame rate overlay (off, FPS, detailed); empty = none");
+
+namespace
+{
+  rex::ui::Window *g_window = nullptr;
+  // The frame rate overlay's and the notice's layer.
+  std::unique_ptr<rex::ui::ImmediateDrawer> g_immediate;
+  std::unique_ptr<rex::ui::ImGuiDrawer> g_drawer;
+  std::unique_ptr<rex::ui::ImGuiDialog> g_dialog; // UI thread
+  // The port windows' layer.
+  std::unique_ptr<rex::ui::ImmediateDrawer> g_menu_immediate;
+  std::unique_ptr<rex::ui::ImGuiDrawer> g_menu_drawer;
+  // UI frames are wanted / one is queued to the UI thread.
+  std::atomic<bool> g_frames_wanted{false}, g_frame_queued{false};
+  // Open port windows (modal) and the notice.
+  std::atomic<int> g_modal{0};
+  std::mutex g_notice_mutex;
+  std::function<bool()> g_notice; // under g_notice_mutex
+
+  // The game gets no input: a port window is open.
+  bool Blocking()
+  {
+    return g_modal.load(std::memory_order_relaxed) > 0;
+  }
+
+  void DrawNotice()
+    {
+      std::function<bool()> draw;
+      {
+        std::lock_guard lock(g_notice_mutex);
+      }
+      if (draw && !draw())
+      {
+        std::lock_guard lock(g_notice_mutex);
+    }
+  }
+
+  class PerfDialog final : public rex::ui::ImGuiDialog
+  {
+  public:
+    explicit PerfDialog(rex::ui::ImGuiDrawer *drawer) : ImGuiDialog(drawer) {}
+
+  protected:
+    void OnDraw(ImGuiIO &) override
+    {
+      if (ao2::perf::GetMode() != ao2::perf::kOff)
+      {
+        ao2::perf::Draw();
+      }
+      DrawNotice();
+    }
+  };
+
+  // A port window (OpenWindow).
+  class PortWindow;
+  std::map<std::string, PortWindow *> g_windows; // UI thread
+
+  class PortWindow final : public rex::ui::ImGuiDialog
+  {
+  public:
+    PortWindow(rex::ui::ImGuiDrawer *drawer, std::string id, std::function<bool()> draw, bool own_escape)
+        : ImGuiDialog(drawer), id_(std::move(id)), draw_(std::move(draw)), own_escape_(own_escape)
+    {
+      ++g_modal;
+    }
+    ~PortWindow() override
+    {
+      Forget();
+    }
+
+  protected:
+    void OnDraw(ImGuiIO &) override
+    {
+      if (!draw_() || (!own_escape_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
+      {
+        Close();
+      }
+    }
+    void OnClose() override { Forget(); }
+
+  private:
+    void Forget()
+    {
+      if (forgotten_)
+      {
+        return;
+      }
+      forgotten_ = true;
+      auto it = g_windows.find(id_);
+      if (it != g_windows.end() && it->second == this)
+      {
+        g_windows.erase(it);
+      }
+    }
+
+    std::string id_;
+    std::function<bool()> draw_;
+    bool own_escape_;
+    bool forgotten_ = false;
+  };
+
+  // UI thread: the overlay's dialog exists while the overlay or a notice is on.
+  void SyncPerfDialog()
+  {
+    if (on && !g_dialog)
+    {
+      g_dialog = std::make_unique<PerfDialog>(g_drawer.get());
+      // Its first dialog made the drawer an input listener.
+      g_window->RemoveInputListener(g_drawer.get());
+    }
+    else if (!on && g_dialog)
+    {
+      g_dialog.reset();
+      ao2::gpu::overlay::Clear(ao2::gpu::overlay::kPerfLayer);
+    }
+  }
+
+  // UI thread: the next ImGui frame of each layer.
+  void DrawFrame()
+  {
+    g_frame_queued = false;
+    SyncPerfDialog();
+    rex::ui::AppUIDrawContext context(g_window->GetActualPhysicalWidth(), g_window->GetActualPhysicalHeight());
+    if (g_dialog)
+    {
+      g_drawer->Draw(context);
+    }
+    if (g_menu_drawer->HasDialogs())
+    {
+      g_menu_drawer->Draw(context);
+    }
+    if (!g_menu_drawer->HasDialogs())
+    {
+      ao2::gpu::overlay::Clear(ao2::gpu::overlay::kMenuLayer);
+    }
+    g_frames_wanted = g_dialog || g_menu_drawer->HasDialogs() || g_notice_on;
+  }
+
+  // At each present (GPU thread).
+  void RequestFrame()
+  {
+    bool wanted = g_frames_wanted.load(std::memory_order_relaxed) || ao2::perf::GetMode() != ao2::perf::kOff ||
+    if (!wanted || g_frame_queued.exchange(true))
+    {
+      return;
+    }
+    if (!g_window->app_context().CallInUIThreadDeferred(DrawFrame))
+    {
+      g_frame_queued = false;
+    }
+  }
+
+  // Above ImGui (64): the debug menu's key, the frame rate overlay's and the
+  // invite keys.
+  class KeyListener final : public rex::ui::WindowInputListener
+  {
+  public:
+    void OnKeyDown(rex::ui::KeyEvent &e) override
+    {
+      if (IsKey(e, REXCVAR_GET(ao2_debug_menu_key)))
+      {
+        e.set_handled(true);
+        if (!e.prev_state())
+        {
+          ao2::debug::Toggle();
+        }
+      }
+      else if (IsKey(e, REXCVAR_GET(ao2_fps_overlay_key)))
+      {
+        e.set_handled(true);
+        if (!e.prev_state())
+        {
+          ao2::perf::CycleMode();
+        }
+      }
+      else if (IsKey(e, REXCVAR_GET(ao2_players_key)))
+      {
+        e.set_handled(true);
+        if (!e.prev_state())
+        {
+          ao2::invite::TogglePlayers();
+        }
+      }
+      else if (IsKey(e, REXCVAR_GET(ao2_invite_accept_key)) && ao2::invite::HasPendingInvite())
+      {
+        e.set_handled(true);
+        if (!e.prev_state())
+        {
+          ao2::invite::AcceptPendingInvite();
+        }
+      }
+    }
+
+  private:
+    static bool IsKey(const rex::ui::KeyEvent &e, const std::string &key)
+    {
+      return !key.empty() && e.virtual_key() == rex::ui::ParseVirtualKey(key);
+    }
+  };
+
+  // Under ImGui (64), above the cutscene skip (33) and the input drivers (0):
+  // nothing but key releases gets past an open window.
+  class InputBlocker final : public rex::ui::WindowInputListener
+  {
+  public:
+    void OnKeyDown(rex::ui::KeyEvent &e) override
+    {
+    void OnKeyChar(rex::ui::KeyEvent &e) override { e.set_handled(Blocking()); }
+    void OnMouseDown(rex::ui::MouseEvent &e) override { e.set_handled(Blocking()); }
+    void OnMouseMove(rex::ui::MouseEvent &e) override { e.set_handled(Blocking()); }
+    void OnMouseWheel(rex::ui::MouseEvent &e) override { e.set_handled(Blocking()); }
+  };
+
+  KeyListener g_key_listener;
+  InputBlocker g_input_blocker;
+
+  // The windows' font: readable, with Cyrillic; and the theme's (ui_theme.h).
+  void ConfigureMenuFonts(ImFontAtlas *atlas)
+  {
+    static const ImWchar kRanges[] = {
+        0x0020, 0x00FF, // Basic Latin, Latin-1
+        0x0400, 0x04FF, // Cyrillic
+        0x2010, 0x205E, // punctuation
+        0,
+    };
+    const char *kFont = "C:\\Windows\\Fonts\\segoeui.ttf";
+    std::error_code ec;
+    if (std::filesystem::exists(kFont, ec))
+    {
+      ImFontConfig config;
+      config.OversampleH = 2;
+      config.OversampleV = 1;
+      if (ImFont *font = atlas->AddFontFromFileTTF(kFont, 18.0f, &config, kRanges))
+      {
+        ImGui::GetIO().FontDefault = font;
+      }
+    }
+    ao2::ui::AddFonts(atlas);
+  }
+} // namespace
+
+namespace ao2::perf
+{
+  void Attach(rex::ui::Window *window, rex::input::InputSystem *input)
+  {
+    if (!window || g_window)
+    {
+      return;
+    }
+    g_window = window;
+    g_menu_immediate = ao2::gpu::overlay::CreateImmediateDrawer(ao2::gpu::overlay::kMenuLayer);
+    g_menu_drawer = std::make_unique<rex::ui::ImGuiDrawer>(window, 64, ConfigureMenuFonts);
+    g_menu_drawer->SetPresenterAndImmediateDrawer(nullptr, g_menu_immediate.get());
+    g_immediate = ao2::gpu::overlay::CreateImmediateDrawer(ao2::gpu::overlay::kPerfLayer);
+    g_drawer = std::make_unique<rex::ui::ImGuiDrawer>(window, 63, ao2::perf::ConfigureFonts);
+    g_drawer->SetPresenterAndImmediateDrawer(nullptr, g_immediate.get());
+    ao2::gpu::overlay::SetFrameRequest(RequestFrame);
+    window->AddInputListener(&g_key_listener, 100);
+    window->AddInputListener(&g_input_blocker, 48);
+
+    if (input)
+    {
+      // Replaces the SDK's callback (window focus).
+    }
+  }
+} // namespace ao2::perf
+
+namespace ao2::menu
+{
+  bool IsOpen()
+  {
+    return Blocking();
+  }
+
+  void OpenWindow(const std::string &id, std::function<bool()> draw, bool own_escape)
+  {
+    if (!g_window)
+    {
+      return;
+    }
+    g_window->app_context().CallInUIThreadDeferred([id, draw = std::move(draw), own_escape]() mutable {
+      auto it = g_windows.find(id);
+      if (it != g_windows.end())
+      {
+        delete it->second; // forgets itself
+      }
+      g_windows[id] = new PortWindow(g_menu_drawer.get(), id, std::move(draw), own_escape);
+      g_frames_wanted = true;
+    });
+  }
+
+  void CloseWindow(const std::string &id)
+  {
+    if (!g_window)
+    {
+      return;
+    }
+    g_window->app_context().CallInUIThreadDeferred([id]() {
+      auto it = g_windows.find(id);
+      if (it != g_windows.end())
+      {
+        delete it->second;
+        if (!g_menu_drawer->HasDialogs())
+        {
+          ao2::gpu::overlay::Clear(ao2::gpu::overlay::kMenuLayer);
+        }
+      }
+    });
+  }
+
+  void SetNotice(std::function<bool()> draw)
+  {
+    std::lock_guard lock(g_notice_mutex);
+    g_notice = std::move(draw);
+  {
+    std::lock_guard lock(g_notice_mutex);
+  }
+} // namespace ao2::menu

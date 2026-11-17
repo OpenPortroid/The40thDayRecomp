@@ -1,0 +1,61 @@
+// midasm_hooks.cpp - Game logic patches applied through codegen mid-asm hooks
+// (midasm_hooks.toml; the generated code declares them itself).
+#include <algorithm>
+#include <cstdio>
+
+#include <rex/cvar.h>
+#include <rex/ppc.h>
+
+REXCVAR_DECLARE(bool, ao2_fps_unlock);
+REXCVAR_DECLARE(int32_t, ao2_fps_target);
+REXCVAR_DECLARE(int32_t, ao2_present_interval);
+REXCVAR_DECLARE(int32_t, ao2_native_gpu_vblank_hz);
+
+REXCVAR_DEFINE_BOOL(ao2_fps_log, false, "Debug", "Log the frame limiter's rate and wait (fps_limiter.log)");
+
+// Frame rate cap of the unlocked game (also the renderer's frame pacing).
+int32_t FpsTarget()
+{
+  return std::clamp(REXCVAR_GET(ao2_fps_target), 20, 1000);
+}
+
+// Frame limiter: f0 was just loaded with K; the limiter then waits for
+// (K / f1) - elapsed(f30). K = f1 / target makes the frame time at least
+// 1 / target (never zero: see midasm_hooks.toml).
+void AO2FrameLimiterHook(PPCRegister &f0, PPCRegister &f1, PPCRegister &f30)
+{
+  if (REXCVAR_GET(ao2_fps_log))
+  {
+    static FILE *log = std::fopen("fps_limiter.log", "w");
+    static int lines = 0;
+    if (log && lines < 2000 && (++lines % 20) == 1)
+    {
+      std::fprintf(log, "K=%g rate=%g elapsed=%g ms\n", f0.f64, f1.f64, f30.f64 * 1000.0);
+      std::fflush(log);
+    }
+  }
+  if (!REXCVAR_GET(ao2_fps_unlock) || !(f1.f64 > 0.0))
+  {
+    return;
+  }
+  f0.f64 = f1.f64 / double(FpsTarget());
+}
+
+// VdSwap presentation interval: 0 = immediate, 1 = every vblank, 2 = every
+// other vblank. Unlocked: every vblank while the cap fits the vblank rate,
+// immediate above it (ao2_present_interval overrides).
+void AO2PresentIntervalHook(PPCRegister &r11)
+{
+  if (!REXCVAR_GET(ao2_fps_unlock))
+  {
+    return;
+  }
+  int32_t interval = REXCVAR_GET(ao2_present_interval);
+  if (interval < 0)
+  {
+    int32_t target = FpsTarget();
+    int32_t vblank = REXCVAR_GET(ao2_native_gpu_vblank_hz);
+    interval = target <= vblank / 2 ? 2 : (target <= vblank ? 1 : 0);
+  }
+  r11.u64 = static_cast<uint64_t>(std::min(interval, 2));
+}

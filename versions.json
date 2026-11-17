@@ -1,0 +1,29 @@
+{
+  "launcher": {
+    "version": "0.1",
+    "url": "",
+    "sha256": ""
+  },
+  "branches": [
+    {
+      "id": "main",
+      "name": "Main",
+      "requires": "avx2",
+      "description": "The regular build (processors with AVX2).",
+      "versions": []
+    },
+    {
+      "id": "avx1",
+      "name": "AVX1",
+      "description": "The same game for processors without AVX2.",
+      "versions": []
+    },
+    {
+      "id": "experimental",
+      "name": "Experimental",
+      "requires": "avx2",
+      "description": "Changes before they reach Main.",
+      "versions": []
+    }
+  ]
+}

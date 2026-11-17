@@ -1,0 +1,27 @@
+// game_thread.cpp - The port's once-a-frame work on the game thread.
+//
+// The frame limiter (sub_8276EB90) is called by the engine's main loop once a
+// frame, between two ticks of the world: the place where the port's modules
+// may call into the game (console commands, travel, cheats, the debug menu).
+#include <rex/ppc.h>
+
+#include "autopilot.h"
+#include "cheats.h"
+#include "cinematic_masks.h"
+#include "console_cmd.h"
+#include "cutscene_skip.h"
+#include "debug_menu.h"
+#include "menu_mouse.h"
+
+extern "C" REX_FUNC(__imp__sub_8276EB90);
+extern "C" REX_FUNC(sub_8276EB90)
+{
+  ao2::menumouse::GameThreadTick();
+  ao2::skip::GameThreadTick(ctx, base);
+  ao2::masks::CinematicTick(ctx, base);
+  ao2::console::Poll(ctx, base);
+  ao2::cheats::Tick(ctx, base);
+  ao2::autopilot::Tick(ctx, base);
+  ao2::debug::GameThreadTick(ctx, base);
+  __imp__sub_8276EB90(ctx, base);
+}

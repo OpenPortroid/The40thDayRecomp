@@ -1,0 +1,129 @@
+# ao40recomp - input mapping settings
+#
+# Loaded automatically at startup in addition to hardware.toml (see
+# OnConfigurePaths in src/ao40recomp_app.h). --flag on the command line and
+# REX_* environment variables always override values from this file.
+#
+# Gamepad button layouts (DualShock 4 / DualSense / Xbox / Switch Pro, etc.)
+# are auto-mapped to the Xbox 360 layout by SDL - there is nothing to
+# configure for that here. These three cvars only select/tune the backend.
+#
+# Flat key = value only
+
+# "" is rejected by this cvar's validator (logs a warning, falls back to
+# compiled default) - must be an explicit value: "sdl", "xinput", or "nop"
+# (input disabled). "sdl" is what's actually in use, confirmed via the
+# startup log line "SDL input driver initialized successfully".
+input_backend = "sdl"
+
+# Path to a custom HID remap file used to fill in gamepads SDL doesn't
+# already recognize, or "" to skip it. "gamecontrollerdb.txt" matches the
+# file CMakeLists.txt stages next to the exe from settings/gamecontrollerdb.txt
+# (sourced from https://github.com/mdqinc/SDL_GameControllerDB).
+hid_mappings_file = "gamecontrollerdb.txt"
+
+# Route the controller Guide/PS button to the guest.
+guide_button = true
+
+# Keyboard+mouse run in parallel with a physical gamepad, not instead of it -
+# the SDK always merges every assigned device's input for guest user 0
+# (see rex::input::MergeInto). mnk_mode turns on keyboard-as-controller;
+# mnk_mouse captures the mouse (hidden cursor, relative mode) while the game
+# window has focus.
+mnk_mode = true
+mnk_mouse = true
+# The mouse aims natively (src/mouse_aim.cpp) instead of acting as the right
+# stick; it only falls back to the stick where the on-foot camera isn't
+# running (vehicles, menus).
+mnk_mouse_to_stick = false
+mnk_sensitivity = 1.0
+
+# ─────────────────────────────────────────────────────────────
+# Native mouse aiming
+# ─────────────────────────────────────────────────────────────
+# On foot the mouse turns the camera directly; on turrets, in vehicles, in
+# the menus and in online co-op it drives the right stick.
+ao2_mouse_aim = true
+# Camera turn per mouse count = 0.022 deg x this (as in Source games).
+ao2_mouse_sensitivity = 2.0
+# Zooming in (precision aim, scope) slows the mouse down with the camera's
+# field of view; this multiplies the zoomed sensitivity on top of that.
+ao2_mouse_zoom_sensitivity = 1.0
+# Sprinting the camera may lead the run by only 5 deg either way and the body
+# turns after it slowly: the mouse moves the camera within that window and the
+# camera eases there instead of jumping from one side to the other.
+ao2_mouse_dash_smooth = true
+ao2_mouse_invert_y = false
+# Where the mouse is the right stick: full stick speed at 1500 counts/s / this.
+ao2_mouse_stick_sensitivity = 1.0
+
+# ─────────────────────────────────────────────────────────────
+# Keyboard bindings - third-person shooter layout
+# ─────────────────────────────────────────────────────────────
+# Format: comma-separated list of keys, optional modifiers (Shift+, Ctrl+, Alt+).
+# Mouse buttons: LMB, RMB, MMB, MB4, MB5. A key may appear in several binds: it
+# then presses all of those buttons at once.
+# A bind fires while its key and all of its modifiers are held; a bare key also
+# fires with extra modifiers held, unless the same key is bound with exactly
+# those modifiers.
+#
+
+# Controller buttons (what the game uses them for)
+keybind_x = "R"                        # X: reload / pick up a temporary weapon
+# (online co-op too, both players need this build); with Q (Y) held they are
+# the D-pad.
+
+# Triggers (analog)
+keybind_left_trigger = "RMB"           # LT: aim
+keybind_right_trigger = "LMB"          # RT: fire
+
+# Shoulder buttons
+keybind_left_shoulder = "F"            # LB: partner orders
+keybind_right_shoulder = "G,MB5"       # RB: grenade
+
+# Left stick (analog)
+keybind_lstick_up = "W"                # Move
+keybind_lstick_down = "S"
+keybind_lstick_left = "A"
+keybind_lstick_right = "D"
+
+# Right stick (analog) - the mouse aims; keys left free
+keybind_rstick_up = ""
+keybind_rstick_down = ""
+keybind_rstick_left = ""
+keybind_rstick_right = ""
+
+# D-pad: partner orders / navigation
+
+# Special buttons
+keybind_back = "Tab"                   # Back: GPS
+keybind_start = "Escape"               # Start: pause menu
+keybind_guide = ""                     # Guide button (empty = disabled)
+
+# ─────────────────────────────────────────────────────────────
+# Gamepad remapping
+# ─────────────────────────────────────────────────────────────
+# Which physical controls press each button of the game (every gamepad, not
+# the keyboard): A, B, X, Y, LB, RB, LT, RT, L3, R3, Up, Down, Left, Right,
+# Back, Start; comma-separated, "" or "none" = never. The game's button
+padbind_a = "A"
+padbind_b = "B"
+padbind_x = "X"
+padbind_y = "Y"
+padbind_left_trigger = "LT"
+padbind_right_trigger = "RT"
+padbind_left_shoulder = "LB"
+padbind_right_shoulder = "RB"
+padbind_lstick_press = "L3"
+padbind_rstick_press = "R3"
+padbind_dpad_up = "Up"
+padbind_dpad_down = "Down"
+padbind_dpad_left = "Left"
+padbind_dpad_right = "Right"
+padbind_back = "Back"
+padbind_start = "Start"
+# The physical stick (LS / RS) acting as the game's left / right stick.
+padbind_left_stick = "LS"
+padbind_right_stick = "RS"
+pad_invert_left_y = false
+pad_invert_right_y = false

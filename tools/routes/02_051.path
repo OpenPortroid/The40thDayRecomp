@@ -1,0 +1,25 @@
+# from 02_051 (3864 2751 -5000) to the end of the chapter: GPS_highway_main, its middle by the partner's way around the wrecks
+3864 2751 -5000
+3875 2983 -4998
+3921 3079 -5006
+4010 3224 -5010
+4050 3430 -5014
+4092 3649 -5017
+4215 3816 -5021
+4357 3973 -5023
+4435 4167 -5024
+4666 4137 -5090
+4884 4183 -5114
+4989 4343 -5105
+5145 4468 -5095
+# the heavy with the gatling takes no damage from the front; the end of the map opens with his death
+5145 4468 -5095 console KillPawns
+5343 4573 -5086
+5450 4772 -5065
+5627 4831 -5074
+5753 4996 -5072
+5838 5070 -5072
+6038 5220 -5066
+6022 5240 -5064
+6022 5240 -5064 use Trigger_0 Start_Next_Map b
+6005 5298 -5066
