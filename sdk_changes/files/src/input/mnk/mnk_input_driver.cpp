@@ -543,6 +543,9 @@ void MnkInputDriver::OnKeyDown(rex::ui::KeyEvent& e) {
   NoteLastInput(LastInput::kKeyboardMouse);
   std::lock_guard lock(state_mutex_);
   uint16_t vk = static_cast<uint16_t>(e.virtual_key());
+  if (vk < 256 && !key_down_[vk]) {
+    NoteKeyPress();  // not an auto-repeat
+  }
   SetKeyState(vk, true);
 }
 
@@ -558,6 +561,7 @@ void MnkInputDriver::OnMouseDown(rex::ui::MouseEvent& e) {
   if (!IsEnabled() || !has_focus_)
     return;
   NoteLastInput(LastInput::kKeyboardMouse);
+  NoteKeyPress();
   std::lock_guard lock(state_mutex_);
   switch (e.button()) {
     case rex::ui::MouseEvent::Button::kLeft:

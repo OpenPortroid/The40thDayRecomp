@@ -55,6 +55,7 @@
 
 #include "coop.h"
 #include "coop_invite.h"
+#include "draw_trace.h"
 #include "guest_call.h"
 #include "log_files.h"
 #include "ue3_reflect.h"
@@ -301,6 +302,7 @@ namespace
     uint32_t tls = ctx.r13.u32 ? LoadU32(base, ctx.r13.u32) : 0;
     uint32_t thread_rand_state = tls ? LoadU32(base, tls + 4) : 0;
     uint32_t stack = ao2::guest::ScratchStack(ctx);
+    ao2::draw_trace::Before(base);
     g_in_extra_draw = true;
     uint32_t engine = LoadU32(base, kEngine);
     if (engine && ViewportClient(base) && REXCVAR_GET(ao2_decouple_draw))
@@ -312,6 +314,7 @@ namespace
       g_stats.no_viewport++;
     }
     g_in_extra_draw = false;
+    ao2::draw_trace::After(base);
     if (LoadU32(base, kRandState) != rand_state)
     {
       StoreU32(base, kRandState, rand_state);

@@ -1,5 +1,32 @@
+// action_keys.h - Keyboard keys for single parts of the pad's buttons (see action_keys.cpp).
+#pragma once
+
+#include <cstdint>
+
 #include <rex/ppc.h>
 
+namespace rex
+{
+  class Runtime;
+}
+namespace rex::ui
+{
+  class Window;
+}
+
+namespace ao2::actionkeys
+{
+  // Startup (before the game runs): mounts the input configuration with the
+  // keys' inputs over the game's.
+  void MountInputConfig(rex::Runtime *runtime);
+
+  // Takes the keys from the window while it has focus.
+  void Attach(rex::ui::Window *window);
+
+  // XInputGetState hook (game thread), the keyboard's user with its pad's
+  // `buttons`: pad buttons to add for the keys where they are not keys of
+  // their own (online co-op, no configuration, the weapon keys with Y held).
+  uint16_t PadExtra(const uint8_t *base, uint16_t buttons);
 
   // The action key (E) is held in the game's window: a key event of its own,
   // no pad button (a route recording notes it as A).
@@ -17,3 +44,4 @@
   };
   void BeforeReplay(uint8_t *base, uint32_t record, ReplayKeys &keys);
   void AfterReplay(PPCContext &ctx, uint8_t *base, uint32_t record, uint32_t controller_id, const ReplayKeys &keys);
+} // namespace ao2::actionkeys

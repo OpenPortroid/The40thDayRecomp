@@ -3,6 +3,8 @@
 Usage: python sampler.py <pid> list  (thread ids and names)
        (a thread is chosen by a substring of its name, or by its id)
        python sampler.py <pid> <thread name substring> [seconds=10] [hz=1000] [--top N] [--tree DEPTH]
+              [--lines [--outer]]  (self time by innermost inlined function and source line;
+                                   --outer: by the function it was inlined into)
 
 Suspends the thread ~hz times per second, walks its stack (dbghelp
 StackWalk64 with the modules' unwind info), and prints:
@@ -243,6 +245,10 @@ def main():
             for (a, off), block in zip(leafs, res.stdout.split("\n\n")):
                 ls = [l for l in block.strip().split("\n") if l]
                 if len(ls) >= 2:
+                    # --outer: the line of the function the code was inlined into.
+                    fn, line = (ls[-2], ls[-1]) if "--outer" in opts else (ls[0], ls[1])
+                    line = line.rsplit(":", 1)[0]
+                    inl[a] = (fn, f"{fn} @ {os.path.basename(line)}")
         by_fn = collections.Counter(inl[s[0]][0] for s in stacks if s[0] in inl)
         by_line = collections.Counter(inl[s[0]][1] for s in stacks if s[0] in inl)
         print("--- innermost inlined function (self) ---")
@@ -258,6 +264,37 @@ def main():
         print("--- stacks ---")
         for p, c in paths.most_common(top):
             print(f"{100.0 * c / n:6.2f}%  {p}")
+    if "--tree" in opts:
+        # Top-down call tree (inclusive %), children of at least --min percent (default 1), from
+        # --root NAME (default: the outermost frame); a recompiled function's sub_X / __imp__sub_X pair is one node.
+        depth = int(opts[opts.index("--tree") + 1])
+        min_pct = float(opts[opts.index("--min") + 1]) if "--min" in opts else 1.0
+        root = opts[opts.index("--root") + 1] if "--root" in opts else None
+        tree = {}
+        for s in stacks:
+            path = []
+            for a in reversed(s):
+                nm = names[a].replace("__imp__", "")
+                if not path or path[-1] != nm:
+                    path.append(nm)
+            if root:
+                if root not in path:
+                    continue
+                path = path[path.index(root):]
+            node = tree
+            for nm in path[:depth]:
+                node = node.setdefault(nm, [0, {}])
+                node[0] += 1
+                node = node[1]
+        print("--- tree ---")
+
+        def show(node, indent):
+            for nm, (c, kids) in sorted(node.items(), key=lambda kv: -kv[1][0]):
+                if 100.0 * c / n < min_pct:
+                    continue
+                print(f"{100.0 * c / n:6.2f}%  {'  ' * indent}{nm}")
+                show(kids, indent + 1)
+        show(tree, 0)
 
 
 if __name__ == "__main__":

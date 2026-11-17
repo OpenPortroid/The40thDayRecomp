@@ -43,6 +43,7 @@
 #include "decouple.h"
 #include "guest_call.h"
 #include "log_files.h"
+#include "recoil.h"
 #include "ue3_reflect.h"
 
 #include <windows.h>
@@ -324,6 +325,15 @@ namespace
     {
       return controller && controller == LockstepController(base);
     }
+    // Split-screen: the keyboard may be player 2's, whose local player has
+    // ControllerId 1 (split_join.cpp's SetControllerId); without this their
+    // mouse fell back to the right stick, a much slower turn.
+    uint32_t keyboard = ao2::mouse::KeyboardUser();
+    if (keyboard == 0)
+    {
+      return controller == ao2::guest::LocalController(base);
+    }
+    return keyboard < 4 && controller && controller == ControllerOf(base, keyboard);
   }
 
   // Sender (game thread): turn of the current lockstep frame (rotation units).
@@ -1136,9 +1146,18 @@ extern "C" REX_FUNC(sub_82C6FF88)
 
 // AO2PlayerController::UpdateLookingAction (r3 = controller, f1 = dt).
 extern "C" REX_FUNC(__imp__sub_82467AC0);
+static void UpdateLookingAction(PPCContext &ctx, uint8_t *base);
 extern "C" REX_FUNC(sub_82467AC0)
+{
+  // The recoil of shots and hits as at the console's 30 FPS (recoil.cpp).
   uint32_t controller = ctx.r3.u32;
   ao2::decouple::LogExtraDrawCall("UpdateLookingAction", ctx, base);
+  ao2::recoil::BeforeLook(base, controller, ctx.f1.f64);
+  UpdateLookingAction(ctx, base);
+  ao2::recoil::AfterLook(base, controller);
+}
+
+static void UpdateLookingAction(PPCContext &ctx, uint8_t *base)
 {
   uint32_t controller = ctx.r3.u32;
   uint32_t holder = controller ? ao2::guest::LoadU32(base, controller + kHolder) : 0;

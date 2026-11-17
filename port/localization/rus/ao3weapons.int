@@ -1,0 +1,538 @@
+;<<<<<WEAPONS LIST>>>>>
+;--------PRIMARY WEAPONS--------
+;<<<<<ASSAULT WEAPONS>>>>>
+[AO3Weap_ak47]
+ItemName="AK-47"
+[AO3Weap_contest01]
+ItemName="AS-KRI"
+[AO3Weap_famas]
+ItemName="FELIN-2C"
+[AO3Weap_g36c]
+ItemName="G36C"
+[AO3Weap_hk416]
+ItemName="M 416"
+[AO3Weap_m249]
+ItemName="M249 SAW"
+[AO3Weap_M4]
+ItemName="M4"
+[AO3Weap_qzb]
+ItemName="QBZ-03"
+[AO3Weap_scar]
+ItemName="SCAR-L"
+;<<<<<SHOTGUNS>>>>>
+[AO3Weap_atch12]
+ItemName="ДРОБОВИК AA-12"
+[AO3Weap_bekas]
+ItemName="ДРОБОВИК FSB"
+[AO3Weap_hawk]
+ItemName="ДРОБОВИК HM"
+[AO3Weap_rem870]
+ItemName="ДРОБОВИК R 870"
+;--------SECONDARY WEAPONS--------
+;<<<<<PISTOLS>>>>>
+[AO3Weap_deagle]
+ItemName="DE-0.44"
+[AO3Weap_glock]
+ItemName="G18C"
+[AO3Weap_type77]
+ItemName="TYPE 77"
+;<<<<<SMGS>>>>>
+[AO3Weap_mp5]
+ItemName="ПП MP5"
+[AO3Weap_p90]
+ItemName="ПП P90"
+[AO3Weap_tdivector]
+ItemName="ПП TD-V 0.45"
+[AO3Weap_type05]
+ItemName="ПП TYPE 05"
+;--------SPECIAL WEAPONS--------
+;<<<<<SNIPERS>>>>>
+[AO3Weap_contest02]
+ItemName="S8-Z "GRAND PINGER""
+[AO3Weap_dragunov]
+ItemName="SVD"
+[AO3Weap_kac]
+ItemName="M110 KAC"
+[AO3Weap_m107]
+ItemName="M107 .50cal"
+[AO3Weap_vss]
+ItemName="VSS"
+;<<<<<RPGS>>>>>
+[AO3Weap_at4]
+ItemName="AT4"
+[AO3Weap_milkor]
+ItemName="ГРАНАТОМЕТ MK"
+[AO3Weap_rpg7]
+ItemName="RPG7"
+[AO3Weap_flamethrower]
+ItemName="Огнемет"
+[AO3Weap_gatling]
+ItemName="Гатлинг"
+[AO3Weap_heavyGas]
+ItemName="Тяжелый газомет"
+;--------<<<<<ASSAULT WEAPONS PARTS>>>>>------------------
+;<<<<<AK-47 WEAPON PARTS>>>>>
+[AO2WPart_ak47_bar]
+PartName="СТВОЛ AK-47"
+[AO2WPart_ak47_crt]
+PartName="МАГАЗИН AK-47 НА 30"
+[AO2WPart_ak47_stk]
+PartName="ПРИКЛАД AK-47"
+[AO2WPart_ak47_sup]
+PartName="НАДУЛЬНИК AK-47"
+;<<<<<CONTEST01 WEAPON PARTS>>>>>
+[AO2WPart_contest01_frm]
+PartName="ПОДСТВОЛЬНИК AS-KRI"
+[AO2WPart_contest01_scp]
+PartName="ПРИЦЕЛ AS-KRI"
+;<<<<<FAMAS WEAPON PARTS>>>>>
+[AO2WPart_famas_bar]
+PartName="СТВОЛ FELIN-2C"
+[AO2WPart_famas_crt]
+PartName="МАГАЗИН FELIN-2C НА 30"
+[AO2WPart_famas_stk]
+PartName="ПРИКЛАД FELIN-2C"
+[AO2WPart_famas_sup]
+PartName="НАДУЛЬНИК FELIN-2C"
+;<<<<<HK36 WEAPON PARTS>>>>>
+[AO2WPart_g36c_bar]
+PartName="СТВОЛ G36C"
+[AO2WPart_g36c_crt]
+PartName="МАГАЗИН G36C НА 30"
+[AO2WPart_g36c_stk]
+PartName="ПРИКЛАД G36C"
+[AO2WPart_g36c_sup]
+PartName="НАДУЛЬНИК G36C"
+;<<<<<H 416K WEAPON PARTS>>>>>
+[AO2WPart_hk416_bar]
+PartName="СТВОЛ M 416"
+[AO2WPart_hk416_crt]
+PartName="МАГАЗИН M 416 НА 30"
+[AO2WPart_hk416_stk]
+PartName="ПРИКЛАД M 416"
+[AO2WPart_hk416_sup]
+PartName="НАДУЛЬНИК M 416"
+;<<<<<m249 WEAPON PARTS>>>>>
+[AO2WPart_m249_bar]
+PartName="СТВОЛ M249 SAW"
+[AO2WPart_m249_crt]
+PartName="ПОДСУМОК M249 НА 60"
+[AO2WPart_m249_stk]
+PartName="ПРИКЛАД M249 SAW"
+[AO2WPart_m249_sup]
+PartName="НАДУЛЬНИК M249 SAW"
+;<<<<<S-SYSTEM WEAPON PARTS>>>>>
+[AO2WPart_M4_bar]
+PartName="СТВОЛ M4"
+[AO2WPart_M4_crt]
+PartName="МАГАЗИН M4 НА 30"
+[AO2WPart_M4_stk]
+PartName="ПРИКЛАД M4"
+[AO2WPart_M4_sup]
+PartName="НАДУЛЬНИК M4"
+;<<<<<qzb WEAPON PARTS>>>>>
+[AO2WPart_qzb_bar]
+PartName="СТВОЛ QBZ-03"
+[AO2WPart_qzb_crt]
+PartName="МАГАЗИН QBZ-03 НА 30"
+[AO2WPart_qzb_stk]
+PartName="ПРИКЛАД QBZ-03"
+[AO2WPart_qzb_sup]
+PartName="НАДУЛЬНИК QBZ-03"
+;<<<<<FNH SCAR WEAPON PARTS>>>>>
+[AO2WPart_scar_bar]
+PartName="СТВОЛ SCAR-L"
+[AO2WPart_scar_crt]
+PartName="МАГАЗИН SCAR-L НА 30"
+[AO2WPart_scar_stk]
+PartName="ПРИКЛАД SCAR-L"
+[AO2WPart_scar_sup]
+PartName="НАДУЛЬНИК SCAR-L"
+;--------<<<<<SHOTGUN PARTS>>>>>------------------
+;<<<<<atch12 WEAPON PARTS>>>>>
+[AO2WPart_atch12_bar]
+PartName="СТВОЛ AA-12"
+[AO2WPart_atch12_crt]
+PartName="МАГАЗИН AA-12 НА 8"
+[AO2WPart_atch12_stk]
+PartName="ПРИКЛАД AA-12"
+;<<<<<bekas WEAPON PARTS>>>>>
+[AO2WPart_bekas_bar]
+PartName="СТВОЛ FSB"
+[AO2WPart_bekas_stk]
+PartName="ПРИКЛАД FSB"
+;<<<<<hawk WEAPON PARTS>>>>>
+[AO2WPart_hawk_bar]
+PartName="СТВОЛ HM"
+[AO2WPart_hawk_crt]
+PartName="МАГАЗИН HM НА 5"
+[AO2WPart_hawk_stk]
+PartName="ПРИКЛАД HM"
+[AO2WPart_hawk_sup]
+PartName="НАДУЛЬНИК HM"
+;<<<<<rem870 WEAPON PARTS>>>>>
+[AO2WPart_rem870_bar]
+PartName="СТВОЛ R 870"
+[AO2WPart_rem870_stk]
+PartName="ПРИКЛАД R 870"
+;--------<<<<<PISTOL PARTS>>>>>------------------
+;<<<<<deagle WEAPON PARTS>>>>>
+[AO2WPart_deagle_crt]
+PartName="МАГАЗИН DE-0.44 НА 12"
+;<<<<<glock WEAPON PARTS>>>>>
+[AO2WPart_glock_crt]
+PartName="МАГАЗИН G18C НА 17"
+;<<<<<type77 WEAPON PARTS>>>>>
+[AO2WPart_type77_crt]
+PartName="МАГАЗИН TYPE 77 НА 9"
+;--------<<<<<SMG PARTS>>>>>------------------
+;<<<<<mp5 WEAPON PARTS>>>>>
+[AO2WPart_mp5_bar]
+PartName="СТВОЛ MP5"
+[AO2WPart_mp5_crt]
+PartName="МАГАЗИН MP5 НА 30"
+[AO2WPart_mp5_stk]
+PartName="ПРИКЛАД MP5"
+[AO2WPart_mp5_sup]
+PartName="НАДУЛЬНИК MP5"
+;<<<<<p90 WEAPON PARTS>>>>>
+[AO2WPart_p90_bar]
+PartName="СТВОЛ P90"
+[AO2WPart_p90_crt]
+PartName="МАГАЗИН P90 НА 50"
+[AO2WPart_p90_stk]
+PartName="ПРИКЛАД P90"
+[AO2WPart_p90_sup]
+PartName="НАДУЛЬНИК P90"
+;<<<<<tdivector WEAPON PARTS>>>>>
+[AO2WPart_tdivector_bar]
+PartName="СТВОЛ TD-V 0.45"
+[AO2WPart_tdivector_crt]
+PartName="МАГАЗИН TD-V 0.45 НА 25"
+[AO2WPart_tdivector_grip]
+PartName="РУКОЯТКА TD-V 0.45"
+[AO2WPart_tdivector_stk]
+PartName="ПРИКЛАД TD-V 0.45"
+[AO2WPart_tdivector_sup]
+PartName="НАДУЛЬНИК TD-V 0.45"
+;<<<<<type05 WEAPON PARTS>>>>>
+[AO2WPart_type05_bar]
+PartName="СТВОЛ TYPE 05"
+[AO2WPart_type05_crt]
+PartName="МАГАЗИН TYPE 05 НА 50"
+[AO2WPart_type05_stk]
+PartName="ПРИКЛАД TYPE 05"
+;--------<<<<<SNIPER PARTS>>>>>------------------
+;<<<<<CONTEST02 WEAPON PARTS>>>>>
+[AO2WPart_contest02_frm]
+PartName="ПОДСТВОЛЬНИК S8-Z "GRAND PINGER""
+;<<<<<dragunov WEAPON PARTS>>>>>
+[AO2WPart_dragunov_bar]
+PartName="СТВОЛ SVD"
+[AO2WPart_dragunov_crt]
+PartName="МАГАЗИН SVD НА 5"
+[AO2WPart_dragunov_scp]
+PartName="ПРИЦЕЛ SVD"
+[AO2WPart_dragunov_stk]
+PartName="ПРИКЛАД SVD"
+[AO2WPart_dragunov_sup]
+PartName="НАДУЛЬНИК SVD"
+;<<<<<kac WEAPON PARTS>>>>>
+[AO2WPart_kac_bar]
+PartName="СТВОЛ M110 KAC"
+[AO2WPart_kac_crt]
+PartName="МАГАЗИН M110 НА 5"
+[AO2WPart_kac_scp]
+PartName="ПРИЦЕЛ M110 KAC"
+[AO2WPart_kac_stk]
+PartName="ПРИКЛАД M110 KAC"
+[AO2WPart_kac_sup]
+PartName="НАДУЛЬНИК M110 KAC"
+;<<<<<m107 WEAPON PARTS>>>>>
+[AO2WPart_m107_bar]
+PartName="СТВОЛ M107"
+[AO2WPart_m107_crt]
+PartName="МАГАЗИН M107 НА 5"
+[AO2WPart_m107_scp]
+PartName="ПРИЦЕЛ M107"
+[AO2WPart_m107_stk]
+PartName="ПРИКЛАД M107"
+[AO2WPart_m107_sup]
+PartName="НАДУЛЬНИК M107"
+;<<<<<vss WEAPON PARTS>>>>>
+[AO2WPart_vss_bar]
+PartName="СТВОЛ VSS"
+[AO2WPart_vss_crt]
+PartName="МАГАЗИН VSS НА 5"
+[AO2WPart_vss_scp]
+PartName="ПРИЦЕЛ VSS"
+[AO2WPart_vss_stk]
+PartName="ПРИКЛАД VSS"
+;--------<<<<<RPG&GRENADE LAUNCHER PARTS>>>>>------------------
+;<<<<<milkor WEAPON PARTS>>>>>
+[AO2WPart_milkor_bar]
+PartName="СТВОЛ MK"
+[AO2WPart_milkor_crt]
+PartName="БАРАБАН MK GL НА 6"
+[AO2WPart_milkor_grip]
+PartName="РУКОЯТКА MK"
+[AO2WPart_milkor_stk]
+PartName="ПРИКЛАД MK"
+;<<<<<ALL GENERIC PARTS>>>>>
+;<<<<<BARRELS>>>>>
+[AO2WPart_unv_bar_ar1]
+PartName="G14 THUNDERSTRIKE"
+[AO2WPart_unv_bar_ar2]
+PartName="ШТУРМОВОЙ СТВОЛ K23"
+[AO2WPart_unv_bar_ar3]
+PartName="TRUESHOT MK.1"
+[AO2WPart_unv_bar_ar4]
+PartName="SC-3 TRITON"
+[AO2WPart_unv_bar_ar5]
+PartName="SC-4 TITYOS"
+[AO2WPart_unv_bar_ar6]
+PartName="G36 CONDEMNER"
+[AO2WPart_unv_bar_ar7]
+PartName="PRYKHODKO DV90"
+[AO2WPart_unv_bar_ar8]
+PartName="VLOCZ MK.3"
+[AO2WPart_unv_bar_ar9]
+PartName="FELIN BT77"
+[AO2WPart_unv_bar_ms1]
+PartName="RWS HOTSAW V4"
+[AO2WPart_unv_bar_sn1]
+PartName="СТВОЛ L13 NIGHT-OPS"
+[AO2WPart_unv_bar_sn2]
+PartName="CHEPZNAZ REDSTAR"
+[AO2WPart_unv_bar_sn3]
+PartName="S-L42 CHARON"
+[AO2WPart_unv_bar_sn4]
+PartName="СТВОЛ MM22"
+[AO2WPart_unv_bar_sn5]
+PartName="K-12 LONGSHOT MK.1"
+[AO2WPart_unv_bar_smg1]
+PartName="СТВОЛ V7"
+[AO2WPart_unv_bar_smg2]
+PartName="V22 STORMCROW"
+[AO2WPart_unv_bar_sh1]
+PartName="X22 BLACK-M"
+[AO2WPart_unv_bar_sh2]
+PartName="DD7 ASSAULT MK.3"
+[AO2WPart_unv_bar_sh3]
+PartName="7337 DEFENDER"
+;<<<<<BAYONETS>>>>>
+[AO2WPart_unv_bay_ar1]
+PartName="ШТЫК H12"
+[AO2WPart_unv_bay_ar2]
+PartName="ШТЫК V17"
+[AO2WPart_unv_bay_ar3]
+PartName="ШТЫК K03"
+[AO2WPart_unv_bay_ar4]
+PartName="ОТВЕРТКА"
+[AO2WPart_unv_bay_ar5]
+PartName="КУХОННЫЙ НОЖ"
+[AO2WPart_unv_bay_sh1]
+PartName="ШТЫК ДЛЯ ДРОБОВИКА"
+;<<<<<CARTRIDGES>>>>> 
+[AO2WPart_unv_crt_ar1]
+PartName="МАГАЗИН НА 50"
+[AO2WPart_unv_crt_ar2]
+PartName="БАРАБАН НА 70"
+[AO2WPart_unv_crt_ar3]
+PartName="СДВОЕННЫЙ БАРАБАН НА 100"
+[AO2WPart_unv_crt_ms1]
+PartName="S-МАГАЗИН НА 40"
+[AO2WPart_unv_crt_ms2]
+PartName="ЛЕНТОЧНЫЙ КОРОБ НА 120"
+[AO2WPart_unv_crt_ms3]
+PartName="БАРАБАН MK НА 10"
+[AO2WPart_unv_crt_pis1]
+PartName="МАГАЗИН G18 НА 33"
+[AO2WPart_unv_crt_sh1]
+PartName="МАГАЗИН AA-12 НА 20"
+[AO2WPart_unv_crt_smg1]
+PartName="МАГАЗИН TD-V НА 50"
+[AO2WPart_unv_crt_sn1]
+PartName="МАГАЗИН M110 НА 8"
+[AO2WPart_unv_crt_sn2]
+PartName="МАГАЗИН M107 НА 8"
+;<<<<<FRONT MOUNTS>>>>>
+[AO2WPart_unv_frm_209]
+PartName="ГРАНАТОМЕТ M203 40 ММ"
+[AO2WPart_unv_frm_grlc]
+PartName="ТРУБНЫЙ ГРАНАТОМЕТ 40 ММ"
+[AO2WPart_unv_frm_key]
+PartName="ДРОБОВИК 870 MCS MASTER KEY"
+[AO2WPart_unv_grip1]
+PartName="ТАКТИЧЕСКАЯ РУКОЯТКА"
+[AO2WPart_unv_grip2]
+PartName="ВЕРТ. РУКОЯТКА E40"
+[AO2WPart_unv_grip3]
+PartName="НАКЛОННАЯ РУКОЯТКА G5"
+[AO2WPart_unv_grip4]
+PartName="ВЕРТИКАЛЬНАЯ РУКОЯТКА IG"
+;<<<<<MUZZLES>>>>>
+[AO2WPart_unv_muz_ar1]
+PartName="ПЛАМЕГАСИТЕЛЬ R1"
+[AO2WPart_unv_muz_ar2]
+PartName="ДУЛЬНЫЙ ТОРМОЗ E2"
+[AO2WPart_unv_muz_ar3]
+PartName="ДУЛЬНЫЙ ТОРМОЗ E3"
+[AO2WPart_unv_muz_pis1]
+PartName="ПЛАМЕГАСИТЕЛЬ SV5"
+[AO2WPart_unv_muz_pis2]
+PartName="ДУЛЬНЫЙ ТОРМОЗ K16"
+[AO2WPart_unv_muz_sh1]
+PartName="ПЛАМЕГАСИТЕЛЬ Z1"
+[AO2WPart_unv_muz_sh2]
+PartName="ДУЛЬНЫЙ ТОРМОЗ V600"
+[AO2WPart_unv_muz_sn1]
+PartName="ПЛАМЕГАСИТЕЛЬ SMR1"
+[AO2WPart_unv_muz_sn2]
+PartName="ПЛАМЕГАСИТЕЛЬ SM12"
+;<<<<<SCOPES>>>>>
+[AO2WPart_unv_scp_ar1]
+PartName="ПРИЦЕЛ KF-D (1.5X)"
+[AO2WPart_unv_scp_ar2]
+PartName="ПРИЦЕЛ MG36 (2X)"
+[AO2WPart_unv_scp_ar3]
+PartName="ШТУРМОВОЙ ПРИЦЕЛ M-20 (3X)"
+[AO2WPart_unv_scp_ar4]
+PartName="КОЛЛИМАТОР ZT (1X)"
+[AO2WPart_unv_scp_ar5]
+PartName="КОЛЛИМАТОР (1X)"
+[AO2WPart_unv_scp_ar6]
+PartName="КОЛЛИМАТОР (2X)"
+[AO2WPart_unv_scp_ar7]
+PartName="КОЛЛИМАТОР (3X)"
+[AO2WPart_unv_scp_sn1]
+PartName="ПРИЦЕЛ XOP TAC (5X)"
+[AO2WPart_unv_scp_sn2]
+PartName="PGG DELTA (6X)"
+[AO2WPart_unv_scp_sn3]
+PartName="EA-M BROWN ELITE (7X)"
+;<<<<<SHIELDS>>>>>
+[AO2WPart_unv_shd1]
+PartName="БОЕВОЙ ЩИТ U34"
+[AO2WPart_unv_shd2]
+PartName="ЩИТ TG-400"
+[AO2WPart_unv_shd3]
+PartName="AEGIS GUARDIAN V2"
+[AO2WPart_unv_shd4]
+PartName="СВОЙ ЩИТ"
+[AO2WPart_unv_shd5]
+PartName="МЕТАЛЛИЧЕСКАЯ ПЛАСТИНА"
+;<<<<<STOCKS>>>>>
+[AO2WPart_unv_stk_ar1]
+PartName="ALV-FLEX 228"
+[AO2WPart_unv_stk_ar2]
+PartName="HL REFLEX CORE"
+[AO2WPart_unv_stk_ar3]
+PartName="AE9 STAR TACTICA"
+[AO2WPart_unv_stk_ar4]
+PartName="TRUESHOT RF9"
+[AO2WPart_unv_stk_ar5]
+PartName="RUSLAN MK.3"
+[AO2WPart_unv_stk_ar6]
+PartName="ПРИКЛАД RUSTY"
+[AO2WPart_unv_stk_ms1]
+PartName="M249 CHARGER"
+[AO2WPart_unv_stk_ms2]
+PartName="ПРИКЛАД G78 MK.2"
+[AO2WPart_unv_stk_ms3]
+PartName="MK MODEL-23"
+[AO2WPart_unv_stk_sh1]
+PartName="T3 GUARDIAN"
+[AO2WPart_unv_stk_sh2]
+PartName="J37 DEFENDER MK.4"
+[AO2WPart_unv_stk_sh3]
+PartName="HN-H TACTICAL"
+[AO2WPart_unv_stk_sh4]
+PartName="ПРИКЛАД L12 ASSAULT"
+[AO2WPart_unv_stk_smg1]
+PartName="AE6 STAR TACTICA"
+[AO2WPart_unv_stk_smg2]
+PartName="ПРИКЛАД M2 LIGHT"
+[AO2WPart_unv_stk_sn1]
+PartName="G62 HARDBACK"
+[AO2WPart_unv_stk_sn2]
+PartName="RMS JERICHO V6"
+[AO2WPart_unv_stk_sn3]
+PartName="FR ELITE MODEL 3"
+;<<<<<SUPPRESSORS>>>>>
+[AO2WPart_unv_sup_ar1]
+PartName="L11 DEATH WHISPER"
+[AO2WPart_unv_sup_ar2]
+PartName="AC6 NIGHT-OPS"
+[AO2WPart_unv_sup_ar3]
+PartName="TLB SHADOW"
+[AO2WPart_unv_sup_ar4]
+PartName="DSS SILENT STRIKE"
+[AO2WPart_unv_sup_ar5]
+PartName="D-OPS V244"
+[AO2WPart_unv_sup_ar6]
+PartName="ГЛУШИТЕЛЬ ИЗ БАНКИ"
+[AO2WPart_unv_sup_ar7]
+PartName="ГЛУШИТЕЛЬ ИЗ ДВУХ БАНОК"
+[AO2WPart_unv_sup_pis1]
+PartName="BARRACUDA V300"
+[AO2WPart_unv_sup_sh1]
+PartName="ГЛУШИТЕЛЬ ДРОБОВИКА L6"
+[AO2WPart_unv_sup_smg1]
+PartName="X12 SILENT STORM"
+[AO2WPart_unv_sup_smg2]
+PartName="ГЛУШИТЕЛЬ D56"
+[AO2WPart_unv_sup_sn1]
+PartName="ГЛУШИТЕЛЬ L17"
+[AO2WPart_unv_sup_sn2]
+PartName="SPEC-OPS L2 STINGER"
+;<<<<<WEAPON STYLES>>>>>
+[AO3WeaponStyle]
+AO3WeapStyle0="Обычная"
+AO3WeapStyle1="Пижонская"
+AO3WeapStyle2="Джунгли"
+AO3WeapStyle3="Амазонка"
+AO3WeapStyle4="Лес"
+AO3WeapStyle5="Пустыня"
+AO3WeapStyle6="Городской бой"
+AO3WeapStyle7="Тактическая: горы"
+AO3WeapStyle8="Тактическая: лес"
+AO3WeapStyle9="Тактическая: Амазонка"
+AO3WeapStyle10="Тактическая: Сахара"
+AO3WeapStyle11="Тактическая: пустыня"
+AO3WeapStyle12="Тактическая: город"
+AO3WeapStyle13="Зебра"
+AO3WeapStyle14="Крупная зебра"
+AO3WeapStyle15="Тигр"
+AO3WeapStyle16="Вегас"
+AO3WeapStyle17="Черепа"
+AO3WeapStyle18="Гипноз"
+AO3WeapStyle19="Пазл"
+AO3WeapStyle20="Пустынный пазл"
+AO3WeapStyle21="Королевская лилия"
+AO3WeapStyle22="Бежевый леопард"
+AO3WeapStyle23="Леопард"
+AO3WeapStyle24="Звезды"
+AO3WeapStyle25="Сердечки"
+AO3WeapStyle26="Жираф"
+AO3WeapStyle27="Цветы"
+AO3WeapStyle28="Пузыри"
+AO3WeapStyle29="Спецназ: лес"
+AO3WeapStyle30="Спецназ: пустыня"
+AO3WeapStyle31="Спецназ: город"
+;<<<<<EXTRAS>>>>>
+[Extras]
+ExtraAmmo1="+10% патронов к основному оружию"
+ExtraAmmo2="+20% патронов к основному оружию"
+ExtraGrenade1="Третий слот для гранат"
+ExtraGrenade2="Четвертый слот для гранат"
+PimpedGrenade="Гранаты в бриллиантах"
+;<<<<<WEAPON SECTION>>>>>
+[PartCategories]
+Category_Barrel="Ствол"
+Category_Cartridge="Магазин"
+Category_Stock="Приклад"
+Category_Suppressor="Надульник"
+Category_Scope="Прицел"
+Category_FrontMount="Подствольник"
+Category_Style="Раскраска"

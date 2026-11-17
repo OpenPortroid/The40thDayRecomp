@@ -4,6 +4,9 @@ rem   build.cmd           release build of port\ (out\build\win-amd64-release)
 rem   build.cmd sdk       rexruntime from sdk\ (Release), copied next to the game - after changing the SDK
 rem   build.cmd pdb       release with debug symbols
 rem   build.cmd codegen   regenerate the recompiled code from port\assets\default.xex + default.xexp (TU3)
+rem                       (after changing the manifest, default_functions.toml or midasm_hooks.toml)
+rem   build.cmd codegen-mp the same for Versus, port\assets\AO3MPGame-XeReleaseLTCG.xex + .xexp -> port\mp
+rem                       (ao40mp.exe, built next to ao40recomp.exe once port\mp\generated is there)
 rem   build.cmd pgo-gen   instrumented build for profile-guided optimization (out\build\pgo-gen)
 rem   build.cmd pgo-merge pgo\*.profraw -> pgo\ao40.profdata (every build uses it when it is there)
 rem PGO: build.cmd pgo-gen, python tools\pgo.py (training runs, pgo\*.profraw), build.cmd pgo-merge, build.cmd.
@@ -17,6 +20,7 @@ set "ROOT=%~dp0"
 set "GAME=%ROOT%port\out\build\win-amd64-release"
 set "RUNTIME=%ROOT%sdk\out\win-amd64\Release\rexruntime.dll"
 if /i "%~1"=="codegen" goto codegen
+if /i "%~1"=="codegen-mp" goto codegen_mp
 call :vcvars || exit /b 1
 set "PATH=C:\Program Files\LLVM\bin;C:\Program Files\CMake\bin;%PATH%"
 if /i "%~1"=="sdk" goto sdk
@@ -77,13 +81,26 @@ llvm-profdata merge -o "%ROOT%pgo\ao40.profdata" "%ROOT%pgo\*.profraw" || exit /
 echo merged into pgo\ao40.profdata
 exit /b 0
 
+rem The recompiled code (port\generated) is only made by "build.cmd codegen".
+rem The codegen's inputs get the time of its oldest output when they are
+rem newer, or every build would run it again (several minutes): it leaves
+rem unchanged outputs as they were and rewrites the manifest, and git
 rem rewrites the manifest too. Run in port\.
 :codegen_times
+powershell -NoProfile -Command "$o = Get-ChildItem 'generated\default\*.cpp' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -First 1; if ($o) { foreach ($f in 'ao40recomp_manifest.toml', 'default_functions.toml', 'midasm_hooks.toml', 'assets\default.xex') { $i = Get-Item $f -ErrorAction SilentlyContinue; if ($i -and $i.LastWriteTime -gt $o.LastWriteTime) { try { $i.LastWriteTime = $o.LastWriteTime.AddSeconds(-1) } catch {} } } }"
+powershell -NoProfile -Command "$o = Get-ChildItem 'mp\generated\default\*.cpp' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -First 1; if ($o) { foreach ($f in 'mp\ao40mp_manifest.toml', 'mp\mp_functions.toml', 'assets\AO3MPGame-XeReleaseLTCG.xex', 'assets\AO3MPGame-XeReleaseLTCG.xexp') { $i = Get-Item $f -ErrorAction SilentlyContinue; if ($i -and $i.LastWriteTime -gt $o.LastWriteTime) { try { $i.LastWriteTime = $o.LastWriteTime.AddSeconds(-1) } catch {} } } }"
 exit /b 0
 
 :codegen
 cd /d "%ROOT%port" || exit /b 1
 "%ROOT%port\rexglue\win-amd64\bin\rexglue.exe" codegen ao40recomp_manifest.toml || exit /b 1
+python "%ROOT%tools\stack_access.py"
+exit /b %errorlevel%
+
+:codegen_mp
+cd /d "%ROOT%port\mp" || exit /b 1
+"%ROOT%port\rexglue\win-amd64\bin\rexglue.exe" codegen ao40mp_manifest.toml || exit /b 1
+python "%ROOT%tools\stack_access.py" --mp
 exit /b %errorlevel%
 
 rem Sets up the x64 MSVC environment from any Visual Studio 2022 edition.

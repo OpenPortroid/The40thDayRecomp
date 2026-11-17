@@ -41,6 +41,19 @@ namespace ao2::ue3
   // may be neither.
   bool IsLive(const uint8_t *base, uint32_t object);
 
+  // A pass over many objects on this thread (every object of GObjObjects):
+  // within its lifetime the committed regions IsLive / IsA / ObjectName find
+  // readable are remembered, not asked of VirtualQuery for each object again
+  // (a pass of three IsA an object took seconds - a level load seemingly
+  // hung). Cleared when the outermost one ends: keep it to one pass.
+  struct ScanScope
+  {
+    ScanScope();
+    ~ScanScope();
+    ScanScope(const ScanScope &) = delete;
+    ScanScope &operator=(const ScanScope &) = delete;
+  };
+
   // Whether `object`'s class is `cls` or derives from it.
   bool IsA(const uint8_t *base, uint32_t object, uint32_t cls);
 

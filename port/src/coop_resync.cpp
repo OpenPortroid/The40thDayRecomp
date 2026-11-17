@@ -509,6 +509,7 @@ namespace
         PPCContext keep = ctx;
         ctx.r7.u64 = 1; // no check: the host's place is right whatever is there here
         ctx.r8.u64 = 0;
+        ao2::guest::Call(ctx, base, kFarMoveActor, stack, world, pawn, dest, 0, 1);
         ctx = keep;
         for (uint32_t i = 0; i < 3; ++i)
         {
@@ -699,6 +700,7 @@ namespace
         PPCContext keep = ctx;
         ctx.r7.u64 = 1;
         ctx.r8.u64 = 0;
+        ao2::guest::Call(ctx, base, kFarMoveActor, stack, LoadU32(base, kWorld), pawn, dest, 0, 1);
         ctx = keep;
         Log("frame %u: TEST own character moved here", frame);
       }

@@ -32,6 +32,7 @@ namespace utils
   {
     namespace fs = std::filesystem;
     fs::path dir = SettingsDir();
+    for (const char *file : {"hardware.toml", "mapping.toml", "online.toml", "graphics.toml", "audio.toml"})
     {
       if (fs::path p = dir / file; fs::exists(p))
       {

@@ -15,6 +15,10 @@ namespace ao2::console
   void Queue(std::string line);
   // Game thread: loads a campaign checkpoint (e.g. 02_01) in single player.
   bool LoadCheckpoint(PPCContext &ctx, uint8_t *base, const std::string &name);
+  // Any thread: the port loaded a checkpoint within the last 30 s. Loaded from
+  // the main menu, the menu leaving the screen runs its highlighted item -
+  // Versus included (mp_launch.cpp ignores that one then).
+  bool CheckpointLoadRecent();
 
   // A command that ran (Queue, console.txt) and what the engine answered.
   struct Entry

@@ -1,3 +1,4 @@
+// debug_menu.h - The F1 menu (see debug_menu.cpp).
 #pragma once
 
 #include <cstdint>

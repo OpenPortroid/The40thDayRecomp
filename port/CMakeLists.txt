@@ -42,12 +42,19 @@ set(AO40RECOMP_SOURCES
     src/limiter_wait.cpp
     src/frame_time.cpp
     src/decouple.cpp
+    src/shadow_skip.cpp
     src/interp_camera.cpp
     src/interp_objects.cpp
+    src/draw_trace.cpp
     src/render_idle.cpp
+    src/fence_wait.cpp
+    src/guest_locks.cpp
+    src/d3d_packets.cpp
+    src/guest_crt.cpp
     src/d3d_wait.cpp
     src/movie_fade.cpp
     src/movie_free.cpp
+    src/gfx_input_lock.cpp
     src/cutscene_skip.cpp
     src/game_thread.cpp
     src/movie_io.cpp
@@ -56,11 +63,28 @@ set(AO40RECOMP_SOURCES
     src/input_script.cpp
     src/autopilot.cpp
     src/scaleform_guard.cpp
+    src/keyboard_prompts.cpp
+    src/action_keys.cpp
+    src/shooter_keys.cpp
     src/mouse_aim.cpp
+    src/recoil.cpp
+    src/camera_shake.cpp
+    src/post_effects.cpp
     src/menu_mouse.cpp
+    src/menu_settings.cpp
+    src/mp_launch.cpp
+    src/split_join.cpp
+    src/port_dialog.cpp
     src/perf_overlay.cpp
     src/perf_host.cpp
+    src/subtitles.cpp
+    src/game_language.cpp
+    src/cyrillic_fonts.cpp
+    src/ue3_fonts.cpp
+    src/text_probe.cpp
     src/debug_menu.cpp
+    src/achievements.cpp
+    src/audio_settings.cpp
     src/ui_theme.cpp
     src/hang_watchdog.cpp
     src/log_files.cpp
@@ -78,6 +102,7 @@ set(AO40RECOMP_SOURCES
     src/coop_resync.cpp
     src/coop_render_sync.cpp
     src/ue3_reflect.cpp
+    src/movie_codec_guard.cpp
     src/pgo.cpp
     src/gpu/native/native_graphics_system.cpp
     src/gpu/native/pm4.cpp
@@ -123,6 +148,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 if(WIN32)
+    target_link_libraries(ao40recomp PRIVATE d3d12 dxgi d3dcompiler ws2_32 iphlpapi synchronization dbghelp pdh gdi32 winmm)
 endif()
 
 # Online play over Steam (src/steam_net.cpp) with the Steamworks SDK in
@@ -155,8 +181,20 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/settings/gamecontrollerdb.txt")
         COMMENT "Copying gamecontrollerdb.txt next to ao40recomp.exe")
 endif()
 
+# The subtitles (subtitles.cpp reads subtitles\<language>.tsv next to the exe).
 add_custom_command(TARGET ao40recomp POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/subtitles"
+            "$<TARGET_FILE_DIR:ao40recomp>/subtitles"
+    COMMENT "Copying the subtitles next to ao40recomp.exe")
+
+# The Russian text (game_language.cpp reads localization/rus/*.int next to the exe).
 add_custom_command(TARGET ao40recomp POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/localization"
+            "$<TARGET_FILE_DIR:ao40recomp>/localization"
+    COMMENT "Copying the Russian text next to ao40recomp.exe")
+
 # Offline shader translator check (see tools/xenos_hlsl_test.cpp).
 if(WIN32)
     add_executable(xenos_hlsl_test
@@ -170,4 +208,15 @@ if(WIN32)
         src/gpu/xenos/ucode.cpp
     )
     target_link_libraries(xenos_hlsl_test PRIVATE rex::runtime d3dcompiler)
+
+    # The fonts with Cyrillic built outside the game (see tools/cyrillic_fonts_test.cpp).
+    add_executable(cyrillic_fonts_test tools/cyrillic_fonts_test.cpp src/cyrillic_fonts.cpp src/ue3_fonts.cpp)
+    target_link_libraries(cyrillic_fonts_test PRIVATE rex::runtime gdi32)
+endif()
+
+# Versus: the multiplayer executable recompiled as ao40mp.exe (port/mp), once
+# its code is generated (build.cmd codegen-mp).
+set(AO40_BUILD_MP ON CACHE BOOL "Build ao40mp.exe (Versus) when port/mp/generated is there")
+if(AO40_BUILD_MP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/mp/generated/default/sources.cmake")
+    add_subdirectory(mp)
 endif()

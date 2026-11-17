@@ -1,0 +1,823 @@
+[CSADescription]
+05_MO_TakeBribe=ВЗЯТЬ ВЗЯТКУ
+05_MO_StopBrez=ОСТАНОВИТЬ БРЕЖНЕВА
+None=НЕТ
+Use=ИСПОЛЬЗОВАТЬ
+Execute=КАЗНИТЬ
+Free=ОТКАЗАТЬСЯ
+PushVehicle=ТОЛКАТЬ МАШИНУ
+KillGuard=УБИТЬ ОХРАННИКА
+WalkAway=ПОЩАДИТЬ
+EnterVehicle=СЕСТЬ
+GenericReject=НЕТ
+GenericAccept=ДА
+GenericAbort=ОТМЕНИТЬ ДЕЙСТВИЕ
+BackToBack=СПИНА К СПИНЕ
+PowerMode=ОВЕРКИЛЛ
+StepJump=ПОДСАДКА
+PullUp=ПОДТЯНУТЬ
+DragPartner=НАЖАТЬ - ТАЩИТЬ, УДЕРЖИВАТЬ - ЛЕЧИТЬ
+DragPartner_SplitScreen=ТАЩИТЬ
+HealPartner=УДЕРЖИВАТЬ - ЛЕЧИТЬ
+OpenDoor=НАЖАТЬ ИЛИ УДЕРЖИВАТЬ - ОТКРЫТЬ
+OpenDoor_Partner=ОТКРЫТЬ
+FiremanCarry=НЕСТИ НА ПЛЕЧЕ
+Flip=ОПРОКИНУТЬ
+DragMe=ТАЩИ МЕНЯ!
+RiotShield=ВЗЯТЬ ЩИТ
+RiotShield_Detach=БРОСИТЬ ЩИТ
+GenericContinue=ПРОДОЛЖИТЬ ДЕЙСТВИЕ
+CoopRopeAbort=ОБРЕЗАТЬ ТРОС
+RiotShield_Coop=ПАРНЫЙ ЩИТ
+Coop_Orders=ПАРНЫЕ ДЕЙСТВИЯ
+Partner_Orders=ПРИКАЗЫ НАПАРНИКУ
+Partner_Attack=ВПЕРЕД
+Partner_Defend=КО МНЕ
+Partner_HoldPosition_Passive=СТОЯТЬ НА МЕСТЕ
+Partner_Defend_Passive=КО МНЕ
+Partner_Defend_Aggressive=КО МНЕ
+Partner_Attack_Passive=ВПЕРЕД
+Partner_Attack_Aggressive=ВПЕРЕД
+Back=НАЗАД
+ExchangeWeapon=СМЕНИТЬ ОРУЖИЕ
+CoopRope=ПАРНЫЙ СПУСК
+BaseJump=БЕЙСДЖАМП
+ToggleAggro=ПЕРЕКЛЮЧИТЬ АГРО
+Partner_HoldPosition_Aggressive=СТОЯТЬ НА МЕСТЕ
+ChuteLeft=ВЛЕВО
+ChuteRight=ВПРАВО
+ChuteSpeedUp=УСКОРИТЬСЯ
+ChuteSlowDown=ВЫРОВНЯТЬ
+FeignDeath_Start=ПРИТВОРИТЬСЯ МЕРТВЫМ
+FeignDeath_Stop=ВСТАТЬ
+ClimbLadder=ЗАЛЕЗТЬ
+CoopRocket=ПАРНАЯ РАКЕТА
+PAI_RopeDown=ОПУСТИТЬ
+PAI_RopeUp=ПОДНЯТЬ
+PAI_RopeLeft=ВЛЕВО
+PAI_RopeRight=ВПРАВО
+StepJump_Down=ОПУСТИТЬ
+StepJump_Up=ПОДНЯТЬ
+MPBuyWeapons=КУПИТЬ ОРУЖИЕ
+MPRevivePartner=ПОДНЯТЬ НАПАРНИКА
+Inventory_Explosives=ВЗРЫВЧАТКА
+Inventory_Primary=ОСНОВНОЕ
+Inventory_Secondary=ДОПОЛНИТЕЛЬНОЕ
+Inventory_Special=СПЕЦИАЛЬНОЕ
+Inventory_SwitchPrimaryFrontMount=ОСНОВНОЕ
+Inventory_SwitchExplosives=ВЗРЫВЧАТКА
+Inventory_None=УБРАТЬ
+CoopSnipe_Countdown=ОТСЧЕТ
+Wounded_CallForHelp=ПОЗВАТЬ НА ПОМОЩЬ
+LockToCharacter=ЗА НАПАРНИКОМ
+Morality_Join=ПОЗВАТЬ С СОБОЙ
+Morality_Leave=ПРОГНАТЬ
+TakeFriendlyHostage=ЗАДЕРЖАТЬ ЖИТЕЛЯ
+TakeHostileHostage=ВЗЯТЬ В ЗАЛОЖНИКИ
+TakeHostileGruntHostage=СХВАТИТЬ БОЙЦА
+TakeHostileEliteHostage=СХВАТИТЬ ОФИЦЕРА
+OrderPartnerToUse=НАПАРНИК - ИСПОЛЬЗОВАТЬ
+GPS_Tag=ОТМЕТИТЬ
+GPS_TagMarked=ОТМЕТИТЬ ЦЕЛИ
+CoopSurrender=ЛОЖНАЯ СДАЧА ВДВОЕМ
+Surrender=ЛОЖНАЯ СДАЧА
+SneakKill=ТИХОЕ УБИЙСТВО
+Confirm_Value=ПОДТВЕРДИТЬ
+FreeHostage=СПАСТИ
+Drag_Abort=ОТПУСТИ МЕНЯ
+Take_Collectable=ВЗЯТЬ
+TakeTemporaryWeapon=УДЕРЖИВАТЬ - ВЗЯТЬ
+TakeTemporaryWeaponAmmo=УДЕРЖИВАТЬ - ВЗЯТЬ ПАТРОНЫ
+TieGuard=СВЯЗАТЬ
+HoldTurret=ВЗЯТЬ ТУРЕЛЬ
+DisableTurret=ОТКЛЮЧИТЬ ТУРЕЛЬ
+OrderTieGuard=НАПАРНИК - СВЯЗАТЬ
+OrderTakeHostage=НАПАРНИК - ВЗЯТЬ В ЗАЛОЖНИКИ
+OrderRelease=НАПАРНИК - ОТПУСТИТЬ
+OrderDropShield=НАПАРНИК - БРОСИТЬ ЩИТ
+HostageInfo=ОТПУСТИТЬ (УДЕРЖИВАТЬ - ДЕЙСТВИЯ)
+ExitPartnerLock=ОТОЙТИ ОТ НАПАРНИКА
+HostageLock_Hit=ОГЛУШИТЬ (УДЕРЖИВАТЬ - КАЗНИТЬ)
+HostageLock_Release=ОТПУСТИТЬ
+ClimbDown=ПРЕДЛОЖИТЬ СПУСК
+StepJump_Accept=ПРИНЯТЬ ПОДСАДКУ
+PullUp_Accept=ПРИНЯТЬ ПОМОЩЬ
+ClimbDown_Accept=ПРИНЯТЬ СПУСК
+GrabLedge=ЗАЦЕПИТЬСЯ
+HelpUpFromLedge=ПОДТЯНУТЬ
+Reload=ПЕРЕЗАРЯДИТЬ
+B2B_MoveLeft=ВЛЕВО
+B2B_MoveRight=ВПРАВО
+B2B_MoveForwar=ВПЕРЕД
+B2B_MoveBackward=НАЗАД
+MashButton=
+SlideButton=ПОДКАТ
+KneelButton=ВСТАТЬ НА КОЛЕНО
+ExitButton=ВЫХОД
+HostageLock_AdvancedLock_Back=НАЗАД
+HostageLock_AdvancedLock_Front=ЖИВОЙ ЩИТ!
+HostageLock_AdvancedLock_PositiveEmote=ЭЙ, ПОЛЕГЧЕ.
+HostageLock_AdvancedLock_NegativeEmote=СПОКОЙНО!
+HostageLock_AdvancedLock_Hit=ИЗБИТЬ
+HostageLock_AdvancedLock_DownAndTie=СВЯЗАТЬ
+RockPaperScissors_Rock=КАМЕНЬ
+RockPaperScissors_Paper=БУМАГА
+RockPaperScissors_Scissors=НОЖНИЦЫ
+Disarm=ЗАБРАТЬ ОРУЖИЕ
+Return_Weapons=ВЕРНУТЬ ОРУЖИЕ
+Cancel=ОТМЕНА
+DropBomb=ЗАЛОЖИТЬ БОМБУ
+GrabBomb=ВЗЯТЬ БОМБУ
+QuickDraw=КТО БЫСТРЕЕ!
+RockPaperScissors=К/Н/Б
+HandSlapping_Happy=:)
+HandSlapping_Angry=:(
+Plant_Beacon=УСТАНОВИТЬ МАЯК
+Plant_C4=ЗАЛОЖИТЬ C4
+Start_Next_Map=КОНЕЦ ГЛАВЫ
+EnterWeaponCustomization=УДЕРЖИВАТЬ - НАСТРОИТЬ ОРУЖИЕ
+AcceptWeaponCustomization=ПРИНЯТЬ НАСТРОЙКУ
+RejectWeaponCustomization=ОТМЕНИТЬ НАСТРОЙКУ
+DropShield=БРОСИТЬ ЩИТ
+SearchSupplyCrate=ОБЫСКАТЬ ЯЩИК
+GetSniperRifle=ВЗЯТЬ ВИНТОВКУ
+StayHidden=НЕ ВЫСОВЫВАТЬСЯ
+Partner=НАПАРНИК
+KillJonah=УБИТЬ ИОНУ
+KillPartner=УБИТЬ НАПАРНИКА
+[Objectives]
+Objectives=Задачи
+PrimaryObjectives=Текущие задачи
+SubObjectives=Подзадачи
+ObjectiveDesc=Описание задачи
+ObjectiveReward=Награда
+ObjectiveStatus=Статус
+CompletedObjectives=Выполненные задачи
+ObjectiveTotalCash=Всего денег
+ObjectiveExplorationItems=Найденные предметы:
+[Shell_PauseMenu]
+RestartFromCheckpoint="Начать с контрольной точки"
+QuitGame="Выйти из игры"
+PAUSE="ПАУЗА"
+Resume="Продолжить"
+GameOver=ИГРА ОКОНЧЕНА
+[Shell_OptionMenu]
+GameplayOptions="Настройки игры"
+Controls="Управление"
+AVOptions="Звук/изображение"
+ChooseChar=Выбор персонажа
+PreferredChar=Предпочитаемый персонаж
+OPTIONS="НАСТРОЙКИ"
+SelectDevice="Выбрать устройство хранения"
+[Shell_MainMenu]
+PressStart="Нажмите <Fonts:00_fonts.Xbox360_18pt>;<Fonts:/>"
+PressStart_PS3="Нажмите <Fonts:00_fonts.Xbox360_18pt>;<Fonts:/>"
+MainMenu="Главное меню"
+CampaignMode="Кампания"
+VersusMode="Противостояние"
+Weapons="Оружие"
+Options="Настройки"
+;OBSOLETE
+DownloadableContent="Загружаемый контент"
+DownloadableContent_PS3="Загружаемый контент"
+Extras="Бонусы"
+Credits=Титры
+UnlockWeapon=Открыть оружие
+EnterCode=Ввести код
+EnterCodeDesc=Введите специальный код, чтобы открыть оружие
+PS3AutoSaveWarning_Title=Автосохранение
+PS3AutoSaveWarning_Message=Игра сохраняется автоматически. Не выключайте питание, когда мигает индикатор обращения к жесткому диску.
+;OBSOLETE
+PS3OSKeyboardInitText="Введите имя игрока"
+PS3Player1ProfileManagementWarning_Title=Управление профилями
+PS3Player1ProfileManagementWarning_Message="При возврате в меню управления профилями текущий профиль игрока 1 будет выгружен.  Продолжить?"
+[Shell_Campaign]
+SinglePlayer="Одиночная игра"
+Splitscreen="Разделенный экран"
+HostOpenGame="Открытая игра"
+HostPrivateGame="Закрытая игра"
+Join="Присоединиться к игре"
+[Shell_SinglePlayer]
+NewCampaign="Новая кампания"
+ContinueFromCheckpoint="Продолжить"
+SelectMission="Выбрать миссию"
+[Shell_HostGame]
+NewMission="Новая миссия"
+Friends="Друзья"
+KickPlayer="Исключить игрока"
+StartGame="Начать игру"
+[Shell_JoinGame]
+Lobby="Лобби"
+HostName="Имя хоста"
+Operation="Операция"
+Difficulty="Сложность"
+ConnectionRank="Качество связи"
+[Shell_Options]
+Options1=Настройки игрока 1
+Options2=Настройки игрока 2
+GameplayOptions="Настройки игры"
+Controls="Управление"
+AVOptions="Звук/изображение"
+Gameplay_FadingHealth="Скрывать здоровье"
+Gameplay_FadingAmmo="Скрывать боезапас"
+Controls_Vibration="Вибрация"
+Controls_AimSensitivity="Чувствительность прицела"
+Controls_InvertY="Инверсия оси Y"
+AV_Brightness="Яркость"
+AV_TVType="Тип телевизора"
+AV_DialogueVolume="Громкость диалогов"
+AV_MusicVolume="Громкость музыки"
+AV_FXVolume="Громкость эффектов"
+AutoConnect="Автоподключение к EA Online"
+[Shell_Weapons]
+PrimaryWeapons="Основное оружие"
+SecondaryWeapons="Дополнительное оружие"
+SpecialWeapons="Специальное оружие"
+Armor="Броня"
+WouldYouLike="Экипировать"
+InInventorySlot="в ячейку инвентаря"
+Yes="да"
+No="нет"
+Masks="Маски"
+BodyArmor="Бронежилет"
+Shop1="Магазин игрока 1"
+Shop2="Магазин игрока 2"
+TotalCash="Всего денег"
+CashRemaining="Осталось денег"
+WeaponPurchased="Оружие куплено!"
+WouldYouLikeToUpgradeNow="Улучшить сейчас?"
+Damage="Урон"
+Spread="Точность"
+Ammo="Боезапас"
+Aggro="Агро"
+[Online]
+ToS="Условия использования EA Online"
+InfoShare="Обмен информацией"
+FinishReg="Чтобы завершить регистрацию в EA, ответьте на вопросы:"
+ShareEA="Сообщать мне о продуктах, новостях и событиях EA?"
+ShareExternal="Передавать мои данные избранным партнерам EA?"
+EAMumboJumbo=Если вам 13 лет или больше, для сетевой игры нужна учетная запись EA. Нажимая «Отправить», вы соглашаетесь, что Microsoft передаст данные вашей учетной записи Xbox через Интернет компании Electronic Arts в США для создания учетной записи EA
+ConnectingToPlasma_Message="Подключение к серверам EA..."
+ConnectingToPlasma_Title="Подключение"
+SendingToPlasma_Message="Отправка данных на серверы EA..."
+SendingToPlasma_Title="Отправка данных"
+EnteringGameSetup_Message="Переход к экрану настройки игры..."
+EnteringGameSetup_Title="Настройка игры"
+EnteringReadyRoom_Message="Переход в комнату ожидания..."
+ReadyRoom=Комната ожидания
+[Shell_Versus]
+CustomMatch="Свой матч"
+QuickMatch="Быстрый матч"
+Leaderboards="Рейтинги"
+;OBSOLETE
+FriendsOnly="Только друзья"
+GlobalRankings="Мировой рейтинг"
+PlayNow="Играть"
+JoinMatch="Присоединиться"
+Host=Хост:
+GameType=Режим:
+HostOpenMatch="Создать открытый матч"
+HostPrivateMatch="Создать закрытый матч"
+;OBSOLETE
+HelpZone="Справка"
+Home="Статистика"
+Ranked="Рейтинговый"
+;OBSOLETE
+Unranked="Без рейтинга"
+MatchFind="Поиск игрового сеанса..."
+ChooseMap="Карта"
+ChooseGame="Режим"
+SelectMapTitle="Выбор карты/режима"
+ChooseMapName="Выбрать карту"
+ChooseGameType="Выбрать режим"
+ChooseRoundLength="Длительность раунда"
+;OBSOLETE
+ChooseMoneyGoal="Цель по деньгам"
+;OBSOLETE
+ChooseAISettings="Настройки ИИ"
+CustomizeSkin="Настроить персонажа"
+VS="VS"
+Rankings="Рейтинги"
+Achievements="Достижения"
+SelectMapOverlay="Выбрать карту"
+Standings="Итоги"
+Rank="Место"
+GamerTag="Тег игрока"
+OnlineID="Сетевое имя"
+Ready="Готов"
+CycleLeft=<Fonts:00_fonts.Xbox360_18pt>]<Fonts:/>Влево
+CycleRight=Вправо<Fonts:00_fonts.Xbox360_18pt>^<Fonts:/>
+CycleMapLeft=<Fonts:00_fonts.Xbox360_18pt>]<Fonts:/>Карты
+CycleMapRight=Карты<Fonts:00_fonts.Xbox360_18pt>^<Fonts:/>
+CycleGameTypeLeft=<Fonts:00_fonts.Xbox360_18pt>_<Fonts:/>Режимы
+CycleGameTypeRight=Режимы<Fonts:00_fonts.Xbox360_18pt>`<Fonts:/>
+CycleStatLeft=<Fonts:00_fonts.Xbox360_18pt>_<Fonts:/>Статистика
+CycleStatRight=Статистика<Fonts:00_fonts.Xbox360_18pt>`<Fonts:/>
+SelectGamerTags=Теги игроков<Fonts:00_fonts.Xbox360_18pt>^<Fonts:/>
+SelectGameOptions=<Fonts:00_fonts.Xbox360_18pt>]<Fonts:/>Настройки игры
+[Shell_PS3Friends]
+FriendName="Имя друга"
+InviteSent="Приглашение отправлено"
+InviteReceived="Получено приглашение"
+VoiceEnabled="Голос включен"
+[Shell_Difficulty]
+SelectDifficulty="Выбор сложности"
+Easy="Новобранец"
+Medium="Контрактник"
+Hard="Профессионал"
+Easy_description="Новичок в шутерах - пройдите этот режим, чтобы открыть все основное оружие и сложность «Профессионал»"
+Medium_description="Опытный игрок - пройдите этот режим, чтобы открыть все основное оружие и сложность «Профессионал»"
+Hard_description="Хардкорный игрок - пройдите этот режим, чтобы открыть все оставшееся оружие"
+[Demo]
+Demo=Демоверсия
+ExitDemo_Message=Вы действительно хотите выйти из демоверсии?
+ExitDemo_Title=Выход из демоверсии
+ExitDemo_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/> Выйти из демоверсии <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/> Отмена
+OnlineCoop=Кооператив по сети
+ControllerLT=Точный прицел
+ControllerLB=Выбор инвентаря
+ControllerLeftStick=Движение / присесть
+ControllerRightStick=Камера / прицел
+ControllerBack=GPS
+ControllerStart=Пауза
+ControllerDPad=Приказы / инвентарь
+ControllerRT=Огонь
+ControllerRB=Парные действия
+ControllerY=Кувырок / скольжение
+ControllerB=Отменить парное действие
+ControllerX=Перезарядка
+ControllerA=Использовать
+ControllerL3=Присесть
+DemoQuit=КОНЕЦ ДЕМОВЕРСИИ
+DemoGameEnd=ЗАКАЖИТЕ СВОЙ ЭКЗЕМПЛЯР СЕЙЧАС И ПОЛУЧИТЕ ЭКСКЛЮЗИВНЫЙ МЕСЯЦ ДОСТУПА К БОНУСНОМУ РЕЖИМУ «ЭВАКУАЦИЯ»! ПОДРОБНОСТИ НА ARMYOFTWO.COM.
+QuitToMainMenuDemo_Message=Вы действительно хотите выйти?  Весь прогресс будет потерян.
+DemoLegalMumboJumbo=Эта демоверсия предназначена только для рекламных целей и не может продаваться, сдаваться в прокат или копироваться. Любое несанкционированное использование демоверсии запрещено законом.
+[InGameMessages]
+PS3AutoConnect_Title=Автоматическое подключение
+PS3AutoConnect_Message=Чтобы играть по сети и получать приглашения от друзей, необходимо подключиться к EA Online.  Подключаться к EA Online автоматически при каждом запуске игры?
+SwapRequest_Title=Смена команды
+SwapRequest_Message=Вы отправили запрос на смену команды.   Если игрок из другой команды тоже отправит запрос, смена произойдет.  Продолжить?
+PS3PrivateInstructions_Message="Чтобы сыграть в закрытую сетевую игру, пригласите 3 друзей на экран настройки игры и перейдите в комнату ожидания.  Незанятые места станут доступны другим игрокам после входа в комнату ожидания."
+PS3PrivateInstructions_Title="Настройка игры"
+PrivateInstructions_Message="Чтобы сыграть в закрытую сетевую игру, пригласите 3 друзей на экран настройки игры и перейдите в комнату ожидания.  Незанятые места станут доступны другим игрокам после входа в комнату ожидания.  Чтобы играть с напарником на разделенном экране, выберите «Вход гостя» на экране настройки игры."
+PrivateInstructions_Title="Настройка игры"
+GuestSignInInstructions_Message="Чтобы играть с другом в сеансе Xbox LIVE на разделенном экране, войдите как гость с контроллера Xbox 360 друга, когда появится запрос."
+GuestSignInInstructions_Title="Вход гостя"
+[ErrorMessages]
+NoConnection_Title=Нет подключения
+NoConnection_Message=Нет подключения к Xbox LIVE или серверам EA. Для доступа к сетевым функциям этой игры необходимо подключение к Xbox LIVE и серверам EA. Проверьте сетевой кабель, убедитесь, что вы вошли в Xbox LIVE, и повторите попытку.
+NoConnection_Message_PS3=Нет подключения к PlayStation®Network или серверам EA. Для сетевых функций этой игры нужно подключение к PlayStation®Network и серверам EA. Проверьте сетевой кабель, убедитесь, что вы вошли в PlayStation®Network, и повторите попытку.
+DLCCannotStartGame_Title=Не удалось начать игру
+DLCCannotStartGame_Message=Не удалось начать игру, так как выбранная карта есть не у всех игроков. Выберите другую карту и повторите попытку.
+DLCHostCantStart_Message=Хост не смог начать игру на загружаемой карте: у этого игрока ее нет.
+DLCHostCantStart_Message_PS3=Хост не смог начать игру на загружаемой карте: у этого игрока ее нет.
+DLCCantJoin360_Title=Не удалось присоединиться
+DLCCantJoin360_Message=Не удалось присоединиться к игре: у вас нет необходимого загружаемого контента.
+DLCCantJoinPS3_Message=Не удалось присоединиться к игре: у вас нет необходимого пакета загружаемых данных.
+DLCNotAllHaveIt_Title=Нет загружаемого контента
+DLCNotAllHaveIt_Title_PS3=Нет загружаемого контента
+DLCNotAllHaveIt_Message=Этот загружаемый контент есть не у всех игроков.
+DLCNotAllHaveIt_Message_PS3=Этот загружаемый контент есть не у всех игроков.
+DLCMissingString=Для участия в этой игре нужен дополнительный загружаемый контент
+DLCMissingString_PS3=Для участия в этой игре нужен дополнительный загружаемый контент
+DLCCorrupted_Message=Часть загруженного контента нельзя использовать: файлы повреждены.
+NoRestartFromSecondPlayer_Title=Перезапуск недоступен
+NoRestartFromSecondPlayer_Message=Функция «Перезапуск с контрольной точки» в режиме разделенного экрана доступна только первому игроку.
+NoRestartFromClient_Title=Перезапуск недоступен
+NoRestartFromClient_Message=Функция «Перезапуск с контрольной точки» доступна только хосту игры.
+NoRankedWithGuest_Title=Гости не допускаются
+NoRankedWithGuest_Message=Рейтинговые матчи недоступны, если выполнен вход гостя. Чтобы сыграть рейтинговый матч, выполните выход гостя.
+NoGuestWithRanked_Message=Вход гостя недоступен в рейтинговых матчах.
+NoGuestGameFull_Title=Игра заполнена
+NoGuestGameFull_Message=Невозможно выполнить вход гостя: игра заполнена.
+NoInvitesInRanked_Title=Приглашения недоступны
+NoInvitesInRanked_Message=Приглашения в игру недоступны в рейтинговых матчах.
+QuickMatchTimeOut_Title=Игры не найдены
+QuickMatchTimeOut_Message=Время быстрого поиска истекло: сетевые игры не найдены.
+QuickMatchTimeOut_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/> Искать снова <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/> Свой матч <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/> Отмена
+MPNeedMorePlayers_Title=Нужно больше игроков
+MPNeedMorePlayers_Message=Игру нельзя начать, пока не подключатся и не будут готовы еще 3 игрока.
+MPNoSwapWithGuest_Title=Смена команд недоступна
+MPNoSwapWithGuest_Message=Смена команд недоступна, если в игре есть гость.
+CoopNeedMorePlayers_Title=Нужно больше игроков
+CoopNeedMorePlayers_Message=Для кооператива на одном экране нужны два игрока. Подключите второй контроллер и повторите попытку.
+;OBSOLETE VERIFY
+Options_Title=Требуется вход
+;OBSOLETE VERIFY
+Options_Message=Для доступа к настройкам необходимо войти хотя бы в один профиль игрока.
+LockedMissions_Title=Выбор миссии закрыт
+LockedMissions_Message=Выбор миссии станет доступен после прохождения хотя бы одной миссии. Начните новую кампанию.
+MPBack_Title=Внимание
+MPBack_Message=Если вы покинете экран настройки игры, подключение к серверам EA будет разорвано. Продолжить?
+MPBackPS3_Message=Вы действительно хотите покинуть сетевое лобби?
+CoopLobbyBack_Title=Внимание
+CoopLobbyBack_Message=Если вы покинете кооперативное лобби, подключение к серверам EA будет разорвано. Продолжить?
+CoopLobbyBackPS3_Message=Вы действительно хотите покинуть кооперативное лобби?
+EAAcctReq_Title="Требуется учетная запись EA"
+EAAcctReq_Message="Для сетевой игры необходима действующая учетная запись EA."
+EAAcctReq_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/> Создать учетную запись <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/> Назад
+EAToSMustAccept_Title=Внимание
+EAToSMustAccept_Message=Для сетевой игры необходимо принять условия использования EA.
+EAToSMustAccept_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/> К условиям <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/> Выход
+AO2NotEnoughCash_Title=Не хватает денег
+AO2NotEnoughCash_Message=У вас не хватает денег на эту покупку.
+AO2NotEnoughCash_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Продолжить <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Сбросить и выйти
+AO2LockedUpgrades_Title=Закрыто
+AO2LockedUpgrades_Message=Это улучшение пока закрыто, его нельзя купить. Чтобы открыть улучшения, купите все детали более низкого уровня.
+AO2LockedArmorMedium_Message=Среднюю броню можно надеть только после прохождения миссии «Афганистан».
+AO2LockedArmorHeavy_Message=Тяжелую броню можно надеть только после прохождения миссии «Авианосец».
+;OBSOLETE VERIFY
+StrictNAT_Title=Невозможно создать игру
+;OBSOLETE VERIFY
+StrictNAT_Message=Невозможно создать сетевую игру из-за настроек брандмауэра. Проверьте параметры безопасности брандмауэра.
+NewContent_Title=Доступен новый контент
+NewContent_Message=Доступен новый контент для загрузки. Перейти в Xbox LIVE Marketplace?
+NewContent_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Магазин Xbox LIVE <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+NoDevice_Title=Нет устройства хранения
+NoDevice_Message=Не выбрано устройство хранения для сохранения контрольных точек. Выбрать устройство хранения сейчас?
+NoDevice_ButtonLabel=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать устройство <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Продолжить без сохранения
+NoDeviceLoad_Title=Нет устройства хранения
+NoDeviceLoad_Message=Не выбрано устройство хранения для загрузки контрольных точек. Выбрать устройство хранения сейчас?
+NoDeviceLoad_ButtonLabel=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать устройство <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+NoMoreDevice_Title=Нет устройства хранения
+NoMoreDevice_Message=Конфигурация устройств хранения изменилась. Возможно, устройство хранения было подключено или отключено. Без выбранного устройства хранения контрольные точки сохраняться не будут. Выбрать устройство хранения сейчас?
+NoMoreDevice_ButtonLabel=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать устройство <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Продолжить без сохранения
+NoMoreDeviceLoad_Title=Нет устройства хранения
+NoMoreDeviceLoad_Message=Конфигурация устройств хранения изменилась. Возможно, устройство хранения было подключено или отключено. Выбрать устройство хранения сейчас?
+NoMoreDeviceLoad_ButtonLabel=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать устройство <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+NoMoreDeviceDURINGLoad_Title=Нет устройства хранения
+NoMoreDeviceDURINGLoad_Message=Не удалось загрузить контрольную точку: конфигурация устройств хранения изменилась. Возможно, устройство хранения было подключено или отключено. Верните устройство хранения, с которого загружались контрольные точки, и повторите попытку.
+ErrorSavingCheckpoint_Title=Ошибка сохранения
+ErrorSavingCheckpoint_Message=При сохранении контрольной точки произошла ошибка. Контрольная точка не сохранена.
+ErrorSavingCheckpointInvalidDevice_Title=Ошибка сохранения
+ErrorSavingCheckpointInvalidDevice_Message=При сохранении контрольной точки произошла ошибка. Устройство хранения, выбранное для сохранения контрольных точек, недоступно. Контрольная точка не сохранена.
+ErrorProfileCorrupted_Title=Сохранение повреждено
+ErrorProfileCorrupted_Message=Файл сохранения Army of TWO™: The 40th Day поврежден, часть данных могла быть потеряна.
+NotLoggedIn_Title=Вход не выполнен
+NotLoggedIn_Message=Вы не вошли в профиль игрока. Без входа в профиль игрока вы не сможете сохранять прогресс и настраивать оружие. Войти в профиль игрока сейчас?
+;OBSOLETE VERIFY
+NotLoggedIn_Message_PS3=Вход с сетевым идентификатором не выполнен. Без входа нельзя сохранять прогресс и настраивать оружие. Войти сейчас?
+CannotShowFriends_Message_PS3=Вход с сетевым идентификатором не выполнен. Чтобы открыть список друзей, необходимо войти.
+NotLoggedIn_ButtonLabel=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Профили игроков  <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Продолжить без сохранения
+NEEDLoggedIn_ButtonLabel=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Профили игроков <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+NotLoggedInContinue_Title=Вход не выполнен
+NotLoggedInContinue_Message=Вход в профиль игрока не выполнен. Чтобы продолжить кампанию с сохраненной контрольной точки, необходимо войти.
+;OBSOLETE VERIFY
+NotLoggedInContinue_Message_PS3=Вход с сетевым идентификатором не выполнен. Чтобы продолжить кампанию с сохраненной контрольной точки, необходимо войти.
+NotLoggedInForShopping_Message=Вы не вошли в профиль игрока. Без входа в профиль игрока покупки оружия и брони не будут сохранены. Войти в профиль игрока сейчас?
+;OBSOLETE VERIFY
+NotLoggedInForShopping_Message_PS3=Вход с сетевым идентификатором не выполнен. Чтобы сохранять покупки оружия и брони, необходимо войти.
+NotLoggedInForShoppingP1_Message=Игрок 1 не вошел в профиль. Без входа в профиль игрока покупки оружия и брони не будут сохранены. Войти в профиль игрока сейчас?
+NotLoggedInForShoppingP2_Message=Игрок 2 не вошел в профиль. Без входа в профиль игрока покупки оружия и брони не будут сохранены. Войти в профиль игрока сейчас?
+NeedTwoPlayers_Title=Нужно больше игроков
+NeedTwoPlayers_Message=Для игры на разделенном экране должны войти как минимум два игрока.
+NeedTwoPlayers_Title_PS3=Нужны два беспроводных контроллера
+NeedTwoPlayers_Message_PS3=Для режима разделенного экрана нужны два беспроводных контроллера.
+NeedTwoPlayersDemo_Title=Подключите второй контроллер
+NeedTwoPlayersDemo_Message=Для игры на разделенном экране нужны минимум два контроллера.
+NeedTwoPlayersDemo_Message_PS3=Для игры на разделенном экране подключите контроллер 2.
+;OBSOLETE VERIFY
+NeedOneMap_Title=Список карт пуст
+;OBSOLETE VERIFY
+NeedOneMap_Message=В списке карт должна быть хотя бы одна карта.
+;OBSOLETE VERIFY
+FeaturesUnavailable_Title=Вход не выполнен
+;OBSOLETE VERIFY
+FeaturesUnavailable_Message=Сетевая игра недоступна: вход в профиль игрока не выполнен. Войдите в профиль игрока, чтобы играть по сети.
+;OBSOLETE VERIFY
+FeaturesUnavailable_Message_PS3=Сетевая игра недоступна: вход с сетевым идентификатором не выполнен. Войдите с сетевым идентификатором, чтобы играть по сети.
+ErrorLoadingGame_Title=Ошибка загрузки
+ErrorLoadingGame_Message=Контрольная точка повреждена и не может быть использована.
+ErrorMissingMapForCheckpoint_Message=Для этой контрольной точки нужен загружаемый контент. Чтобы использовать сохранение, загрузите нужный контент снова.
+ErrorMissingMapForCheckpoint_Message_PS3=Для этой контрольной точки нужен загружаемый контент. Чтобы использовать сохранение, загрузите нужный контент снова.
+NoSaveGame_Title=Нет контрольной точки
+NoSaveGame_Message=На текущем устройстве хранения нет сохраненной контрольной точки.
+NoSaveGamePS3_Message=На жестком диске нет сохраненной контрольной точки.
+NeedGoldTier_Title=Требуется Xbox LIVE
+NeedGoldTier_Message=Вы не вошли в профиль игрока. Для доступа к сетевым функциям этой игры войдите в профиль игрока с доступом к Xbox LIVE.
+NeedGoldHaveOther_Message=Вы не вошли в профиль игрока с доступом к Xbox LIVE. Для доступа к сетевым функциям этой игры войдите в профиль игрока с доступом к Xbox LIVE.
+;OBSOLETE VERIFY
+NeedProfileForMultiplayer_Title=Требуется профиль игрока
+;OBSOLETE VERIFY
+NeedProfileForMultiplayer_Title_PS3=Требуется сетевой идентификатор
+;OBSOLETE VERIFY
+NeedProfileForMultiplayer_Message=Для сетевой игры необходимо войти в профиль игрока.
+;OBSOLETE VERIFY
+NeedProfileForMultiplayer_Message_PS3=Для сетевой игры необходимо войти с сетевым идентификатором.
+NeedProfileForAchievements_Title=Требуется профиль игрока
+NeedProfileForAchievements_Title=Требуется сетевой идентификатор
+NeedProfileForAchievements_Message=Для просмотра достижений необходимо войти в профиль игрока.
+NeedProfileForAchievements_Message_PS3=Для просмотра призов необходимо войти с сетевым идентификатором.
+NeedOnlinePermission_Title=Сетевая игра недоступна
+NeedOnlinePermission_Message=Эта функция недоступна из-за ограничений членства Xbox LIVE.
+NeedOnlinePermission_Message_PS3=Сетевые службы в вашей учетной записи PlayStation®Network отключены родительским контролем.
+LivePermissionLimited_Message=Эта функция недоступна из-за ограничений Xbox LIVE.
+NeedOnlinePermission_Chat_Title_PS3=Чат отключен
+NeedOnlinePermission_Chat_Message_PS3=Чат в вашей учетной записи PlayStation®Network отключен родительским контролем.
+NeedProfilePeriod_Title=Профиль игрока изменен
+NeedProfilePeriod_Message=Вы сменили профиль игрока. Вы вернетесь на титульный экран.
+WillNotSave_Title=Отмена изменений
+WillNotSave_Message=Внесенные изменения не будут сохранены. Продолжить без сохранения изменений?
+OptionsReset_Title=Сброс изменений
+OptionsReset_Message=При сбросе настроек по умолчанию все внесенные изменения будут потеряны. Сбросить все настройки по умолчанию?
+GuestSigninTooManyOnline_Title=Вход гостя
+GuestSigninTooManyOnline_Message=Должен быть активен второй контроллер, на котором не выполнен вход в профиль игрока с доступом к Xbox LIVE. Чтобы использовать функцию гостя, убедитесь, что второй контроллер подключен и на нем выполнен вход в профиль игрока без доступа к Xbox LIVE.
+GuestSigninNotEnough_Title=Вход гостя
+GuestSigninNeedSilver_Message=Должен быть активен второй контроллер, на котором не выполнен вход в профиль игрока с доступом к Xbox LIVE. Чтобы использовать функцию гостя, убедитесь, что второй контроллер подключен и на нем выполнен вход в профиль игрока без доступа к Xbox LIVE.
+GuestSigninNeedSilver_Title=Вход гостя
+;OBSOLETE VERIFY
+OnePlayerOnly_Title=Слишком много игроков
+;OBSOLETE VERIFY
+OnePlayerOnly_Message=В рейтинговом матче Xbox LIVE может играть только один профиль игрока. Чтобы продолжить, выполните выход из одного профиля.
+OnePlayerOnlyCoop_Title=Слишком много игроков
+OnePlayerOnlyCoop_Message=В кооперативе по локальной сети или Xbox LIVE может играть только один профиль игрока. Чтобы продолжить, выполните выход из одного профиля.
+;OBSOLETE VERIFY
+OnePlayerOnlySP_Title=Слишком много игроков
+;OBSOLETE VERIFY
+OnePlayerOnlySP_Message=В одиночной кампании может играть только один профиль игрока. Чтобы продолжить, выполните выход из одного профиля.
+TwoPlayersOnly_Title=Слишком много игроков
+TwoPlayersOnly_Message=На разделенном экране могут играть только два профиля игрока. Чтобы продолжить, выполните выход из лишних профилей.
+;OBSOLETE VERIFY
+NoLinkConnection_Title=Нет подключения к сети
+;OBSOLETE VERIFY
+NoLinkConnection_Message=Невозможно продолжить: консоль Xbox 360 не подключена к сети. Проверьте сетевые настройки.
+CreateAccountError_Title=Ошибка создания учетной записи
+CreateAccountError_Message=Не удалось создать учетную запись EA. Повторите попытку позже.
+TooYoung_Message=Указанный возраст пользователя меньше необходимого для этой игры.
+NameAlreadyInUse_Message=Учетная запись EA с таким именем уже существует. Владелец учетной записи Xbox LIVE не сможет играть в игры EA по сети, пока не сменит тег игрока через службу поддержки Microsoft.
+NameAlreadyInUsePS3_Message=Учетная запись EA с таким сетевым идентификатором уже существует.
+EmailBlocked_Message=Указанный адрес электронной почты или адрес, предоставленный Microsoft для этого тега игрока, заблокирован EA для создания новых учетных записей EA.
+EmailBlockedPS3_Message=Указанный адрес электронной почты заблокирован EA для создания новых учетных записей EA.
+BillingNotAvailable_Message=Платежная система Xbox LIVE, передающая данные учетной записи в EA, недоступна. Создать учетную запись EA или Xbox 360 можно будет, когда платежная система снова станет доступна.
+InvalidPassword_Message=Неверный пароль.
+InvalidEmailOrPassword_Message=Неверный пароль или адрес эл. почты.
+InvalidTOSOutOfDate_Message=Принятые условия использования учетной записи EA устарели.
+TooManyPersonas_Message=У этой основной учетной записи уже максимальное число дополнительных.
+EmailAlreadyExists_Message=Учетная запись EA с этим адресом эл. почты уже существует.
+XboxLive_Title=Xbox LIVE
+DuplicateSignin_Title=Выход из Xbox LIVE
+DuplicateSignin_Message=Вы вышли из Xbox LIVE, так как кто-то другой вошел с вашим профилем игрока.
+LostLiveConnection_Title=Подключение потеряно
+LostLiveConnection_Message=Подключение к серверам EA и текущему игровому сеансу потеряно. Вы вернетесь в главное меню.
+LostLinkEA_Title=Подключение потеряно
+LostLinkEA_Message=Подключение к серверам EA потеряно. Вы вернетесь в главное меню.
+LostLink_Title=Подключение потеряно
+LostLink_Message=Сетевое подключение консоли Xbox 360 потеряно. Проверьте сетевые настройки.
+CheckpointWarning_Title=Перезапись контрольной точки
+CheckpointWarning_Message=Новая кампания перезапишет сохраненную контрольную точку. Продолжить?
+;OBSOLETE VERIFY
+UnableToConnect_Title=Невозможно подключиться
+;OBSOLETE VERIFY
+UnableToConnect_Message=Не удалось подключиться к хосту. Повторите попытку.
+;OBSOLETE VERIFY
+CoopSessionEnded_Title=Игрок вышел
+;OBSOLETE VERIFY
+CoopSessionEnded_Message=Кооперативный сеанс завершается, так как другой игрок вышел из игры.
+;OBSOLETE VERIFY
+NoMatchesFound_Title=Матчи не найдены
+;OBSOLETE VERIFY
+NoMatchesFound_Message=Матчи не найдены. Создать игру?
+;OBSOLETE VERIFY
+NoMatchesFound_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Создать игру <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+;OBSOLETE VERIFY
+InviteHandlingFailed_Title=Ошибка приглашения
+;OBSOLETE VERIFY
+InviteHandlingFailed_Message=Ошибка приглашения в игру. Подключение к хосту не установлено.
+;OBSOLETE VERIFY
+NotAllPlayersCanJoin_Message=Не у всех вошедших игроков есть разрешение на сетевую игру.
+;OBSOLETE VERIFY
+NotEnoughSpaceToJoin_Message=Слишком много локальных игроков, чтобы принять приглашение.
+StorageDeviceFull_Title=Устройство хранения заполнено
+StorageDeviceFull_Message=Не удалось сохранить контрольную точку: выбранное устройство хранения заполнено. Без пригодного устройства хранения контрольные точки сохраняться не будут. Выбрать другое устройство хранения сейчас?
+StorageDeviceFull_ButtonLabel=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать устройство <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Продолжить без сохранения
+;OBSOLETE VERIFY
+CoopQuitClient_Title=Выход из кооператива
+;OBSOLETE VERIFY
+CoopQuitClient_Message=Выход из кооперативной игры завершит сеанс, и вы потеряете прогресс с начала текущей главы. Выйти?
+;OBSOLETE VERIFY
+CoopQuitHost_Title=Выход из кооператива
+;OBSOLETE VERIFY
+CoopQuitHost_Message=Выход из кооперативной игры завершит сеанс, и присоединившийся игрок потеряет прогресс с начала текущей главы. Выйти?
+;OBSOLETE VERIFY
+StandbyError_Title=Ошибка подключения
+;OBSOLETE VERIFY
+StandbyError_Message=Качество подключения ко всем игрокам значительно ухудшилось. Можно подождать восстановления подключения или завершить игровой сеанс, нажав <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>.
+;OBSOLETE VERIFY
+StandbyError_Buttons=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/> Выйти из игры
+QuitToMainMenu_Title=Выйти из игры
+QuitToMainMenu_Message="Вы действительно хотите выйти? Весь несохраненный прогресс будет потерян."
+QuitToMainMenuMP_Title=Выйти из игры
+QuitToMainMenuMP_Message="Вы действительно хотите выйти? Выход до окончания раунда завершит текущую игру."
+RestartFromCheckpoint_Title=Перезапуск
+RestartFromCheckpoint_Message="Вы действительно хотите начать с последней контрольной точки? Весь несохраненный прогресс будет потерян."
+;OBSOLETE VERIFY
+CannotChangeProfile_Title=Ошибка профиля игрока
+;OBSOLETE VERIFY
+CannotChangeProfile_Message="Нельзя сменить профиль игрока на экране настройки оружия."
+GuestSigninNotAllowed_Title=Невозможно продолжить
+GuestSigninNotAllowed_Message=Для доступа к кампании необходимо выполнить выход гостя.
+NetworkGameEnd_Title=Сетевая игра окончена
+NetworkGameEnd_Message=Сетевая игра закончилась. Вы вернетесь в главное меню.
+NetworkGameEnd_MP_Message=Сетевая игра, в которой вы участвовали, окончена.
+NetworkGameEnd_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Заново с ИИ <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Выход
+NetworkGameEnd_MP_Buttons=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Выход
+ConnectionLost_Title=Подключение потеряно
+ConnectionLost_Message=Подключение к игровому сеансу потеряно. Вы вернетесь в главное меню.
+ConnectionLostRestart_Message=Подключение к игровому сеансу потеряно. Загрузить предыдущую контрольную точку с напарником под управлением ИИ?
+PS3NetDown_Title=Подключение недоступно
+PS3NetDown_Message=Вы отключены от PlayStation®Network. Проверьте сетевые настройки. Загрузить предыдущую контрольную точку с напарником под управлением ИИ?
+PS3NetDown_MP_Message=Вы отключены от PlayStation®Network. Проверьте сетевые настройки.
+X360NetDown_Title=Подключение недоступно
+X360NetDown_Message=Не удалось подключиться к серверам EA. Повторите попытку позже.
+X360NetDown_MP_Message=Сетевое подключение недоступно. Проверьте сетевые настройки. Вы вернетесь в главное меню.
+NetDown_Demo_Message=Сетевое подключение недоступно. Проверьте сетевые настройки. Вы вернетесь в главное меню.
+LoginError_Title=Ошибка входа
+LoginError_Message=Адрес эл. почты и пароль не совпадают.
+LoginError_EmailInvalid_Message=Неверный адрес эл. почты. Введите правильный адрес.
+LoginError_ServerError_Message=Не удалось войти на серверы EA. Повторите попытку позже.
+NetworkGameDisconnected_Title=Игра прервана
+NetworkGameDisconnected_Message=Вы отключены от игры.
+NetworkGameDisconnected_Kicked_Message=Хост исключил вас из игры.
+NetworkGameDisconnected_Lost_Message=Подключение к хосту потеряно. Подождите, пока будет назначен новый хост.
+NetworkGameDisconnected_PlayerLeft=Игрок покинул игру, игровой сеанс завершен. Загрузить предыдущую контрольную точку с напарником под управлением ИИ?
+NetworkGameDisconnected_MP_PlayerLeft=Игрок покинул игру, игровой сеанс завершен. Вы вернетесь в главное меню.
+NetworkGameDisconnected_MP_PlayerLeft_Short=Игрок вышел, игровой сеанс завершен.
+NetworkGameDisconnected_UserLeft=%1 вышел из игры, игровой сеанс завершен. Загрузить предыдущую контрольную точку с напарником под управлением ИИ?
+NetworkGameDisconnected_MP_UserLeft=%1 вышел из игры, игровой сеанс завершен. Вы вернетесь в главное меню.
+NetworkGameDisconnected_MP_UserLeft_Short=%1 вышел из игры, игровой сеанс завершен.
+DisconnectedDueToInactivity_Xbox360=Вы отключены от серверов EA из-за бездействия
+DisconnectedDueToInactivity_PS3=Вы отключены от игрового сеанса из-за бездействия
+PS3Signin_Title=Профили игроков
+PS3SigninPlayer1_Message=Выберите профиль, в котором будет сохраняться прогресс игрока 1.
+PS3SigninPlayer2_Message=Выберите профиль, в котором будет сохраняться прогресс игрока 2.
+PS3Signin_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Загрузить <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Новый <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Удалить <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+PS3SigninNoBack_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Загрузить <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Новый <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Удалить
+NeedNPAccount_Title=Нужна учетная запись PlayStation®Network
+NeedNPAccount_Message=Для сетевых функций нужна учетная запись PlayStation®Network. Зарегистрироваться можно, вернувшись в меню XMB™.
+EAOnlineDown_Title=Подключение недоступно
+EAOnlineDown_Message=Не удалось подключиться к EA Online. Проверьте сетевые настройки.
+PS3Splitscreen_Title=Разделенный экран
+PS3Splitscreen_Message=Для игры в режиме «Противостояние» включен разделенный экран.
+;OBSOLETE VERIFY
+RankedMatch_Title=Рейтинговый матч
+;OBSOLETE VERIFY
+RankedMatch_Message=Режим сетевой игры: рейтинговый матч.
+;OBSOLETE VERIFY
+PlayerMatch_Title=Нерейтинговый матч
+;OBSOLETE VERIFY
+PlayerMatch_Message=Режим сетевой игры: нерейтинговый матч.
+LocalInvite_Title=Приглашение отклонено
+LocalInvite_Message=Нельзя принять приглашение с локальной консоли Xbox 360.
+NonPlasmaLocalInvite_Message=Нельзя принять приглашение для локального игрока, не вошедшего в EA Online.
+CannotJoinGame_Title=Не удалось присоединиться
+CannotJoinGame_Message=Игра, к которой вы пытаетесь присоединиться, заполнена, больше не существует или недоступна для подключения.
+WrongRegion_Message=Игра между регионами не поддерживается.
+MapLocked_Message=Невозможно присоединиться к игре: у вас не открыта карта, выбранная хостом.
+HostTimeOut_Message=Игровой сервер сейчас недоступен. Повторите попытку позже.
+HostOnEarlierVersion_Message=Нельзя присоединиться к этой игре: у хоста нет нужного обновления.
+;OBSOLETE VERIFY
+UpdateRequired_Title=Требуется обновление
+;OBSOLETE VERIFY
+UpdateRequired_Message=Для сетевой игры необходимо обновление.
+DLCProblem_Title=Ошибка загружаемого контента
+DLCProblem_Title_PS3=Ошибка загружаемого контента
+DLCProblem_Permissions_PS3=Часть загруженного контента нельзя использовать: нет нужных разрешений. Удалите и снова установите контент из списка загрузок PlayStation®Store.
+DLCProblem_Corrupted_PS3=Часть загруженного контента нельзя использовать: файлы повреждены. Удалите и снова установите контент из списка загрузок PlayStation®Store.
+[MapNames]
+Streets=Улицы
+Embassy=Посольство
+Zoo=Зоопарк
+Hospital=Больница
+Mall=Торговый центр
+Temple=Храм
+[ShellHelpText]
+DemoMainMenu=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> Выйти из демоверсии
+Select=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать
+PS3Main=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Профили <Fonts:00_fonts.Xbox360_18pt>:<Fonts:/>Друзья
+PS3Main_NoNP=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Профили
+Back=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+SelectBack=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+DemoPause=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Схема контроллера Xbox 360
+ReadyRoom=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать/карточка игрока <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Сменить команду
+ReadyRoomOptBtn=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Сменить команду
+ReadyRoomPS3=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Сменить команду
+ReadyRoomPS3Client=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Сменить команду
+Rankings=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Карточка игрока <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Найти меня <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Все/друзья
+RankingsPS3=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Найти меня <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Все/друзья
+CustomMatch=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать/карточка игрока <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Пригласить <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> Вход гостя
+CustomMatchPS3=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Пригласить
+CustomMatchPS3Client=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+CustomMatchOptBtn=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Пригласить <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> Вход гостя
+CustomMatchOptBtnPS3=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Пригласить
+WeaponDealers=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+WeaponNotOwned=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Купить <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>]<Fonts:/>Характеристики <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Осмотреть оружие
+WeaponEquipped=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Улучшить <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>]<Fonts:/>Характеристики
+WeaponOwned=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Улучшить <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>]<Fonts:/>Характеристики <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Экипировать
+ArmorNotOwned=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Купить/экипировать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+WeaponUpgradesSub=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Установить <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>]<Fonts:/>Характеристики
+WeaponUpgradesEquipped=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>]<Fonts:/>Характеристики
+WeaponUpgrades=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>]<Fonts:/>Характеристики
+Options=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>По умолчанию <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Принять <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/> Сбросить и выйти
+Multiplayer=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Рейтинговый матч
+CoopLobbyClient=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Карточка игрока <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+CoopLobbyClientPS3=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+CoopLobbyHost=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать/карточка игрока <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+CoopLobbyHostPS3=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+MPStandings=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Карточка игрока <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+;OBSOLETE VERIFY
+MPStandingsPS3=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+MultiplayerPS3=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выбрать <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад <Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Разделенный экран <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Рейтинговый матч
+QuitGame=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Выйти из игры
+;OBSOLETE VERIFY
+PS3FriendInvite=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Пригласить друга <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+PS3FriendAccept=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Принять приглашение <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+[XboxButtonLabels]
+;OBSOLETE VERIFY
+Go=ВПЕРЕД
+;OBSOLETE VERIFY
+Select=Выбрать
+Back=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+;OBSOLETE VERIFY
+Profiles=<Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Профили игроков
+Accept=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Принять
+;OBSOLETE VERIFY
+Create=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Создать
+;OBSOLETE VERIFY
+Join=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Присоединиться
+Show Gamer Card=<Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Карточка игрока
+;OBSOLETE VERIFY
+Refresh=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Обновить
+;OBSOLETE VERIFY
+Defaults=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>По умолчанию
+;OBSOLETE VERIFY
+ShowGamerCard=<Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Карточка игрока
+NewContent=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Загружаемый контент
+;OBSOLETE VERIFY
+Search=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Поиск
+;OBSOLETE VERIFY
+Diagram=<Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Схема
+Cancel=<Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+;OBSOLETE VERIFY
+FindMe=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Найти меня
+Details=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Подробнее
+;OBSOLETE VERIFY
+KickPlayer=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Исключить игрока
+;OBSOLETE VERIFY
+HostOptions=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Настройки хоста
+;OBSOLETE VERIFY
+ChangeCharacter=Сменить персонажа <Fonts:00_fonts.Xbox360_18pt>]<Fonts:/> <Fonts:00_fonts.Xbox360_18pt>^<Fonts:/>
+;OBSOLETE VERIFY
+PlayerReady=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Готов
+;OBSOLETE VERIFY
+PlayerUnReady=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Не готов
+;OBSOLETE VERIFY
+Friends=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Друзья
+;OBSOLETE VERIFY
+Players=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Игроки
+;OBSOLETE VERIFY
+YPlayers=<Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Игроки
+AcceptCancel=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Принять  <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+AcceptCancelScroll=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Принять  <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена <Fonts:00_fonts.Xbox360_18pt>i<Fonts:/>Прокрутка
+SubmitCancel=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>ОТПРАВИТЬ  <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+YesNo=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Да  <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Нет
+;OBSOLETE VERIFY
+AdminButtons=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Исключить  <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Карточка игрока  <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+OKButton=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Продолжить
+;OBSOLETE VERIFY
+AdminMenu=<Fonts:00_fonts.Xbox360_18pt>_<Fonts:/>Настройки хоста
+;OBSOLETE VERIFY
+Menu=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Меню
+;OBSOLETE VERIFY
+ScoreboardAnB=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Меню  <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Назад
+;OBSOLETE VERIFY
+IngameStats=<Fonts:00_fonts.Xbox360_18pt>X<Fonts:/>Статистика
+;OBSOLETE VERIFY
+YtoJoin=<Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> Присоединиться
+;OBSOLETE VERIFY
+YtoSwitchProfile=<Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> Сменить профиль
+;OBSOLETE VERIFY
+GuestSignin=<Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>Вход гостя
+;OBSOLETE VERIFY
+AtoContinue=Чтобы продолжить, нажмите <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>.
+;OBSOLETE VERIFY
+ChangeGameType=<Fonts:00_fonts.Xbox360_18pt>]^<Fonts:/>Сменить режим
+[Easy UIDataProvider_AO2Difficulty]
+FriendlyName="Новобранец"
+[Medium UIDataProvider_AO2Difficulty]
+FriendlyName="Контрактник"
+[Hard UIDataProvider_AO2Difficulty]
+FriendlyName="Профессионал"
+[Mission1 UIDataProvider_AO2Maps]
+FriendlyName="Улицы"
+[Mission2 UIDataProvider_AO2Maps]
+FriendlyName="Посольство"
+[Mission3 UIDataProvider_AO2Maps]
+FriendlyName="Зоопарк"
+[Mission4 UIDataProvider_AO2Maps]
+FriendlyName="Больница"
+[Mission5 UIDataProvider_AO2Maps]
+FriendlyName="Торговый центр"
+[Mission6 UIDataProvider_AO2Maps]
+FriendlyName="Храм"
+[MissionAny UIDataProvider_AO2Maps]
+FriendlyName="Любая"

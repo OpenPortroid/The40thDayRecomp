@@ -9,6 +9,9 @@
 //  - the SDK driver lets the cursor go (rex_input_set_mouse_look(0): shown,
 //    not captured);
 //  - each movie root gets one mouse, and the cursor (in the movie's
+//    viewport) goes to it as GFx mouse moves through GFxMovieView::HandleEvent
+//    (vtable +140, sub_832071F0); the left button does not (Scaleform took a
+//    held button over a text field as a text selection);
 //  - the movies' own ActionScript has no mouse handlers (onRollOver, onPress)
 //    though: the item under the cursor is highlighted here and a left click
 //    on it is A (see "The items");
@@ -25,19 +28,28 @@
 #include "menu_mouse.h"
 
 #include "aspect_ratio.h"
+#include "game_language.h"
+#include "gfx_script.h"
 #include "guest_call.h"
 #include "log_files.h"
+#include "menu_settings.h"
 #include "mouse_aim.h"
+#include "mp_launch.h"
+#include "port_dialog.h"
+#include "split_join.h"
+#include "perf_host.h"
 #include "ue3_reflect.h"
 
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <string>
 #include <thread>
@@ -47,14 +59,21 @@
 #include <rex/ppc.h>
 #include <rex/ui/window.h>
 #include <rex/ui/windowed_app_context.h>
+#include <rex/logging.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
 
 REXCVAR_DEFINE_BOOL(ao2_menu_mouse, true, "Input",
                     "The mouse in the menus: the cursor is shown, the menus take it as Scaleform's mouse, the "
                     "right button goes back");
+REXCVAR_DEFINE_BOOL(ao2_game_popups, true, "Input",
+                    "The main menu's Versus and exit items ask with the game's own popups (false: with the port's "
+                    "window)");
 REXCVAR_DEFINE_BOOL(ao2_menu_mouse_debug, false, "Debug", "Log the menus the mouse sees to menu_mouse.log");
 REXCVAR_DEFINE_STRING(ao2_menu_mouse_test_file, "", "Debug",
+                      "Testing: a file whose \"x y clicks [wheel [held]]\" (picture pixels, a click counter, a "
+                      "wheel counter: + down, 1 to hold the left button) is the cursor, its left clicks and "
+                      "wheel in the menus instead of the mouse");
 REXCVAR_DEFINE_STRING(ao2_menu_mouse_probe_file, "", "Debug",
                       "Testing: a file of ActionScript paths read in the top menu movie (\"call path n...\" "
                       "invokes), the answers logged to menu_mouse.log");
@@ -74,6 +93,7 @@ namespace
   constexpr uint32_t kHandleEvent = 140;     // GFxMovieView vtable: HandleEvent(const GFxEvent &)
   constexpr uint32_t kMouseCount = 2488;     // GFxMovieRoot: mice taken
 
+  constexpr uint32_t kEventMouseMove = 1; // (2 down, 3 up: not sent, see Tick)
 
   constexpr uint16_t kButtonStart = 0x0010;
   constexpr uint16_t kButtonA = 0x1000;
@@ -168,7 +188,15 @@ namespace
       {
         continue;
       }
+      // A movie being torn down (leaving the weapon customization) can be
+      // live with a stale player pointer (5 was seen): reading through it
+      // crashed.
       uint32_t player = LoadU32(base, o + kMoviePlayer);
+      if (player < 0x10000 || player >= 0x90000000 || (player & 3))
+      {
+        continue;
+      }
+      uint32_t view = LoadU32(base, player + kPlayerView);
       if (!view || (view & 3) || LoadU32(base, view) != kRootVtable)
       {
         continue;
@@ -178,6 +206,18 @@ namespace
       m.view = view;
       m.width = float(LoadU32(base, player + kPlayerWidth));
       m.height = float(LoadU32(base, player + kPlayerHeight));
+      // FGFxMovie keeps 1280 x 720 at every aspect ratio, but the screens'
+      // GFx viewport is the frame (aspect_ratio.cpp: 1152 x 720 at 16:10):
+      // the 1280 x 720 stage is fitted into it "noBorder" (Stage.scaleMode;
+      // Stage.width 1152 there), cropped evenly at the sides. Mouse events
+      // are in viewport pixels, so they go in the frame's: in 1280 ones the
+      // cursor drifted off the items towards the right (~120 px at the main
+      // menu's items).
+      if (m.width == 1280.0f && m.height == 720.0f)
+      {
+        m.width = float(ao2::aspect::GuestWidth());
+        m.height = float(ao2::aspect::GuestHeight());
+      }
       m.name = ScreenName(base, o);
       m.type = base[o + kMovieType];
       out.push_back(m);
@@ -214,6 +254,7 @@ namespace
 
   // --- ActionScript ---------------------------------------------------------
 
+  using namespace ao2::gfx;
 
   // ao2_menu_mouse_probe_file: each line a path read with GetVariable (or
   // "call path n..." invoked), the answers logged; read when it changes.
@@ -252,6 +293,20 @@ namespace
       }
       if (line.empty())
       {
+        continue;
+      }
+      if (line.rfind("set ", 0) == 0)
+      {
+        // "set path value": a number, true / false, or a string.
+        std::string rest = line.substr(4);
+        size_t space = rest.find(' ');
+        std::string target = rest.substr(0, space), word = space == std::string::npos ? "" : rest.substr(space + 1);
+        char *end = nullptr;
+        double n = std::strtod(word.c_str(), &end);
+        bool ok = word == "true" || word == "false" ? SetBool(ctx, base, view, target, word == "true")
+                  : !word.empty() && *end == 0      ? SetNumber(ctx, base, view, target, n)
+                                                    : SetString(ctx, base, view, target, word);
+        Logf("probe %s = %s\n", line.c_str(), ok ? "set" : "failed");
         continue;
       }
       if (line.rfind("call ", 0) == 0)
@@ -308,6 +363,7 @@ namespace
   //    five (mPresetsHighlightGroup, kNumPresetScrollListRows rows shown,
   //    their clips reused as it scrolls: getClipIndexForSpotIndex).
   //  - F15_CharacterSelection: see CharacterTarget;
+  //  - G01_WeaponCustomization (the shop): see ShopTarget;
   //  - every screen: the button prompts at the bottom (HelpbarTarget).
   // Other screens (video settings, chapter selection, the lobby...) have
   // only the prompts.
@@ -359,17 +415,619 @@ namespace
     Invoke(ctx, base, view, Control(group, i) + ".setState", {"Highlighted", 1});
   }
 
+  // An item's label: the text_txt of the clip itself or of a sprite on one of
+  // the first depths of the clip or of its "moveable" ("" if none).
+  std::string ItemLabel(PPCContext &ctx, uint8_t *base, uint32_t view, const std::string &clip)
+  {
+    Value own = GetVariable(ctx, base, view, clip + ".text_txt.text", kTypeString);
+    if (own.type == kTypeString)
+    {
+      return own.s;
+    }
+    for (const std::string &parent : {clip + ".moveable", clip})
+    {
+      for (int d = 1; d <= 12; ++d)
+      {
+        Value inst = Invoke(ctx, base, view, parent + ".getInstanceAtDepth", {-16384 + d});
+        if (inst.type != kTypeString)
+        {
+          continue;
+        }
+        Value text = GetVariable(ctx, base, view, inst.s + ".text_txt.text", kTypeString);
+        if (text.type == kTypeString)
+        {
+          return text.s;
+        }
+      }
+    }
+    return std::string();
+  }
+
+  // A on Campaign Mode with its split-screen item selected: the port's
+  // device window instead (split_join.cpp). The item is known by its label.
+  bool CampaignSplitPress(PPCContext &ctx, uint8_t *base, uint32_t view)
+  {
+    const std::string group = kScreen + ".mHighlightGroup";
+    int sel = int(Number(ctx, base, view, kScreen + ".mCurrentSelection", -1.0));
     Value count = GetVariable(ctx, base, view, group + ".mControls.length");
+    int n = count.type == kTypeNumber ? int(count.n) : 0;
+    std::vector<std::string> labels;
+    for (int i = 0; i < n && i < 12; ++i)
+    {
+      labels.push_back(ItemLabel(ctx, base, view, Control(group, i) + ".mView.mClip"));
+    }
+    return sel >= 0 && ao2::split::TakePress(sel, labels);
+  }
+
+  // --- The exit item of the main menu ---------------------------------------
+
+  // The main menu (F01_MainMenu) has no way out of the game. The last item's
+  // clip (MainMenus.MainMenu.resizableRight_N: "moveable", the TeaButton's
+  // view, with the state frames normal / Highlight / Unhighlight / Trigger, and
+  // a text sprite holding text_txt) is duplicated one step below it and
+  // labelled "Exit". The clone has no TeaControl, so the screen knows nothing
+  // of it: the cursor, the pad's down / up and A are handled here, and A or a
+  // click closes the game window.
+  constexpr int kPortId = 2100; // an item or row of the port's settings (menu_settings.cpp)
+  constexpr int kExitId = 2000; // apart from every screen's ids: 700 was the shop's first part category, a click on it closed the game
+  // "Выход": the game's Russian text is CP1251 on the Latin-1 code points, so
+  // each CP1251 byte (FB F5 EE E4) goes in as the UTF-8 of U+00xx. The font
+  // draws the Cyrillic Ve from the Latin B slot (look-alikes reuse Latin).
+  constexpr char kExitText[] = "B\xC3\xBB\xC3\xB5\xC3\xAE\xC3\xA4";
+  constexpr char kExitClip[] = "resizableExit";
+  const std::string kMainMenu = "AO3Screens.F01_MainMenu";
+  const std::string kCampaignMenu = "AO3Screens.F02_Campaign";
+
+  struct ExitItem
+  {
+    uint32_t object = 0;  // the GFxMovie it was made in
+    std::string clip;     // _level0.MainMenus.MainMenu.resizableExit
+    std::string source;   // the last item's clip it follows
+    double step = 50.0;   // below it
+    bool highlighted = false;
+    // The items' backgrounds, each as long as its text: the item's holder, the
+    // background (depth 5 of "moveable") and the text sprite (depth 7).
+    struct Fit
+    {
+      std::string holder, bar, text;
+      bool ready = false, failed = false;
+    };
+    std::vector<Fit> fits;
+    int tries = 0;
+    uint32_t checked = 0; // GetTickCount of the next look
+  } g_exit;
+  uint16_t g_prev_pad = 0; // the pad as the last poll had it, for the presses
+  bool g_versus_a = false;    // A was down at the last poll (the Versus guard)
+  std::atomic<bool> g_campaign_top{false};  // Campaign Mode is the top screen (player 1's last poll)
+  std::atomic<bool> g_screen_up{false};     // a menu screen is up (player 1's last poll)
+  std::atomic<uint64_t> g_screen_polled{0}; // GetTickCount64 of that poll
+  // An A taken by the port (Versus, the exit item), kept from the game until
+  // let go: the popup opened for it must not take it as its own press.
+  bool g_a_held = false;
+  // The game's own popups opened from here (the screen's openPopup): the
+  // movie that was not there before is the popup's. While one is up the
+  // Versus guard and the exit item are off (its A answers it); none within
+  // kPopupWait ms: the port's window instead (fallback).
+  constexpr int kVersusPopupId = 2999, kQuitPopupId = 2998; // past every Shared_PopupDefines id
+  constexpr uint32_t kPopupWait = 1500, kAnswerWait = 400;
+  struct GamePopup
+  {
+    bool open = false;
+    int id = 0;
+    std::string movie;               // its movie, once seen
+    std::vector<std::string> before; // the movies when it was asked for
+    uint32_t asked = 0, gone = 0;    // GetTickCount: asked for, its movie gone
+    std::function<void()> fallback;  // no popup came
+    std::function<void(int)> answered; // its button: 0 the first (OK, Yes), -1 not known
+  } g_popup;
+
+  // "/A/B" (a clip's _target) as a path: _level0.A.B.
+  std::string LevelPath(const std::string &target)
+  {
+    std::string out = "_level0";
+    for (char c : target)
+    {
+      out += c == '/' ? '.' : c;
+    }
+    return out;
+  }
+
+  bool ExitActive(const Movie &m)
+  {
+    return m.name == kMainMenu && g_exit.object == m.object && !g_exit.clip.empty();
+  }
+
+  void ExitMake(PPCContext &ctx, uint8_t *base, const Movie &m)
+  {
+    const std::string group = kScreen + ".mHighlightGroup";
+    Value count = GetVariable(ctx, base, m.view, group + ".mControls.length");
+    int n = count.type == kTypeNumber ? int(count.n) : 0;
+    auto holder_of = [&](int i) {
+      Value t = GetVariable(ctx, base, m.view, Control(group, i) + ".mView.mClip._parent._target");
+      return t.type == kTypeString ? LevelPath(t.s) : std::string();
+    };
+    std::string last = n >= 2 ? holder_of(n - 1) : std::string(), prev = n >= 2 ? holder_of(n - 2) : std::string();
+    size_t dot = last.rfind('.');
+    if (last.empty() || prev.empty() || dot == std::string::npos)
+    {
+      Logf("exit item: the items are not there yet (%d controls)\n", n);
+      return;
+    }
+    double y_last = Number(ctx, base, m.view, last + "._y", 0.0);
+    double step = y_last - Number(ctx, base, m.view, prev + "._y", y_last);
+    if (step < 20.0 || step > 120.0)
+    {
+      step = 50.0;
+    }
+    Invoke(ctx, base, m.view, last + ".duplicateMovieClip", {kExitClip, 3000});
+    std::string clip = last.substr(0, dot) + "." + kExitClip;
+    if (GetVariable(ctx, base, m.view, clip + "._name").type != kTypeString)
+    {
+      Logf("exit item: no clone of %s\n", last.c_str());
+      return;
+    }
+    SetNumber(ctx, base, m.view, clip + "._y", y_last + step);
+    // The clone starts from the first frame of the holder, where the screen's
+    // intro has not run: it takes the original's look (position, alpha, frame).
+    for (const char *prop : {"._x", "._alpha", "._xscale", "._yscale"})
+    {
+      Value v = GetVariable(ctx, base, m.view, last + prop);
+      if (v.type == kTypeNumber)
+      {
+        SetNumber(ctx, base, m.view, clip + prop, v.n);
+      }
+    }
+    Value frame = GetVariable(ctx, base, m.view, last + "._currentframe");
+    if (frame.type == kTypeNumber)
+    {
+      Invoke(ctx, base, m.view, clip + ".gotoAndStop", {int32_t(frame.n)});
+    }
+    Invoke(ctx, base, m.view, clip + ".moveable.gotoAndStop", {"normal"});
+    for (const std::string &p : {last, clip, last + ".moveable", clip + ".moveable"})
+    {
+      Logf("exit item: %s x %s y %s alpha %s visible %s scale %s/%s frame %s/%s\n", p.c_str(),
+           Describe(GetVariable(ctx, base, m.view, p + "._x")).c_str(),
+           Describe(GetVariable(ctx, base, m.view, p + "._y")).c_str(),
+           Describe(GetVariable(ctx, base, m.view, p + "._alpha")).c_str(),
+           Describe(GetVariable(ctx, base, m.view, p + "._visible")).c_str(),
+           Describe(GetVariable(ctx, base, m.view, p + "._xscale")).c_str(),
+           Describe(GetVariable(ctx, base, m.view, p + "._yscale")).c_str(),
+           Describe(GetVariable(ctx, base, m.view, p + "._currentframe")).c_str(),
+           Describe(GetVariable(ctx, base, m.view, p + "._totalframes")).c_str());
+    }
+    // The label: the text sprite sits on one of the first depths of "moveable".
+    bool labelled = false;
+    for (int d = 1; d <= 12 && !labelled; ++d)
+    {
+      Value inst = Invoke(ctx, base, m.view, clip + ".moveable.getInstanceAtDepth", {-16384 + d});
+      if (inst.type == kTypeString &&
+          GetVariable(ctx, base, m.view, inst.s + ".text_txt.text").type == kTypeString)
+      {
+        labelled = SetString(ctx, base, m.view, inst.s + ".text_txt.text", kExitText);
+      }
+    }
+    g_exit.object = m.object;
+    g_exit.clip = clip;
+    g_exit.source = last;
+    g_exit.step = step;
+    g_exit.highlighted = false;
+    g_exit.fits.clear();
+    for (int i = 0; i < n; ++i)
+    {
+      g_exit.fits.push_back({holder_of(i)});
+    }
+    g_exit.fits.push_back({clip});
+    Logf("exit item: %s at y %.2f (step %.2f, %d items), label %s\n", clip.c_str(), y_last + step, step, n,
+         labelled ? "set" : "NOT FOUND");
+  }
+
+  // The background of each item as long as its text: the item's own is a fixed
+  // strip (the highlighted one reaches far to the left of a short word). Its
+  // right end stays, the width is the text's (TextField.textWidth, as the
+  // highlight scales it) and a margin.
+  constexpr double kBarMargin = 40.0;
+  void ExitFit(PPCContext &ctx, uint8_t *base, uint32_t view)
+  {
+    for (ExitItem::Fit &f : g_exit.fits)
+    {
+      if (f.failed || f.holder.empty())
+      {
+        continue;
+      }
+      if (!f.ready)
+      {
+        Value bar = Invoke(ctx, base, view, f.holder + ".moveable.getInstanceAtDepth", {-16384 + 5});
+        Value text = Invoke(ctx, base, view, f.holder + ".moveable.getInstanceAtDepth", {-16384 + 7});
+        if (bar.type != kTypeString || text.type != kTypeString ||
+            GetVariable(ctx, base, view, text.s + ".text_txt.textWidth").type != kTypeNumber)
+        {
+          f.failed = true;
+          Logf("exit fit: %s has no background / text at depth 5 / 7\n", f.holder.c_str());
+          continue;
+        }
+        f.bar = bar.s;
+        f.text = text.s;
+        f.ready = true;
+        Logf("exit fit: %s background %s text %s\n", f.holder.c_str(), f.bar.c_str(), f.text.c_str());
+      }
+      Value width = GetVariable(ctx, base, view, f.text + ".text_txt.textWidth");
+      Value scale = GetVariable(ctx, base, view, f.text + "._xscale");
+      if (width.type != kTypeNumber)
+      {
+        continue;
+      }
+      double w = width.n * (scale.type == kTypeNumber ? scale.n / 100.0 : 1.0) + kBarMargin;
+      // The background clip is turned a quarter: its length is the clip's
+      // _yscale (setting _width would squash its height instead).
+      Value now = GetVariable(ctx, base, view, f.bar + "._width");
+      Value along = GetVariable(ctx, base, view, f.bar + "._yscale");
+      if (now.type == kTypeNumber && along.type == kTypeNumber && now.n > 1.0 && along.n > 0.0 &&
+          std::fabs(now.n - w) > 0.5)
+      {
+        SetNumber(ctx, base, view, f.bar + "._yscale", along.n * w / now.n);
+      }
+      // A clip a script has set a property of no longer takes the timeline's
+      // moves, its colour among them: the background kept the alpha it had
+      // when its length was first set (the item highlighted then stayed dark,
+      // the others never darkened). So the alpha is set here as well, the
+      // timeline's of the frame "moveable" is at (of 256): normal 64, Highlight
+      // (frames 41-50) up to 166, Unhighlight (61-65) back; a jump further on
+      // passes Unhighlight's tags.
+      static constexpr int kHighlight[] = {64, 85, 104, 121, 135, 146, 155, 161, 165, 166}; // frames 41-50
+      static constexpr int kUnhighlight[] = {166, 121, 90, 70};                              // frames 61-64
+      int frame = int(Number(ctx, base, view, f.holder + ".moveable._currentframe", 1.0));
+      int alpha = frame < 41 || frame > 64 ? 64 : frame <= 50 ? kHighlight[frame - 41] : frame <= 60 ? 166 : kUnhighlight[frame - 61];
+      SetNumber(ctx, base, view, f.bar + "._alpha", alpha * 100.0 / 256.0);
+    }
+  }
+
+  // Looked at four times a second: made once the items are there, again when
+  // the screen has dropped it.
+  void ExitTick(PPCContext &ctx, uint8_t *base, const Movie &m)
+  {
+    if (g_exit.object != m.object)
+    {
+      g_exit = ExitItem{};
+      g_exit.object = m.object;
+      g_exit.clip.clear();
+    }
+    // Every poll: the clone does what the last item does - the screen's intro
+    // fades it in and moves it, and the clone knows nothing of that.
+    if (!g_exit.clip.empty())
+    {
+      for (const char *prop : {"._alpha", "._x"})
+      {
+        Value v = GetVariable(ctx, base, m.view, g_exit.source + prop);
+        if (v.type == kTypeNumber)
+        {
+          SetNumber(ctx, base, m.view, g_exit.clip + prop, v.n);
+        }
+      }
+      Value y = GetVariable(ctx, base, m.view, g_exit.source + "._y");
+      if (y.type == kTypeNumber)
+      {
+        SetNumber(ctx, base, m.view, g_exit.clip + "._y", y.n + g_exit.step);
+      }
+      ExitFit(ctx, base, m.view);
+    }
+    if (int32_t(GetTickCount() - g_exit.checked) < 0)
+    {
+      return;
+    }
+    g_exit.checked = GetTickCount() + 250;
+    if (!g_exit.clip.empty() && GetVariable(ctx, base, m.view, g_exit.clip + "._name").type == kTypeString)
+    {
+      return;
+    }
+    if (g_exit.tries >= 8)
+    {
+      return;
+    }
+    ++g_exit.tries;
+    g_exit.clip.clear();
+    ExitMake(ctx, base, m);
+  }
+
+  // The item's highlight. Highlighted, the screen's own highlight is taken
+  // off its current item (the pad's A would press that one).
+  void ExitHighlight(PPCContext &ctx, uint8_t *base, uint32_t view, bool on)
+  {
+    if (on == g_exit.highlighted || g_exit.clip.empty())
+    {
+      return;
+    }
+    g_exit.highlighted = on;
+    Invoke(ctx, base, view, g_exit.clip + ".moveable.gotoAndPlay", {on ? "Highlight" : "Unhighlight"});
+    if (on)
+    {
+      const std::string group = kScreen + ".mHighlightGroup";
+      int cur = int(Number(ctx, base, view, kScreen + ".mCurrentSelection", -1.0));
+      if (cur >= 0)
+      {
+        Invoke(ctx, base, view, Control(group, cur) + ".setState", {"Highlighted", 0});
+      }
+    }
+  }
+
+  void QuitGame()
+  {
+    Logf("exit item: closing the game\n");
+    HWND window = g_window ? static_cast<HWND>(g_window->GetNativeWindowHandle()) : nullptr;
+    if (window)
+    {
+      PostMessageW(window, WM_CLOSE, 0, 0);
+    }
+    else
+    {
+      ExitProcess(0);
+    }
+  }
+
+  // --- The game's popups ---------------------------------------------------
+  //
+  // A screen opens one with its openPopup(title, message, type, id) (the
+  // ExternalInterface call OpenPopup); when it closes, the engine tells the
+  // screen with its ActionScript PopupClosed(callbackIndex, popupIdentifier)
+  // (callbackIndex 0 the first button: OK, Yes), called through the movie's
+  // Invoke - the GFxValue array one (path r4, args r6, count r7). Its slot is
+  // next to the printf one (kInvoke): 64 or 72, the order of overloads in
+  // the vtable being the compiler's. Both entries are wrapped in the function
+  // table (the engine calls them through the vtable, so through the table),
+  // and a call to "...PopupClosed" with two numbers is the answer.
+  constexpr uint32_t kInvokeArraySlots[] = {64, 72};
+  PPCFunc *g_invoke_original[std::size(kInvokeArraySlots)] = {};
+  std::atomic<int> g_answer_id{-1}, g_answer{-1};
+
+  bool GuestReadable(const uint8_t *base, uint32_t addr, uint32_t size)
+  {
+    if (addr < 0x10000 || addr > 0xFFFF0000u)
+    {
+      return false;
+    }
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQuery(base + addr, &info, sizeof(info)) || info.State != MEM_COMMIT ||
         (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
     {
       return false;
     }
+    return static_cast<const uint8_t *>(info.BaseAddress) + info.RegionSize >= base + addr + size;
+  }
+
+  void SeePopupClosed(PPCContext &ctx, uint8_t *base)
+  {
+    uint32_t path = ctx.r4.u32, args = ctx.r6.u32;
+    if (ctx.r7.u32 != 2 || !GuestReadable(base, path, 64) || !GuestReadable(base, args, 2 * kValueSize))
+    {
+      return;
+    }
+    std::string name(reinterpret_cast<const char *>(base + path), strnlen(reinterpret_cast<const char *>(base + path), 64));
+    constexpr std::string_view kName = "PopupClosed";
+    if (name.size() < kName.size() || name.compare(name.size() - kName.size(), kName.size(), kName) != 0)
+    {
+      return;
+    }
+    Value button = ReadValue(base, args), id = ReadValue(base, args + kValueSize);
+    if (button.type != kTypeNumber || id.type != kTypeNumber)
+    {
+      return;
+    }
+    g_answer = int(button.n);
+    g_answer_id = int(id.n);
+    REXLOG_INFO("menu_mouse: popup {} closed with button {} ({})", int(id.n), int(button.n), name);
+  }
+
+  template <size_t I> void InvokeArrayHook(PPCContext &ctx, uint8_t *base)
+  {
+    SeePopupClosed(ctx, base);
+    g_invoke_original[I](ctx, base);
+  }
+  constexpr PPCFunc *kInvokeArrayHooks[] = {InvokeArrayHook<0>, InvokeArrayHook<1>};
+
+  // Game thread, once: wraps the movie's array Invokes (`view`: any movie).
+  void HookPopupAnswers(uint8_t *base, uint32_t view)
+  {
+    static bool done = false;
+    if (done)
+    {
+      return;
+    }
+    done = true;
+    auto *ks = rex::system::kernel_state();
+    auto *dispatcher = ks ? ks->function_dispatcher() : nullptr;
+    if (!dispatcher)
+    {
+      return;
+    }
+    uint32_t vtable = LoadU32(base, view);
+    uint32_t seen[std::size(kInvokeArraySlots)] = {};
+    for (size_t i = 0; i < std::size(kInvokeArraySlots); ++i)
+    {
+      uint32_t fn = LoadU32(base, vtable + kInvokeArraySlots[i]);
+      PPCFunc *original = fn ? dispatcher->GetFunction(fn) : nullptr;
+      bool again = std::find(std::begin(seen), std::end(seen), fn) != std::end(seen);
+      if (!original || again)
+      {
+        continue;
+      }
+      seen[i] = fn;
+      g_invoke_original[i] = original;
+      bool set = dispatcher->SetFunction(fn, kInvokeArrayHooks[i]);
+      REXLOG_INFO("menu_mouse: popup answers: vtable +{} = {:08X} wrapped ({})", kInvokeArraySlots[i], fn,
+                  set ? "ok" : "failed");
+    }
+  }
+
+  // Game thread: asks the screen in `view` for a popup (`type`: 1 OK, 2 OK /
+  // Cancel) and follows it (TrackPopup).
+  void OpenGamePopup(PPCContext &ctx, uint8_t *base, uint32_t view, const std::string &title,
+                     const std::string &message, int type, int id, std::function<void()> fallback,
+                     std::function<void(int)> answered)
+  {
+    HookPopupAnswers(base, view);
+    g_answer_id = -1;
+    Invoke(ctx, base, view, kScreen + ".openPopup", {title.c_str(), message.c_str(), type, id});
+    g_popup = {};
+    g_popup.open = true;
+    g_popup.id = id;
+    g_popup.asked = GetTickCount();
+    g_popup.fallback = std::move(fallback);
+    g_popup.answered = std::move(answered);
+    for (const Movie &m : Movies(base))
+    {
+      g_popup.before.push_back(m.name);
+    }
+  }
+
+  // Game thread, each poll: the popup's movie came, went (its answer), or
+  // never came (the fallback).
+  void TrackPopup(const std::vector<Movie> &movies)
+  {
+    if (!g_popup.open)
+    {
+      return;
+    }
+    uint32_t now = GetTickCount();
+    auto finish = [](auto &&fn, auto... args) {
+      g_popup.open = false;
+      if (fn)
+      {
+        auto call = std::move(fn);
+        call(args...);
+      }
+    };
+    if (g_popup.movie.empty())
+    {
+      for (const Movie &m : movies)
+      {
+        const auto &was = g_popup.before;
+        if (std::find(was.begin(), was.end(), m.name) == was.end() && m.name.find("Transition") == std::string::npos)
+        {
+          g_popup.movie = m.name;
+          REXLOG_INFO("menu_mouse: popup {} is {}", g_popup.id, m.name);
+          break;
+        }
+      }
+      if (g_popup.movie.empty() && now - g_popup.asked > kPopupWait)
+      {
+        REXLOG_INFO("menu_mouse: popup {}: none came, the port's window", g_popup.id);
+        finish(g_popup.fallback);
+      }
+      return;
+    }
+    bool present = std::any_of(movies.begin(), movies.end(), [](const Movie &m) { return m.name == g_popup.movie; });
+    if (present)
+    {
+      g_popup.gone = 0;
+      return;
+    }
+    g_popup.gone = g_popup.gone ? g_popup.gone : now;
+    bool known = g_answer_id.load() == g_popup.id;
+    if (known || now - g_popup.gone > kAnswerWait)
+    {
+      int answer = known ? g_answer.load() : -1;
+      if (!known)
+      {
+        REXLOG_WARN("menu_mouse: popup {} closed, its answer not seen", g_popup.id);
+      }
+      finish(g_popup.answered, answer);
+    }
+  }
+
+  // The exit item taken: are you sure? The game's popup (OK / Cancel), or
+  // the port's window; also the port's when the popup's answer was not seen.
+  void AskQuit(PPCContext &ctx, uint8_t *base, uint32_t view)
+  {
+    if (g_popup.open)
+    {
+      return;
+    }
+    g_a_held = true;
+    bool ru = ao2::lang::Russian();
+    auto port_window = [ru]() {
+      ao2::dialog::Spec spec;
+      spec.title = ru ? "ВЫХОД" : "QUIT";
+      spec.lines = {ru ? "Выйти из игры на рабочий стол?" : "Quit the game to the desktop?"};
+      spec.ok = ru ? "ВЫЙТИ" : "QUIT";
+      spec.cancel = ru ? "ОТМЕНА" : "CANCEL";
+      spec.done = [](bool ok) {
+        if (ok)
+        {
+          QuitGame();
+        }
+      };
+      ao2::dialog::Show("quit", std::move(spec));
+    };
+    if (!REXCVAR_GET(ao2_game_popups))
+    {
+      port_window();
+      return;
+    }
+    std::string title = ru ? ao2::lang::GameText("ВЫХОД") : "QUIT";
+    std::string message = ru ? ao2::lang::GameText("Выйти из игры на рабочий стол?") : "Quit the game to the desktop?";
+    OpenGamePopup(ctx, base, view, title, message, 2 /* PopupType_OkCancel */, kQuitPopupId, port_window,
+                  [port_window](int button) {
+                    if (button == 0)
+                    {
+                      QuitGame();
+                    }
+                    else if (button < 0)
+                    {
+                      port_window();
+                    }
+                  });
+  }
+
+  // The pad on the main menu: down from the last item goes onto the exit
+  // item, up / down leave it, A takes it (asking first: AskQuit). The presses
+  // it takes are removed; none while a popup of the port's is up.
+  uint16_t ExitKeys(PPCContext &ctx, uint8_t *base, const Movie &m, uint16_t buttons)
+  {
+    uint16_t pressed = uint16_t(buttons & ~g_prev_pad);
+    g_prev_pad = buttons;
+    if (!ExitActive(m) || g_popup.open)
+    {
+      return buttons;
+    }
+    const std::string group = kScreen + ".mHighlightGroup";
+    if (!g_exit.highlighted)
+    {
+      int n = int(Number(ctx, base, m.view, group + ".mControls.length", 0.0));
+      if ((pressed & kButtonDown) && n > 0 && int(Number(ctx, base, m.view, kScreen + ".mCurrentSelection", -1.0)) == n - 1)
+      {
+        ExitHighlight(ctx, base, m.view, true);
+        buttons = uint16_t(buttons & ~kButtonDown);
+      }
+      return buttons;
+    }
+    if (pressed & kButtonA)
+    {
+      AskQuit(ctx, base, m.view);
+    }
+    else if (pressed & kButtonUp)
+    {
+      int n = int(Number(ctx, base, m.view, group + ".mControls.length", 0.0));
+      ExitHighlight(ctx, base, m.view, false);
+      if (n > 0)
+      {
+        HighlightControl(ctx, base, m.view, group, n - 1);
+      }
+    }
+    else if (pressed & kButtonDown)
+    {
+      ExitHighlight(ctx, base, m.view, false);
+      HighlightControl(ctx, base, m.view, group, 0);
+      SetNumber(ctx, base, m.view, kScreen + ".mCurrentSelection", 0);
+    }
+    return uint16_t(buttons & ~(kButtonUp | kButtonDown | kButtonA));
+  }
+
   // What the cursor is on: `id` an item (>= 0, one number per item of the
   // screen), -1 nothing, kNoItems a screen without items this knows; a click
   // on it presses `click`.
   struct Target
   {
     int id = -1;
+    uint32_t click = 0; // pad buttons, kLeftTrigger / kRightTrigger
     std::string group; // a TeaHighlightGroup item: its group and index
     int index = -1;
     int row = -1, spot = -1, column = -1; // a preset mask: its row, and where the row is shown
@@ -533,6 +1191,7 @@ namespace
   // comes back) in mCurrentSelection: kept in step.
   void PointDefault(PPCContext &ctx, uint8_t *base, uint32_t view, const Target &t)
   {
+    ExitHighlight(ctx, base, view, false);
     HighlightControl(ctx, base, view, t.group, t.index);
     if (GetVariable(ctx, base, view, kScreen + ".mCurrentSelection").type == kTypeNumber)
     {
@@ -605,8 +1264,15 @@ namespace
     return 0;
   }
 
+  // The button prompts at the bottom (mScreen.helpbar.helpbarbutton<n>, their
+  // labels to the right): a click on one is its button, on every screen.
+  // Most screens have the A, B, X, Y icons as helpbarbutton0..3; the weapon
+  // customization (G01) its own (kShopHelpbar).
   constexpr int kHelpbarId = 300;
+  constexpr uint32_t kLeftTriggerButton = 1u << 16, kRightTriggerButton = 1u << 17; // Target.click beyond the buttons
 
+  Target HelpbarTarget(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y,
+                       const std::vector<uint32_t> &buttons)
   {
     Target t;
     const std::string helpbar = kScreen + ".mScreen.helpbar";
@@ -615,13 +1281,25 @@ namespace
     {
       return t;
     }
+    std::vector<bool> shown(buttons.size());
+    for (size_t n = 0; n < buttons.size(); ++n)
     {
+      shown[n] = buttons[n] &&
+                 IsTrue(GetVariable(ctx, base, view, helpbar + ".helpbarbutton" + std::to_string(n) + "._visible"));
     }
+    // The nearest icon at or to the left of the cursor (its label is to the
+    // right). The shop's LT / RT icons have no label, they flank the tabs:
+    // only the icon itself (a click on a tab next to LT was LT).
     for (int32_t dx = 0; dx <= 300; dx += 15)
     {
+      for (size_t n = 0; n < buttons.size(); ++n)
       {
+        bool bare = buttons[n] == kLeftTriggerButton || buttons[n] == kRightTriggerButton;
+        if (shown[n] && (dx == 0 || !bare) &&
+            HitTest(ctx, base, view, helpbar + ".helpbarbutton" + std::to_string(n), x - dx, y))
         {
           t.id = kHelpbarId + int(n);
+          t.click = buttons[n];
           return t;
         }
       }
@@ -629,17 +1307,407 @@ namespace
     return t;
   }
 
+  // G01_WeaponCustomization, the shop (AO3InGameScreens): the guns
+  // (mCurrentMode 0) or the parts of the one being customized (1).
+  //  - mode 0: four tabs (mWeaponTypeHighlightGroup: primary, secondary,
+  //    special, extras; LT / RT on the pad), the guns of the tab in a scroll
+  //    list of kNumWeaponsDisplayed rows (mWeaponSelectionHighlightGroup, the
+  //    clips reused as it scrolls; up / down move the highlight
+  //    mWeaponsScrollListSpotIndex and scroll at the ends), arrows above and
+  //    below it. A buys or equips the highlighted gun (by mInputConfig), Y
+  //    customizes it, X equips it to the special slot.
+  //  - mode 1: the part categories (mPartCategoryHighlightGroup; up / down),
+  //    the parts of one in a scroll list of three (mPartHighlightGroup): the
+  //    middle one is the highlighted part, left / right scroll; A buys or
+  //    equips it.
+  //  - the contextual help (mContextualHelpVisible; Back) and the free
+  //    camera (mInFreeCamMode; R3, the sticks turn the gun) close with B.
+  // The pad's handler (localKeyDownHandler) ignores everything while a list
+  // scrolls (m*ScrollListWasScrolling) or the camera moves
+  // (mInFreeCamTransition).
+  // The helpbar's icons (helpbarconfig<mInputConfig> frames, the icons
+  // imported from Shared_ArtInGame): 1 A, 2 B, 3 Y, 4 X, 5 LT, 6 RT, 7 R3, 8
+  // Back; with the free camera 7 and 8 are the sticks.
+  constexpr uint32_t kLeftTrigger = kLeftTriggerButton, kRightTrigger = kRightTriggerButton;
+  constexpr uint16_t kButtonBack = 0x0020, kButtonR3 = 0x0080;
+  const std::vector<uint32_t> kHelpbarButtons = {kButtonA, kButtonB, kButtonX, kButtonY};
+  const std::vector<uint32_t> kShopHelpbar = {0,         kButtonA,     kButtonB,      kButtonY, kButtonX,
+                                              kLeftTrigger, kRightTrigger, kButtonR3, kButtonBack};
+  const std::vector<uint32_t> kShopFreeCamHelpbar = {0, 0, kButtonB};
+
+  constexpr int kShopTabId = 400, kShopGunId = 500, kShopArrowUpId = 600, kShopArrowDownId = 601,
+                kShopCategoryId = 700, kShopPartId = 800, kShopArrowLeftId = 900, kShopArrowRightId = 901,
+                kShopHelpId = 1000;
+  constexpr int kShopPartsShown = 3; // G01_WeaponCustomization.kNumPartsDisplayed: the middle one is the part
+  constexpr double kShopEquipped = 4; // mInputConfig kWeaponEquipped: A does nothing, Y customizes
+
+  bool IsShop(const Movie &m) { return m.name.ends_with("G01_WeaponCustomization"); }
+
+  // Steps a TeaHighlightGroup (highlightNextControl / highlightPreviousControl,
+  // as the pad's handler does) from `selection` to `target`; true if it
+  // stepped. The selection itself follows later (the group's observers are
+  // told after the call), so the steps are counted, not looked at.
+  bool StepGroupTo(PPCContext &ctx, uint8_t *base, uint32_t view, const std::string &group,
+                   const std::string &selection, int target)
+  {
+    int now = int(Number(ctx, base, view, selection, -1.0));
+    if (now < 0 || now == target)
+    {
+      return false;
+    }
+    const std::string method = group + (target < now ? ".highlightPreviousControl" : ".highlightNextControl");
+    for (int n = std::abs(target - now); n > 0; --n)
+    {
+      Invoke(ctx, base, view, method, {});
+    }
+    return true;
+  }
+
+  // The shop's state the pad's handler looks at before anything, and a
+  // scroll started this frame (m*WasScrolling is set on the next one).
+  bool ShopBusy(PPCContext &ctx, uint8_t *base, uint32_t view)
+  {
+    return IsTrue(GetVariable(ctx, base, view, kScreen + ".mInFreeCamTransition")) ||
+           IsTrue(GetVariable(ctx, base, view, kScreen + ".mWeaponsScrollListWasScrolling")) ||
+           IsTrue(GetVariable(ctx, base, view, kScreen + ".mPartsScrollListWasScrolling")) ||
+           IsTrue(Invoke(ctx, base, view, kScreen + ".mWeaponsScrollList.isScrolling", {})) ||
+           IsTrue(Invoke(ctx, base, view, kScreen + ".mPartsScrollList.isScrolling", {}));
+  }
+
+  // An arrow (a TeaSimpleButton over clip `clip`) the cursor is on, enabled.
+  bool ShopArrowAt(PPCContext &ctx, uint8_t *base, uint32_t view, const std::string &button, const std::string &clip,
+                   int32_t x, int32_t y)
+  {
+    return IsTrue(GetVariable(ctx, base, view, clip + "._visible")) &&
+           IsTrue(Invoke(ctx, base, view, kScreen + "." + button + ".isEnabled", {})) &&
+           HitTest(ctx, base, view, clip, x, y);
+  }
+
+  Target ShopTarget(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y)
+  {
+    Target t;
+    if (IsTrue(GetVariable(ctx, base, view, kScreen + ".mContextualHelpVisible")))
+    {
+      // The help over the screen: a click anywhere closes it.
+      t.id = kShopHelpId;
+      t.click = kButtonB;
+      return t;
+    }
+    if (IsTrue(GetVariable(ctx, base, view, kScreen + ".mInFreeCamMode")) || ShopBusy(ctx, base, view))
+    {
+      return t;
+    }
+    const std::string clips = kScreen + ".mScreen";
+    if (Number(ctx, base, view, kScreen + ".mCurrentMode", 0.0) == 0.0)
+    {
+      if (ShopArrowAt(ctx, base, view, "mWeaponsScrollListUpArrow", clips + ".mcWeaponScrollList.mUpArrow", x, y))
+      {
+        t.id = kShopArrowUpId;
+        t.click = kButtonUp;
+        return t;
+      }
+      if (ShopArrowAt(ctx, base, view, "mWeaponsScrollListDownArrow", clips + ".mcWeaponScrollList.mDownArrow", x,
+                      y))
+      {
+        t.id = kShopArrowDownId;
+        t.click = kButtonDown;
+        return t;
+      }
+      t.group = kScreen + ".mWeaponTypeHighlightGroup";
       t.index = GroupItemAt(ctx, base, view, t.group, x, y);
+      if (t.index >= 0)
+      {
+        t.id = kShopTabId + t.index;
+        return t;
+      }
+      // The rows shown: spots 0..kNumWeaponsDisplayed-1 (the list's spots
+      // 1.., spot 0 the row scrolling out), as many as the tab has guns.
+      t.group = kScreen + ".mWeaponSelectionHighlightGroup";
+      t.index = -1;
+      if (GetVariable(ctx, base, view, kScreen + ".mWeaponsScrollList").type == kTypeUndefined)
+      {
+        return t; // a tab just changed: the list comes in a moment later
+      }
+      int shown = int(Number(ctx, base, view, "_global.G01_WeaponCustomization.kNumWeaponsDisplayed", 7.0));
+      int guns = int(Number(ctx, base, view,
+                            kScreen + ".mAllWeapons." +
+                                std::to_string(int(Number(ctx, base, view, kScreen + ".mWeaponTypeSelection", 0.0))) +
+                                ".length",
+                            0.0));
+      for (int spot = 0; spot < std::min({shown, guns, 16}); ++spot)
+      {
+        Value clip = Invoke(ctx, base, view, kScreen + ".mWeaponsScrollList.getClipIndexForSpotIndex", {spot + 1});
+        if (clip.type == kTypeNumber && HitTest(ctx, base, view, Control(t.group, int(clip.n)) + ".mView.mClip", x, y))
+        {
+          t.id = kShopGunId + spot;
+          t.index = int(clip.n);
+          t.row = spot;
+          return t; // PointShop: selected on a click, A / Y on a double one
+        }
+      }
+      return t;
+    }
+    if (ShopArrowAt(ctx, base, view, "mPartsScrollListLeftArrow", clips + ".mcPartScrollList.mLeftArrow", x, y))
+    {
+      t.id = kShopArrowLeftId;
+      t.click = kButtonLeft;
+      return t;
+    }
+    if (ShopArrowAt(ctx, base, view, "mPartsScrollListRightArrow", clips + ".mcPartScrollList.mRightArrow", x, y))
+    {
+      t.id = kShopArrowRightId;
       t.click = kButtonRight;
       return t;
     }
+    t.group = kScreen + ".mPartCategoryHighlightGroup";
     t.index = GroupItemAt(ctx, base, view, t.group, x, y);
+    if (t.index >= 0)
+    {
+      t.id = kShopCategoryId + t.index;
+      return t;
+    }
+    // The parts shown: spots 1..3 of the list, the middle one the part; a
+    // click on one at the side scrolls it into the middle.
+    t.group = kScreen + ".mPartHighlightGroup";
+    t.index = -1;
+    for (int spot = 1; spot <= kShopPartsShown; ++spot)
+    {
+      Value clip = Invoke(ctx, base, view, kScreen + ".mPartsScrollList.getClipIndexForSpotIndex", {spot});
+      if (clip.type != kTypeNumber || !HitTest(ctx, base, view, Control(t.group, int(clip.n)) + ".mView.mClip", x, y))
+      {
+        continue;
+      }
+      int middle = (kShopPartsShown + 1) / 2;
+      int dir = spot - middle;
+      if (dir && !IsTrue(Invoke(ctx, base, view, kScreen + ".mPartsScrollList.canScroll", {dir})))
+      {
+        return t; // an empty spot past the end
+      }
+      t.id = kShopPartId + spot;
+      t.click = dir < 0 ? kButtonLeft : dir > 0 ? kButtonRight : kButtonA;
+      return t;
+    }
+    return t;
+  }
+
+  bool g_double_click = false; // the click being handled is the second of a double click (PointAt)
+
+  // As on a PC: a click on a gun selects it (highlighted as the pad's up /
+  // down do it: its model and stats come up), a double click is the pad's A
+  // on it (buys, equips; the one equipped already is customized, Y). A part
+  // at the side scrolls into the middle on a click; the middle one is A on a
+  // double click. A click on a tab or a category picks it as the pad's LT /
+  // RT, up / down do. The cursor going over them does nothing. The pad
+  // buttons to press now.
+  uint32_t PointShop(PPCContext &ctx, uint8_t *base, uint32_t view, Target &t, bool click)
+  {
+    if (!click)
+    {
+      t.click = 0;
+      return 0;
+    }
+    if (t.id >= kShopGunId && t.id < kShopArrowUpId)
+    {
+      t.click = 0;
+      if (t.row != int(Number(ctx, base, view, kScreen + ".mWeaponsScrollListSpotIndex", -1.0)) ||
+          !IsTrue(Invoke(ctx, base, view, Control(t.group, t.index) + ".getState", {"Highlighted"})))
+      {
+        SetNumber(ctx, base, view, kScreen + ".mWeaponsScrollListSpotIndex", t.row);
         HighlightControl(ctx, base, view, t.group, t.index);
+        Invoke(ctx, base, view, kScreen + ".playSound", {"Play_WC_Toggle_MainPage"});
+        return 0;
+      }
+      if (g_double_click)
+      {
+        t.click = Number(ctx, base, view, kScreen + ".mInputConfig") == kShopEquipped ? kButtonY : kButtonA;
+      }
+      return 0;
+    }
+    if (t.id >= kShopPartId && t.id < kShopArrowLeftId && t.click == kButtonA && !g_double_click)
+    {
+      t.click = 0; // the part in the middle is the one highlighted already
+      return 0;
+    }
+    if (t.id == kShopArrowUpId || t.id == kShopArrowDownId)
+    {
+      // The highlight onto the first (last) row shown: the press scrolls.
+      int guns = std::min(int(Number(ctx, base, view, "_global.G01_WeaponCustomization.kNumWeaponsDisplayed", 7.0)),
+                          int(Number(ctx, base, view,
+                                     kScreen + ".mAllWeapons." +
+                                         std::to_string(int(Number(ctx, base, view, kScreen + ".mWeaponTypeSelection",
+                                                                   0.0))) +
+                                         ".length",
+                                     1.0)));
+      SetNumber(ctx, base, view, kScreen + ".mWeaponsScrollListSpotIndex", t.id == kShopArrowUpId ? 0 : guns - 1);
+      return 0;
+    }
+    if (t.id >= kShopTabId && t.id < kShopGunId)
+    {
+      // The group's own way, as LT / RT step it (highlightNext/Previous:
+      // the tab's Highlight callback builds its list), straight to the tab in
+      // one go. setState alone left the group on the old tab.
+      if (StepGroupTo(ctx, base, view, kScreen + ".mWeaponTypeHighlightGroup", kScreen + ".mWeaponTypeSelection",
+                      t.index))
+      {
+        Invoke(ctx, base, view, kScreen + ".playSound", {"Play_WC_Scroll_Weapon_Class"});
+      }
+      return 0;
+    }
+    if (t.id >= kShopCategoryId && t.id < kShopPartId)
+    {
+      // The same as the pad's up / down: the equipped part back, the step,
+      // the category's sound.
+      int now = int(Number(ctx, base, view, kScreen + ".mPartCategorySelection", -1.0));
+      if (now >= 0 && now != t.index)
+      {
+        Invoke(ctx, base, view, kScreen + ".RestoreEquippedPart", {});
+        if (StepGroupTo(ctx, base, view, kScreen + ".mPartCategoryHighlightGroup",
+                        kScreen + ".mPartCategorySelection", t.index))
+        {
+          Value category = GetVariable(ctx, base, view,
+                                       kScreen + ".mPartCategoryIdentifiers." + std::to_string(t.index), kTypeString);
+          Invoke(ctx, base, view, kScreen + ".PlayPartTypeToggleSound", {category.s.c_str()});
+        }
+      }
+      return 0;
+    }
+    return 0;
+  }
+
+  // Every poll with the shop up: a tab switches at once. The pad's handler
+  // builds the new tab's list kWeaponTypeTimeout (500 ms) after the tab is
+  // highlighted (mWeaponTypeTimeout, highlightWeapon) and takes no other
+  // LT / RT for kCategorySwapTimeout (mCategorySwapTimeout, OnEndTimeout):
+  // both are run now.
+  void ShopTick(PPCContext &ctx, uint8_t *base, uint32_t view)
+  {
+    auto pending = [&](const char *name) {
+      uint32_t type = GetVariable(ctx, base, view, kScreen + "." + name).type;
+      return type != kTypeUndefined && type != kTypeNull;
+    };
+    if (pending("mWeaponTypeTimeout"))
+    {
+      Invoke(ctx, base, view, kScreen + ".highlightWeapon", {});
+    }
+    if (pending("mCategorySwapTimeout"))
+    {
+      Invoke(ctx, base, view, kScreen + ".OnEndTimeout", {});
+    }
+  }
+
+  // The wheel on the parts (mode 1) scrolls them; on the categories, and
+  // anywhere else, it is up / down as the pad's (shooter_keys.cpp).
+  bool ShopWheelScrollsParts(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y)
+  {
+    if (Number(ctx, base, view, kScreen + ".mCurrentMode", 0.0) != 1.0 ||
+        IsTrue(GetVariable(ctx, base, view, kScreen + ".mInFreeCamMode")) ||
+        IsTrue(GetVariable(ctx, base, view, kScreen + ".mContextualHelpVisible")))
+    {
+      return false;
+    }
+    return GroupItemAt(ctx, base, view, kScreen + ".mPartCategoryHighlightGroup", x, y) < 0;
+  }
+
+  // The guns (mode 0): a wheel notch scrolls the list one row (dir -1 up, 1
+  // down) and the highlight stays on the gun selected while it is in view,
+  // as a PC list does - the pad's up / down move the highlight instead. The
+  // list scrolls by the pad's handler (localKeyDownHandler, Shared_KeyMapping
+  // UP 38 / DOWN 40: the scroll's onEnterFrame, sound, unhighlight): the
+  // highlight is put on the row the handler scrolls at, the end of the
+  // list, for the call, then on the row the gun goes to. The handler
+  // highlights it when the scroll ends. False if the list does not scroll.
+  bool ShopScrollGuns(PPCContext &ctx, uint8_t *base, uint32_t view, int dir)
+  {
+    if (GetVariable(ctx, base, view, kScreen + ".mWeaponsScrollList").type == kTypeUndefined ||
+        !IsTrue(Invoke(ctx, base, view, kScreen + ".mWeaponsScrollList.canScroll", {dir})))
+    {
+      return false;
+    }
+    int shown = int(Number(ctx, base, view, "_global.G01_WeaponCustomization.kNumWeaponsDisplayed", 7.0));
+    const std::string spot_var = kScreen + ".mWeaponsScrollListSpotIndex";
+    int spot = int(Number(ctx, base, view, spot_var, 0.0));
+    SetNumber(ctx, base, view, spot_var, dir < 0 ? 0 : shown - 1);
+    Invoke(ctx, base, view, kScreen + ".localKeyDownHandler", {dir < 0 ? 38 : 40, 0});
+    if (!IsTrue(GetVariable(ctx, base, view, kScreen + ".mWeaponsScrollListWasScrolling")) &&
+        !IsTrue(Invoke(ctx, base, view, kScreen + ".mWeaponsScrollList.isScrolling", {})))
+    {
+      SetNumber(ctx, base, view, spot_var, spot); // the handler did not take it
+      return false;
+    }
+    SetNumber(ctx, base, view, spot_var, std::clamp(spot - dir, 0, shown - 1));
+    return true;
+  }
+
+  // The gun's picture (the render target behind the lists): a drag from it
+  // turns the gun.
+  bool ShopOnModel(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y)
+  {
+    // The picture spans the lists' column too (240..1040 x 100..552 of the
+    // stage): their boxes are not the gun.
+    const std::string clip = kScreen + ".mScreen.WeaponRenderTarget";
+    if (!IsTrue(GetVariable(ctx, base, view, clip + "._visible")) || !HitTest(ctx, base, view, clip, x, y))
+    {
+      return false;
+    }
+    for (const char *list : {".mScreen.mcWeaponScrollList", ".mScreen.mcPartCategorySelection",
+                             ".mScreen.mcPartScrollList"})
+    {
+      const std::string box = kScreen + list;
+      if (IsTrue(GetVariable(ctx, base, view, box + "._visible")) &&
+          IsTrue(Invoke(ctx, base, view, box + ".hitTest", {x, y, 0})))
+      {
+        return false;
+      }
+    }
+    return true;
+  }
+
   Target FindTarget(PPCContext &ctx, uint8_t *base, const Movie &m, int32_t x, int32_t y)
   {
+    bool shop = IsShop(m);
+    if (shop && !IsTrue(GetVariable(ctx, base, m.view, kScreen + ".mInFreeCamMode")))
+    {
+      // The shop's own items first: the helpbar's clip spans the tabs. But
+      // the LT / RT icons on either side of the tabs (the first tab's box
+      // covers LT) step the tab as the pad's triggers.
+      const std::string helpbar = kScreen + ".mScreen.helpbar";
+      for (size_t n = 0; n < kShopHelpbar.size(); ++n)
+      {
+        const std::string icon = helpbar + ".helpbarbutton" + std::to_string(n);
+        if ((kShopHelpbar[n] == kLeftTrigger || kShopHelpbar[n] == kRightTrigger) &&
+            IsTrue(GetVariable(ctx, base, m.view, helpbar + "._visible")) &&
+            IsTrue(GetVariable(ctx, base, m.view, icon + "._visible")) && HitTest(ctx, base, m.view, icon, x, y))
+        {
+          Target t;
+          t.id = kHelpbarId + int(n);
+          t.click = kShopHelpbar[n];
+          return t;
+        }
+      }
+      Target own = ShopTarget(ctx, base, m.view, x, y);
+      if (own.id >= 0)
+      {
+        return own;
+      }
+    }
+    Target t = HelpbarTarget(ctx, base, m.view, x, y,
+                             !shop ? kHelpbarButtons
+                             : IsTrue(GetVariable(ctx, base, m.view, kScreen + ".mInFreeCamMode")) ? kShopFreeCamHelpbar
+                                                                                                    : kShopHelpbar);
     if (t.id >= 0)
     {
       return t;
+    }
+    if (ExitActive(m) && HitTest(ctx, base, m.view, g_exit.clip + ".moveable", x, y))
+    {
+      t = Target{};
+      t.id = kExitId;
+      t.click = kButtonA;
+      return t;
+    }
+    if (shop)
+    {
+      return ShopTarget(ctx, base, m.view, x, y);
     }
     if (m.name == "AO3Screens.F13_Save")
     {
@@ -658,9 +1726,20 @@ namespace
 
   // The cursor came onto the item, or clicks it: the pad buttons to press
   // now (0 for none).
+  uint32_t PointAt(PPCContext &ctx, uint8_t *base, const Movie &m, Target &t, bool click)
   {
+    if (t.id >= kHelpbarId && t.id < kHelpbarId + int(kShopHelpbar.size()))
     {
       return 0;
+    }
+    if (t.id == kExitId)
+    {
+      ExitHighlight(ctx, base, m.view, true);
+      return 0;
+    }
+    if (IsShop(m))
+    {
+      return PointShop(ctx, base, m.view, t, click);
     }
     if (m.name == "AO3Screens.F13_Save")
     {
@@ -701,6 +1780,8 @@ namespace
   bool CursorOnPicture(Cursor &c)
   {
     HWND hwnd = GameWindow();
+    // Under a port window the cursor is the window's (perf_host.cpp).
+    if (!GameInFront() || ao2::menu::IsOpen())
     {
       return false;
     }
@@ -721,10 +1802,15 @@ namespace
   }
 
   // ao2_menu_mouse_test_file: the cursor from that file (read every 200 ms);
+  // a click each time its counter goes up (taken when `can_click`: the last
+  // one let go), wheel notches as its wheel counter moves, the left button
+  // held while its last number is 1.
+  bool TestCursor(Cursor &c, bool can_click, bool &click, int &wheel, bool &held)
   {
     static std::string path = REXCVAR_GET(ao2_menu_mouse_test_file);
     static uint32_t next_read = 0;
     static float x = -1.0f, y = -1.0f;
+    static int clicks = -1, pending = 0, wheels = 0, pending_wheel = 0, hold = 0;
     if (path.empty())
     {
       return false;
@@ -734,9 +1820,15 @@ namespace
       next_read = GetTickCount() + 200;
       if (FILE *f = std::fopen(path.c_str(), "r"))
       {
+        int n = 0, w = wheels, h = 0;
+        int got = std::fscanf(f, "%f %f %d %d %d", &x, &y, &n, &w, &h);
+        if (got >= 2)
         {
           pending += clicks >= 0 && n > clicks ? n - clicks : 0;
           clicks = n;
+          pending_wheel += clicks >= 0 && got >= 4 ? w - wheels : 0;
+          wheels = got >= 4 ? w : wheels;
+          hold = got >= 5 ? h : 0;
         }
         std::fclose(f);
       }
@@ -747,11 +1839,60 @@ namespace
     }
     c.u = x / float(ao2::aspect::GuestWidth());
     c.v = y / float(ao2::aspect::GuestHeight());
+    click = can_click && pending > 0;
     pending -= click;
+    wheel = pending_wheel;
+    pending_wheel = 0;
+    held = hold != 0;
     return true;
   }
 
   bool g_menu = false; // the cursor is the menus'
+  std::atomic<bool> g_menu_up{false}; // a menu screen is up and the player is not playing
+  std::atomic<int> g_shop_owner{-1};  // the player (0 or 1) whose shop is up, -1 none / not known
+
+  // The player (ControllerId 0 or 1) whose shop is up: the local player whose
+  // AO2PlayerController's WeaponCustomizationManager has a CustomizationMovie
+  // (only the shop's player has a manager with one; the movie is matched to
+  // the shop's when it can be). -1 if none or both.
+  int FindShopOwner(const uint8_t *base, uint32_t shop_object)
+  {
+    static uint32_t pc_class = 0;
+    static int32_t manager_at = -1, movie_at = -1;
+    if (!pc_class)
+    {
+      pc_class = ao2::ue3::FindClass(base, "AO2PlayerController");
+      manager_at = ao2::ue3::PropertyOffset(base, "AO2PlayerController", "WeaponCustomizationManager");
+      movie_at = ao2::ue3::PropertyOffset(base, "AO3WeaponCustomizationManager", "CustomizationMovie");
+    }
+    if (!pc_class || manager_at < 0 || movie_at < 0)
+    {
+      return -1;
+    }
+    uint32_t engine = LoadU32(base, ao2::guest::kEngine);
+    uint32_t players = engine ? LoadU32(base, engine + 820) : 0;
+    int32_t count = players ? std::min(int32_t(LoadU32(base, engine + 824)), 4) : 0;
+    int owner = -1, exact = -1, owners = 0;
+    for (int32_t i = 0; i < count; ++i)
+    {
+      uint32_t player = LoadU32(base, players + i * 4);
+      uint32_t id = player ? LoadU32(base, player + 96) : 0xFFFFFFFFu;
+      uint32_t pc = player ? LoadU32(base, player + 64) : 0;
+      if (id > 1 || !pc || !ao2::ue3::IsLive(base, pc) || !ao2::ue3::IsA(base, pc, pc_class))
+      {
+        continue;
+      }
+      uint32_t manager = LoadU32(base, pc + uint32_t(manager_at));
+      uint32_t movie = manager && ao2::ue3::IsLive(base, manager) ? LoadU32(base, manager + uint32_t(movie_at)) : 0;
+      if (movie)
+      {
+        owner = int(id);
+        ++owners;
+        exact = movie == shop_object ? int(id) : exact;
+      }
+    }
+    return exact >= 0 ? exact : owners == 1 ? owner : -1;
+  }
   void SetMenuMode(bool menu)
   {
     if (menu == g_menu)
@@ -780,25 +1921,140 @@ namespace
   }
 
   bool g_left = false, g_right = false;   // the mouse buttons as last seen
+  // A click that came with a move: the movie's _xmouse is the old place until
+  // it advances, so the click is taken a poll later, where the cursor is.
+  bool g_click_deferred = false;
+  bool g_move_pending = false;          // a move the movie has not shown in _xmouse yet
+  uint32_t g_move_time = 0;             // GetTickCount of that move
+  double g_seen_x = -1e9, g_seen_y = -1e9; // _xmouse / _ymouse as last seen up to date
+  uint32_t g_seen_movie = 0;            // the movie they are of
+  constexpr uint32_t kClickWaitMs = 150;
   int g_test_up = 0;                      // polls until a test click is let go
   bool g_esc = false, g_esc_menu = false; // Esc as last seen, and whether a menu was up when it was pressed
   float g_last_u = -1.0f, g_last_v = -1.0f;
   std::string g_last_movies;
   int g_back_polls = 0;
   int g_click_polls = 0;       // polls the pad buttons of a click are still held for
+  uint32_t g_click_buttons = 0; // and kLeftTrigger / kRightTrigger
   int g_hover = -1;           // the item under the cursor (Target.id)
   uint32_t g_hover_movie = 0; // in this GFxMovie
   uint32_t g_settle_until = 0; // the items under the cursor are looked at until then (GetTickCount)
   uint32_t g_point_time = 0;   // when the cursor last pointed at an item (PointAt)
+  bool g_shop_parts_wheel = false;     // the wheel scrolls the shop's parts (WheelButton)
+  bool g_shop_on_categories = false;   // the cursor on the shop's part categories, as last looked at
+  std::atomic<uint16_t> g_wheel_up{0}, g_wheel_down{0}; // WheelButton
+  bool g_dragging = false;              // the right stick is a drag this poll
+  int16_t g_drag_x = 0, g_drag_y = 0;
+  bool g_shop_zoom_wheel = false;       // the wheel zooms the shop's free camera (TakeWheel; game thread)
+  int g_zoom_notches = 0;               // notches not yet zoomed: - in, + out
+  int g_zoom_dir = 0;                   // the left stick's Y sign while zooming
+  uint32_t g_zoom_until = 0;            // GetTickCount the notch's zoom ends
+  bool g_zooming = false;               // the left stick is a zoom this poll
+  constexpr uint32_t kZoomMs = 90;
+  int g_last_click_item = -1;          // the item of the last click (Target.id), for a double click
+  uint32_t g_last_click_movie = 0, g_last_click_time = 0;
+  bool g_shop_gun_wheel = false;        // the wheel scrolls the shop's guns (TakeWheel; game thread)
+  int g_shop_gun_notches = 0;           // notches not yet scrolled: - up, + down
+
+  void StoreU16(uint8_t *p, uint16_t v)
+  {
+    p[0] = uint8_t(v >> 8);
+    p[1] = uint8_t(v);
+  }
 } // namespace
 
 namespace ao2::menumouse
 {
   void Attach(rex::ui::Window *window) { g_window = window; }
 
+  bool MenuUp() { return g_menu_up.load(std::memory_order_relaxed); }
+
+  int ShopOwner() { return g_shop_owner.load(std::memory_order_relaxed); }
+
+  bool CampaignOnTop() { return g_campaign_top.load(std::memory_order_relaxed); }
+
+  bool ScreenUp(uint64_t *polled)
+  {
+    *polled = g_screen_polled.load(std::memory_order_relaxed);
+    return g_screen_up.load(std::memory_order_relaxed);
+  }
+
+  void PlayerOnePoll(PPCContext &ctx, uint8_t *base, uint32_t state)
+  {
+    if (std::this_thread::get_id() != g_game_thread.load(std::memory_order_relaxed))
+    {
+      return;
+    }
+    const Movie *top = nullptr;
     std::vector<Movie> movies = Movies(base);
     for (const Movie &m : movies)
     {
+      top = IsMenu(m) ? &m : top;
+    }
+    bool campaign = top && top->name == kCampaignMenu;
+    g_campaign_top.store(campaign, std::memory_order_relaxed);
+    g_screen_up.store(top != nullptr, std::memory_order_relaxed);
+    g_screen_polled.store(GetTickCount64(), std::memory_order_relaxed);
+    ao2::split::OnTopScreen(top && (top->name == kMainMenu || top->name == kCampaignMenu));
+    // Both players have their devices and player 2 is signed in: what
+    // F02_Campaign's AssignP2ControllerInputHandler does on player 2's A
+    // (the screen's ASSIGN_P2_CONTROLLER state, its "Player 2, press A to
+    // join" prompt, is never entered): player 2's controller to the game,
+    // split-screen mode, on to the save screen.
+    if (campaign && ao2::split::StartDue())
+    {
+      uint32_t view = top->view;
+      // SetControllerId(player 1 = the second player, controller id): the
+      // handler's ExternalInterface.call("SetControllerId", 1, controllerId).
+      // With the id left out player 2 got controller 0, player 1's, and the
+      // game took it for a profile change (back to the title screen).
+      Value set = Invoke(ctx, base, view, "flash.external.ExternalInterface.call", {"SetControllerId", 1, 1});
+      REXLOG_INFO("split_join: SetControllerId(1, 1): {}", Describe(set));
+      Invoke(ctx, base, view, kScreen + ".mMap.setValue", {"gameMode", "splitscreen"});
+      Invoke(ctx, base, view, kScreen + ".goToScreen", {"AO3Screens.F13_Save"});
+      ao2::split::Started();
+    }
+    // Player 1 without the keyboard (split-screen devices given): their A on
+    // the split-screen item opens the window again. With the keyboard it is
+    // OnPadPoll's.
+    static bool prev = false, held = false;
+    uint8_t *p = base + state;
+    bool a = (p[4] & 0x10) != 0;
+    bool edge = a && !prev;
+    prev = a;
+    if (ao2::mouse::KeyboardUser() == 0)
+    {
+      held = false;
+      return;
+    }
+    if (edge && campaign && !ao2::menu::IsOpen() && CampaignSplitPress(ctx, base, top->view))
+    {
+      held = true;
+    }
+    if (held)
+    {
+      held = a;
+      p[4] = uint8_t(p[4] & ~0x10);
+    }
+  }
+
+  uint16_t WheelButton(bool up)
+  {
+    return (up ? g_wheel_up : g_wheel_down).load(std::memory_order_relaxed);
+  }
+
+  bool TakeWheel(bool up)
+  {
+    if (!(g_shop_gun_wheel || g_shop_zoom_wheel) ||
+        std::this_thread::get_id() != g_game_thread.load(std::memory_order_relaxed))
+    {
+      return false;
+    }
+    int &notches = g_shop_gun_wheel ? g_shop_gun_notches : g_zoom_notches;
+    notches = std::clamp(notches + (up ? -1 : 1), -3, 3);
+    return true;
+  }
+
   void GameThreadTick() { g_game_thread.store(std::this_thread::get_id(), std::memory_order_relaxed); }
 
   void OnPadPoll(PPCContext &ctx, uint8_t *base, uint32_t state)
@@ -834,17 +2090,56 @@ namespace ao2::menumouse
     };
 
     std::vector<Movie> movies = Movies(base);
+    TrackPopup(movies);
+    bool menu = false, shop = false;
     for (const Movie &m : movies)
     {
       menu = menu || IsMenu(m);
+      shop = shop || (IsMenu(m) && IsShop(m));
     }
     // While the game turns the player's camera they are playing, whatever
+    // movies are up (the HUD, prompts): the mouse aims. In split-screen the
+    // game goes on turning the cameras under the shop: the shop is a menu
+    // there all the same.
+    bool split_shop = shop && ao2::split::Playing();
+    {
+      int owner = -1;
+      if (split_shop)
+      {
         for (const Movie &m : movies)
         {
+          if (IsMenu(m) && IsShop(m))
+          {
+            owner = FindShopOwner(base, m.object);
+          }
+        }
+      }
+      if (owner != g_shop_owner.exchange(owner, std::memory_order_relaxed) && owner >= 0)
+      {
+        REXLOG_INFO("split_join: the shop is player {}'s", owner + 1);
+      }
+    }
+    bool playing = ao2::mouse::PlayerInControl() && !split_shop;
+    if (ao2::split::Playing())
+    {
+      static bool logged_menu = false, logged_playing = false;
+      if (menu != logged_menu || playing != logged_playing)
       {
         std::string names;
         for (const Movie &m : movies)
         {
+          if (IsMenu(m))
+          {
+            names += (names.empty() ? "" : ", ") + m.name;
+          }
+        }
+        REXLOG_INFO("split_join: menu screens [{}], keyboard player's camera {}{}", names,
+                    ao2::mouse::PlayerInControl() ? "turning" : "still", split_shop ? " (the shop: a menu)" : "");
+        logged_menu = menu;
+        logged_playing = playing;
+      }
+    }
+    g_menu_up.store(menu && !playing, std::memory_order_relaxed);
     menu = menu && !playing && REXCVAR_GET(ao2_menu_mouse);
     if (REXCVAR_GET(ao2_menu_mouse_debug))
     {
@@ -873,6 +2168,7 @@ namespace ao2::menumouse
     // Esc in the menus is back (B), whatever it is bound to (Start, the
     // pause menu). Decided when it is pressed: the Esc that opened the pause
     // menu stays Start until let go.
+    bool esc = front && ao2::menu::KeyHeld(VK_ESCAPE);
     if (esc && !g_esc)
     {
       g_esc_menu = menu;
@@ -885,13 +2181,46 @@ namespace ao2::menumouse
     }
 
     SetMenuMode(menu);
+    // The main menu's exit item (see "The exit item"): on top, made and fed
+    // the pad's presses.
+    const Movie *top_menu = nullptr;
     for (const Movie &m : movies)
     {
+      top_menu = IsMenu(m) ? &m : top_menu;
+    }
+    if (menu && top_menu && top_menu->name == kMainMenu)
+    {
+      ExitTick(ctx, base, *top_menu);
+      uint16_t kept = ExitKeys(ctx, base, *top_menu, buttons);
+      changed = changed || kept != buttons;
+      buttons = kept;
+    }
+    else
+    {
+      g_prev_pad = buttons;
+    }
     for (const Movie &m : movies)
     {
+      if (IsShop(m) && !playing)
+      {
+        ShopTick(ctx, base, m.view);
+      }
+    }
+    bool left = front && ao2::menu::KeyHeld(VK_LBUTTON);
+    bool right = front && ao2::menu::KeyHeld(VK_RBUTTON);
+    // The port's settings in the options menu (menu_settings.cpp).
+    {
+      bool up = g_menu_up.load(std::memory_order_relaxed) && top_menu;
+      ao2::menusettings::Tick(ctx, base, up ? top_menu->object : 0, up ? top_menu->view : 0,
+                              up ? top_menu->name : std::string(), left);
+    }
     if (menu)
     {
       Cursor cursor;
+      bool test_click = false, test_held = false;
+      int test_wheel = 0;
+      // A test click is held for a few polls, then let go for one at least.
+      bool test = TestCursor(cursor, g_test_up == 0 && !g_left, test_click, test_wheel, test_held);
       bool on = test || CursorOnPicture(cursor);
       if (test)
       {
@@ -899,9 +2228,16 @@ namespace ao2::menumouse
         {
           g_test_up = 3;
         }
+        left = g_test_up > 0 || test_held;
         g_test_up -= g_test_up > 0;
+        for (; test_wheel != 0; test_wheel -= test_wheel > 0 ? 1 : -1)
+        {
+          TakeWheel(test_wheel < 0);
+        }
       }
       bool moved = on && (std::fabs(cursor.u - g_last_u) + std::fabs(cursor.v - g_last_v) > 0.0005f);
+      float drag_u = on && g_last_u >= 0.0f ? cursor.u - g_last_u : 0.0f;
+      float drag_v = on && g_last_u >= 0.0f ? cursor.v - g_last_v : 0.0f;
       if (on)
       {
         g_last_u = cursor.u;
@@ -920,6 +2256,9 @@ namespace ao2::menumouse
         {
           SendMouse(ctx, base, m, kEventMouseMove, x, y);
         }
+        // The left button is not sent: the movies have no mouse handlers
+        // (clicks are made here), and Scaleform itself took a held button
+        // over a text field as a text selection.
         if (left != g_left)
         {
           Logf("%s at %.0f %.0f in %s\n", left ? "down" : "up", x, y, m.name.c_str());
@@ -930,22 +2269,90 @@ namespace ao2::menumouse
         g_settle_until = GetTickCount() + 200;
       }
       bool settling = int32_t(g_settle_until - GetTickCount()) > 0;
+      // A move is seen by the movie (its _xmouse / _ymouse) only once it
+      // advances - the pad is polled more often than that. Until then a click
+      // waits (at most kClickWaitMs): taken at once it went to the item the
+      // cursor had left.
+      if (moved)
+      {
+        g_move_pending = true;
+        g_move_time = GetTickCount();
+      }
+      bool fresh_click = (left && !g_left) || g_click_deferred;
+      g_click_deferred = false;
+      if (screen && (settling || fresh_click || screen->object != g_hover_movie))
       {
         // The cursor on the stage, as the movie has it from the mouse moves
         // above (the stage is scaled into the viewport). It lags a move until
         // the movie advances: looked at again for a while after one.
         Value mx = GetVariable(ctx, base, screen->view, "_root._xmouse");
         Value my = GetVariable(ctx, base, screen->view, "_root._ymouse");
+        if (screen->object != g_seen_movie && mx.type == kTypeNumber && my.type == kTypeNumber)
+        {
+          // The first look at this movie: where it has the cursor now is the
+          // place a pending move has to leave.
+          g_seen_movie = screen->object;
+          g_seen_x = mx.n;
+          g_seen_y = my.n;
+        }
+        else if (g_move_pending && mx.type == kTypeNumber && my.type == kTypeNumber &&
+            (mx.n != g_seen_x || my.n != g_seen_y || GetTickCount() - g_move_time >= kClickWaitMs))
+        {
+          g_move_pending = false;
+        }
+        if (!g_move_pending)
+        {
+          g_seen_x = mx.type == kTypeNumber ? mx.n : g_seen_x;
+          g_seen_y = my.type == kTypeNumber ? my.n : g_seen_y;
+        }
+        else if (fresh_click)
+        {
+          g_click_deferred = true; // the next poll's look
+          fresh_click = false;
+        }
         int32_t x = mx.type == kTypeNumber ? int32_t(mx.n) : int32_t(g_last_u * screen->width);
         int32_t y = my.type == kTypeNumber ? int32_t(my.n) : int32_t(g_last_v * screen->height);
+        // The port's items and rows first.
+        bool port = ao2::menusettings::Mouse(ctx, base, screen->view, x, y, fresh_click);
+        Target target = port ? Target{kPortId} : FindTarget(ctx, base, *screen, x, y);
         int item = target.id;
+        if (IsShop(*screen))
+        {
+          g_shop_on_categories = !ShopWheelScrollsParts(ctx, base, screen->view, x, y);
+        }
+        bool click = fresh_click;
+        // The second click on the same item within the system's double-click
+        // time (the shop takes it as A).
+        g_double_click = false;
+        if (click)
+        {
+          uint32_t now = GetTickCount();
+          g_double_click = item >= 0 && item == g_last_click_item && screen->object == g_last_click_movie &&
+                           now - g_last_click_time <= GetDoubleClickTime();
+          g_last_click_item = g_double_click ? -1 : item;
+          g_last_click_movie = screen->object;
+          g_last_click_time = now;
+        }
+        // A click on the shop's gun off the items looks at it: the free camera
+        // (R3, the helpbar's "examine"), where the button held on turns it.
+        // The camera only turns there: the right stick outside it switched
+        // the tabs.
+        if (click && item < 0 && IsShop(*screen) && ShopOnModel(ctx, base, screen->view, x, y) &&
+            !IsTrue(GetVariable(ctx, base, screen->view, kScreen + ".mInFreeCamMode")) &&
+            !ShopBusy(ctx, base, screen->view))
+        {
+          g_click_buttons = kButtonR3;
+          g_click_polls = 2;
+        }
         // A click points at its item again: the pad may have moved the
         // highlight since the cursor came onto it.
+        uint32_t press = 0;
         bool retry = target.retry && GetTickCount() - g_point_time >= kRetryMs;
         if (target.retry)
         {
           g_settle_until = GetTickCount() + 200; // looked at until it took
         }
+        if (item >= 0 && item != kPortId && (item != g_hover || screen->object != g_hover_movie || click || retry))
         {
           press = PointAt(ctx, base, *screen, target, click);
           g_point_time = GetTickCount();
@@ -965,6 +2372,19 @@ namespace ao2::menumouse
         // pressed already); anywhere on the title screen ("press start") it
         // is A.
         bool title = screen->name == "AO3Screens.F00_TitleScreen";
+        if (item == kPortId)
+        {
+          press = 0; // taken by menu_settings.cpp
+        }
+        else if (item == kExitId)
+        {
+          if (click)
+          {
+            AskQuit(ctx, base, screen->view);
+          }
+          press = 0;
+        }
+        else if (click && (item >= 0 || (item == kNoItems && title)))
         {
           press = item >= 0 && !press ? target.click : item >= 0 ? press : kButtonA;
         }
@@ -978,6 +2398,70 @@ namespace ao2::menumouse
       {
         g_hover = -1;
         g_hover_movie = 0;
+      }
+      // The shop: the wheel on its parts scrolls them (left / right); a drag
+      // turns the gun in the free camera (the right stick).
+      g_shop_parts_wheel = false;
+      g_shop_gun_wheel = false;
+      g_shop_zoom_wheel = false;
+      if (screen && IsShop(*screen))
+      {
+        bool free_cam = IsTrue(GetVariable(ctx, base, screen->view, kScreen + ".mInFreeCamMode"));
+        bool help = IsTrue(GetVariable(ctx, base, screen->view, kScreen + ".mContextualHelpVisible"));
+        double mode = Number(ctx, base, screen->view, kScreen + ".mCurrentMode", 0.0);
+        g_shop_parts_wheel = !free_cam && !help && !g_shop_on_categories && mode == 1.0;
+        g_shop_gun_wheel = !free_cam && !help && mode == 0.0;
+        g_shop_zoom_wheel = free_cam;
+        if (!g_shop_gun_wheel)
+        {
+          g_shop_gun_notches = 0;
+        }
+        else if (g_shop_gun_notches && !ShopBusy(ctx, base, screen->view))
+        {
+          int dir = g_shop_gun_notches < 0 ? -1 : 1;
+          g_shop_gun_notches = ShopScrollGuns(ctx, base, screen->view, dir) ? g_shop_gun_notches - dir : 0;
+        }
+        // The wheel zooms in the free camera: its zoom is the left stick's Y
+        // (W / S, + in), a notch holds it for kZoomMs.
+        if (!free_cam)
+        {
+          g_zoom_notches = 0;
+          g_zoom_until = 0;
+        }
+        else if (int32_t(g_zoom_until - GetTickCount()) <= 0 && g_zoom_notches)
+        {
+          g_zoom_dir = g_zoom_notches < 0 ? 1 : -1; // wheel up (-) zooms in
+          g_zoom_notches += g_zoom_notches < 0 ? 1 : -1;
+          g_zoom_until = GetTickCount() + kZoomMs;
+        }
+        g_zooming = free_cam && int32_t(g_zoom_until - GetTickCount()) > 0;
+        // A drag turns the gun in the free camera. It turns at
+        // FreeCamYaw/PitchPerSecond (AO3WeaponCustomizationManager: a quarter
+        // turn a second at full stick) and ignores the stick under
+        // FreeCamMinDeltaThreshold (0.2): a slow drag is lifted over it,
+        // kDragFull viewport pixels a poll is full stick.
+        if (free_cam && left && g_left)
+        {
+          constexpr float kDragFull = 24.0f, kDeadZone = 0.2f;
+          auto stick = [](float pixels) {
+            float s = std::clamp(pixels / kDragFull, -1.0f, 1.0f);
+            if (std::fabs(s) < 0.01f)
+            {
+              return int16_t(0);
+            }
+            s = std::copysign(kDeadZone + (1.0f - kDeadZone) * std::fabs(s), s);
+            return int16_t(s * 32767.0f);
+          };
+          g_drag_x = stick(drag_u * screen->width);
+          g_drag_y = stick(-drag_v * screen->height);
+          g_dragging = true;
+        }
+      }
+      else
+      {
+        g_shop_gun_notches = 0;
+        g_zoom_notches = 0;
+        g_zooming = false;
       }
       if (right && !g_right)
       {
@@ -996,7 +2480,18 @@ namespace ao2::menumouse
       g_click_polls = 0;
       g_hover = -1;
       g_hover_movie = 0;
+      g_shop_parts_wheel = false;
+      g_shop_gun_wheel = false;
+      g_shop_gun_notches = 0;
+      g_shop_zoom_wheel = false;
+      g_zoom_notches = 0;
+      g_zooming = false;
     }
+    g_wheel_up.store(g_shop_parts_wheel ? kButtonLeft : 0, std::memory_order_relaxed);
+    g_wheel_down.store(g_shop_parts_wheel ? kButtonRight : 0, std::memory_order_relaxed);
+    bool dragging = g_dragging;
+    g_dragging = false;
+    changed = changed || dragging || g_zooming;
     g_left = left;
     g_right = right;
     if (g_back_polls > 0)
@@ -1005,14 +2500,82 @@ namespace ao2::menumouse
       buttons |= kButtonB;
       changed = true;
     }
+    uint32_t click = 0;
     if (g_click_polls > 0)
     {
       --g_click_polls;
+      click = g_click_buttons;
+      buttons |= uint16_t(click);
       changed = true;
+    }
+    // Versus on the main menu (A from the pad, the keyboard or a click): the
+    // multiplayer is another executable, not in the port (mp_launch.cpp).
+    // Taken, the menu closes for good while the engine exits into it, so the
+    // press is kept from the game and a window says why. Its item is the
+    // second holder, resizableRight_4.
+    {
+      bool a = (buttons & kButtonA) != 0;
+      if (a && !g_versus_a && !g_popup.open && top_menu && top_menu->name == kMainMenu && !g_exit.highlighted)
+      {
+        int sel = int(Number(ctx, base, top_menu->view, kScreen + ".mCurrentSelection", -1.0));
+        Value holder = GetVariable(ctx, base, top_menu->view,
+                                   Control(kScreen + ".mHighlightGroup", sel) + ".mView.mClip._parent._name",
+                                   kTypeString);
+        if (sel >= 0 && holder.type == kTypeString && holder.s == "resizableRight_4")
+        {
+          g_a_held = true;
+          if (REXCVAR_GET(ao2_game_popups))
+          {
+            OpenGamePopup(ctx, base, top_menu->view, ao2::mp::VersusPopupTitle(), ao2::mp::VersusPopupMessage(),
+                          1 /* PopupType_Ok */, kVersusPopupId, ao2::mp::ShowVersusNotice, nullptr);
+          }
+          else
+          {
+            ao2::mp::ShowVersusNotice();
+          }
+          Logf("versus taken away: the multiplayer executable is not ported\n");
+        }
+      }
+      // Campaign Mode's split-screen item: the port's window, where each
+      // player picks their device, comes first (split_join.cpp). The item is
+      // known by its label (the group's order is not the screen's).
+      // Only player 1's press: with the keyboard in player 2's hands this is
+      // their poll (their A answers the game's join prompt); player 1's
+      // gamepad goes through PlayerOnePoll then.
+      if (a && !g_versus_a && !g_popup.open && top_menu && top_menu->name == kCampaignMenu &&
+          ao2::mouse::KeyboardUser() == 0 && CampaignSplitPress(ctx, base, top_menu->view))
+      {
+        g_a_held = true;
+      }
+      g_versus_a = a;
+      if (g_a_held)
+      {
+        g_a_held = a;
+        buttons = uint16_t(buttons & ~kButtonA);
+        changed = true;
+      }
     }
     if (changed)
     {
       store_buttons();
+    }
+    // A click's trigger (the shop's helpbar: LT / RT).
+    if (click & kLeftTrigger)
+    {
+      p[6] = 0xFF;
+    }
+    if (click & kRightTrigger)
+    {
+      p[7] = 0xFF;
+    }
+    if (dragging)
+    {
+      StoreU16(p + 12, uint16_t(g_drag_x));
+      StoreU16(p + 14, uint16_t(g_drag_y));
+    }
+    if (g_zooming)
+    {
+      StoreU16(p + 10, uint16_t(int16_t(g_zoom_dir * 32767)));
     }
   }
 } // namespace ao2::menumouse

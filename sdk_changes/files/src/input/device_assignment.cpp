@@ -44,6 +44,11 @@ std::atomic<uint32_t> g_keyboard_user{0};
 // assignment the keyboard and that pad are both player 1's.
 std::atomic<bool> g_pad_guest{false};
 std::atomic<uint32_t> g_physical_pads{0};
+// The campaign's split-screen, each player with what they pressed on in the
+// port's window (rex_input_split_players); ahead of every other assignment.
+std::atomic<uint32_t> g_split_on{0};  // 2: player 2 stays connected on the NOP stand-in
+std::atomic<uint32_t> g_split_keyboard{0xFFFFFFFFu};
+std::atomic<uint32_t> g_split_pads[2] = {0, 0};
 std::atomic<bool> g_auto_assignment{true};
 std::atomic<uint32_t> g_generation{0};
 std::mutex g_names_mutex;
@@ -117,17 +122,24 @@ void SlotAssignment::OnDevicesChanged(const std::vector<DeviceInfo>& devices) {
     std::lock_guard<std::mutex> lock(g_names_mutex);
     g_names = names;
   }
+  if (uint32_t split = g_split_on.load(std::memory_order_relaxed)) {
+    uint32_t keyboard_user = g_split_keyboard.load(std::memory_order_relaxed);
     for (const auto& device : devices) {
       if (device.synthetic) {
+        // The NOP stand-in keeps player 1 connected whatever pad they use
+        // (split 2: player 2 too, signed in with nothing to press).
         uint32_t user = device.name == kKeyboardName ? keyboard_user : 0;
         if (user != kNoUser) {
           users_[user].push_back(device.id);
         }
+        if (split == 2 && device.name != kKeyboardName) {
+          users_[1].push_back(device.id);
         }
         continue;
       }
       uint32_t bit = device.ordinal < 32 ? 1u << device.ordinal : 0;
       for (uint32_t i = 0; i < 2; ++i) {
+        if (g_split_pads[i].load(std::memory_order_relaxed) & bit) {
           users_[i].push_back(device.id);
         }
       }
@@ -227,9 +239,16 @@ extern "C" uint32_t rex_input_pad_guest(uint32_t on) {
   return applies;
 }
 
+extern "C" void rex_input_split_players(uint32_t on, uint32_t keyboard_user, uint32_t p1_pads,
+                                        uint32_t p2_pads) {
   using namespace rex::input;
+  g_split_keyboard.store(keyboard_user, std::memory_order_relaxed);
+  g_split_pads[0].store(p1_pads, std::memory_order_relaxed);
+  g_split_pads[1].store(p2_pads, std::memory_order_relaxed);
+  g_split_on.store(on, std::memory_order_relaxed);
   g_generation.fetch_add(1, std::memory_order_release);
 }
+
 extern "C" uint32_t rex_input_gamepads() {
   return rex::input::g_physical_pads.load(std::memory_order_relaxed);
 }

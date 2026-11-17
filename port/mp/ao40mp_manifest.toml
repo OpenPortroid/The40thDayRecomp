@@ -1,0 +1,21 @@
+# Versus: the multiplayer executable AO3MPGame-XeReleaseLTCG.xex (its title
+# update .xexp next to it is applied by ReXGlue in codegen and at runtime).
+# A project of its own: rexglue writes generated/rexglue.cmake per project.
+
+[project]
+name = "ao40mp"
+sdk_version = "0.10.0"
+game_root = "../assets"
+
+[entrypoint]
+file_path = "../assets/AO3MPGame-XeReleaseLTCG.xex"
+out_directory_path = "generated/default"
+includes = ["mp_functions.toml"]
+# Same register options as the campaign executable (same engine and XDK).
+skip_msr = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+cr_as_local = true
+non_argument_as_local = false
+non_volatile_as_local = false

@@ -76,3 +76,14 @@ guest 0 in the allocator, the rendering thread in Free <- FreeInternal Execute).
 ## Not done
 
 - A full playthrough of the DLC chapters, co-op in the DLC (both players need TU3 and the same DLC).
+
+## The DLC's text and subtitles
+
+A package has loose copies of the disc's text (`Localization\INT\*.int`) and files of its own (`INT\AO2DLC.int`,
+`Localization\DLC__*.int`); the game reads them over `Coalesced.int`, so with the package installed the Russian text
+was English again. `game_language.cpp` (RussianContent) writes each with the Russian of `localization\rus\<name>` and
+of `localization\rus\dlc\<file name>` (the strings only the package has) to `cache\localization\content\<package>`,
+which the SDK mounts in place of the package's own files (`content_overlay_root`).
+
+The chapters' voice lines (`VO_SCENE_9_*`, `VO_SCENE_10_*`, 299 of them) are in `port\subtitles\*.tsv`, made as the
+disc's were (`tools\subs`, the master table `12_dlc.tsv`). The package's two movies have no speech.

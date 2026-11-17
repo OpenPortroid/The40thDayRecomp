@@ -1,6 +1,9 @@
+r"""Disassembly (the asm comments) of recompiled functions, straight from the
 generated code - no index, so it is never stale after a codegen.
 
   python asm.py 0x82EC11A0 [0x... ...]
+  python asm.py --ao1 0x823E01D0      (the first game's port: %AO1% as in build.cmd,
+                                       else ..\ArmyOfTwoRecompilation)
 """
 import glob
 import os
@@ -9,6 +12,9 @@ import sys
 GEN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "port", "generated", "default")
 
 
+AO1 = os.path.join(os.environ.get("AO1") or
+                   os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                                "ArmyOfTwoRecompilation"), "aot", "generated", "default")
 
 
 def main():

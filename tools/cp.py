@@ -22,6 +22,7 @@ def main():
     run_dir = os.path.join(ROOT, "work", "run")
     if args[:1] == ["--dir"]:
         run_dir = os.path.abspath(args[1])
+    out = subprocess.check_output(["tasklist", "/fi", "imagename eq ao40recomp.exe", "/fo", "csv", "/nh"]).decode(errors="replace")
     pids = [int(line.split(",")[1].strip('"')) for line in out.splitlines() if line.startswith('"ao40recomp')]
     if not pids:
         sys.exit("the game is not running")

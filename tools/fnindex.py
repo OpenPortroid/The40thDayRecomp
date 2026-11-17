@@ -17,6 +17,9 @@ import sys
 
 GEN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "port", "generated", "default")
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fnindex.pkl")
+# Another executable (Versus, port/mp): AO_FNINDEX_GEN, AO_FNINDEX_PKL, AO_FNINDEX_IMAGE.
+GEN = os.environ.get("AO_FNINDEX_GEN", GEN)
+OUT = os.environ.get("AO_FNINDEX_PKL", OUT)
 
 RE_FUNC = re.compile(r"^DEFINE_REX_FUNC\((\w+)\)")
 RE_ASM = re.compile(r"^\t// (\S+)\s*(.*)$")
@@ -47,6 +50,7 @@ def parse_mem(op):
 
 def build():
     funcs = {}
+    files = sorted(glob.glob(os.path.join(GEN, "*_recomp.*.cpp")))
     for fi, path in enumerate(files):
         cur = None
         regs = {}
@@ -147,6 +151,7 @@ def load():
 
 
 IMAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "image.bin")  # memdump of 0x82000000
+IMAGE = os.environ.get("AO_FNINDEX_IMAGE", IMAGE)
 _img = None
 
 

@@ -51,6 +51,7 @@ def stop():
     for name in IPS:
         pid = pid_of(name)
         out = subprocess.run(["tasklist", "/fi", "pid eq %d" % pid, "/fo", "csv", "/nh"], capture_output=True,
+                             text=True, errors="replace").stdout if pid else ""
         if "ao40recomp" in out:
             subprocess.call(["taskkill", "/f", "/pid", str(pid)], stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)

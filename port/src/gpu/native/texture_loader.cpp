@@ -6,7 +6,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
+#include <mutex>
+#include <thread>
 
 #include <rex/graphics/pipeline/texture/conversion.h>
 #include <rex/graphics/pipeline/texture/info.h>
@@ -320,13 +323,17 @@ namespace ao2::gpu
     // 2D row the blocks of each aligned group of min(8, 16 / bpb) are adjacent
     // (one 16-byte micro tile row); tiled 3D rows are joined where offsets
     // follow. The blocks within the level's extent are a prefix of each run.
+    // Rows [begin, end) of the subresource, counted through its z slices (z * rows + row).
     template <xenos::Endian E, TextureConversion C>
+    void ConvertRunsT(const RunJob &j, uint32_t begin, uint32_t end)
     {
       const uint32_t group = std::max(std::min(8u, 16u / j.bpb), 1u);
       auto fitting = [&](uint32_t offset, uint32_t n) {
         return offset >= j.extent ? 0u : std::min(n, (j.extent - offset) / j.bpb);
       };
+      for (uint32_t row = begin; row < end; ++row)
       {
+        const uint32_t z = row / j.rows, by = row % j.rows;
         {
           uint8_t *dst_row = j.dst + size_t(z) * j.slice_pitch + size_t(by) * j.row_pitch;
           if (!j.tiled)
@@ -383,33 +390,188 @@ namespace ao2::gpu
       }
     }
 
+    using RunFn = void (*)(const RunJob &, uint32_t, uint32_t);
+
     template <xenos::Endian E>
+    RunFn RunFnE(TextureConversion c)
     {
       using C = TextureConversion;
       switch (c)
       {
       case C::kCopy:
+        return ConvertRunsT<E, C::kCopy>;
       case C::kR5G5B5A1:
+        return ConvertRunsT<E, C::kR5G5B5A1>;
       case C::kR5G6B5:
+        return ConvertRunsT<E, C::kR5G6B5>;
       case C::kRGBA4:
+        return ConvertRunsT<E, C::kRGBA4>;
       case C::kR11G11B10:
+        return ConvertRunsT<E, C::kR11G11B10>;
       case C::kR10G11B11:
+        return ConvertRunsT<E, C::kR10G11B11>;
       case C::kDepthUnorm:
+        return ConvertRunsT<E, C::kDepthUnorm>;
       case C::kDepthFloat:
+        return ConvertRunsT<E, C::kDepthFloat>;
       default:
+        return nullptr;
       }
+    }
+
+    // Helper threads for big texture conversions. A streamed-in level can be
+    // tens of MB in one frame (uploads of 20-46 ms seen in one frame of the GPU
+    // command thread); its rows are independent, so bands of them go to the
+    // helpers while the calling thread converts bands too. One job at a time.
+    class RowPool
+    {
+    public:
+      static RowPool &Get()
+      {
+        // Never destroyed: the helpers wait on it until the process ends.
+        static RowPool *pool = new RowPool;
+        return *pool;
       }
+
+      // fn(ctx, begin, end) over [0, total) in bands of `band` rows.
+      void Run(uint32_t total, uint32_t band, void (*fn)(const void *, uint32_t, uint32_t), const void *ctx)
+      {
+        if (!helpers_ || total <= band)
+        {
+          fn(ctx, 0, total);
+          return;
+        }
+        std::lock_guard<std::mutex> submit(submit_mutex_);
+        {
+          std::lock_guard<std::mutex> l(m_);
+          job_ = {fn, ctx, total, band};
+          next_.store(0, std::memory_order_relaxed);
+          active_ = helpers_;
+          ++generation_;
+        }
+        wake_.notify_all();
+        Work();
+        std::unique_lock<std::mutex> l(m_);
+        done_.wait(l, [&] { return active_ == 0; });
+      }
+
+    private:
+      struct Job
+      {
+        void (*fn)(const void *, uint32_t, uint32_t);
+        const void *ctx;
+        uint32_t total, band;
+      };
+
+      RowPool()
+      {
+        // Half the hardware threads minus the busy ones (game, render, GPU
+        // commands), at most 6: the game's own threads keep their cores.
+        uint32_t hw = std::thread::hardware_concurrency();
+        helpers_ = hw >= 8 ? std::min(hw / 2 - 2, 6u) : 0;
+        for (uint32_t i = 0; i < helpers_; ++i)
+        {
+          std::thread([this, i] {
+            wchar_t name[32];
+            swprintf(name, 32, L"Texture convert %u", i);
+            SetThreadDescription(GetCurrentThread(), name);
+            Main();
+          }).detach();
+        }
+      }
+
+      void Work()
+      {
+        const Job j = job_;
+        for (;;)
+        {
+          uint32_t b = next_.fetch_add(j.band, std::memory_order_relaxed);
+          if (b >= j.total)
+          {
+            return;
+          }
+          j.fn(j.ctx, b, std::min(b + j.band, j.total));
+        }
+      }
+
+      void Main()
+      {
+        uint64_t seen = 0;
+        for (;;)
+        {
+          {
+            std::unique_lock<std::mutex> l(m_);
+            wake_.wait(l, [&] { return generation_ != seen; });
+            seen = generation_;
+          }
+          Work();
+          std::lock_guard<std::mutex> l(m_);
+          if (--active_ == 0)
+          {
+            done_.notify_all();
+          }
+        }
+      }
+
+      uint32_t helpers_ = 0;
+      std::mutex submit_mutex_, m_;
+      std::condition_variable wake_, done_;
+      Job job_{};
+      std::atomic<uint32_t> next_{0};
+      uint32_t active_ = 0;
+      uint64_t generation_ = 0;
+    };
+
+    // Below this many bytes a subresource is converted on the calling thread
+    // (waking the helpers costs more than it saves).
+    constexpr uint32_t kParallelBytes = 256u << 10;
+    // Bytes of output per band.
+    constexpr uint32_t kBandBytes = 64u << 10;
 
     // False if the conversion has no run form (the decompressing ones).
     bool ConvertRuns(xenos::Endian e, TextureConversion c, const RunJob &j)
     {
+      RunFn fn;
       switch (e)
       {
       case xenos::Endian::k8in16:
+        fn = RunFnE<xenos::Endian::k8in16>(c);
+        break;
       case xenos::Endian::k8in32:
+        fn = RunFnE<xenos::Endian::k8in32>(c);
+        break;
       case xenos::Endian::k16in32:
+        fn = RunFnE<xenos::Endian::k16in32>(c);
+        break;
       default:
+        fn = RunFnE<xenos::Endian::kNone>(c);
+        break;
       }
+      if (!fn)
+      {
+        return false;
+      }
+      const uint32_t total = j.rows * j.depth;
+      const uint64_t row_bytes = uint64_t(j.cols) * j.host_bytes;
+      if (!total || row_bytes * total < kParallelBytes)
+      {
+        fn(j, 0, total);
+        return true;
+      }
+      struct Ctx
+      {
+        RunFn fn;
+        const RunJob *job;
+      } ctx{fn, &j};
+      const uint32_t band = uint32_t(std::max<uint64_t>(1, kBandBytes / std::max<uint64_t>(row_bytes, 1)));
+      RowPool::Get().Run(
+          total, band,
+          [](const void *p, uint32_t begin, uint32_t end) {
+            const Ctx &c = *static_cast<const Ctx *>(p);
+            c.fn(*c.job, begin, end);
+          },
+          &ctx);
+      return true;
     }
   } // namespace
 

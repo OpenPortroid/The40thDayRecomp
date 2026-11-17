@@ -4,6 +4,8 @@
 // into one of the renderer's overlay layers (gpu/native/overlay.h); each
 // present asks for the next ImGui frame on the UI thread.
 //
+// - The frame rate overlay (perf_overlay.cpp), notices (SetNotice) and the
+//   achievement toast (SetToast, achievements.cpp): a
 //   drawer that is no input listener (it would capture the mouse on clicks),
 //   so they take no input. F2 (ao2_fps_overlay_key) switches off / FPS /
 //   detailed.
@@ -14,6 +16,11 @@
 //   keyboard/mouse driver releases the mouse, so the cursor works in the
 //   window), and a listener under ImGui's keeps key presses and mouse
 //   movement from the cutscene skip listener. Key releases still pass, so no
+//   key stays held. The port's own key readers (menu_mouse.cpp, action_keys.cpp,
+//   shooter_keys.cpp poll the keyboard and the mouse buttons) go through
+//   KeyHeld: nothing while a window is open, and a key or button held when
+//   the last window closes (the Esc or the click that closed it) stays
+//   nothing until let go - its auto repeat included.
 //
 // In the first game's port this lives in debug_menu.cpp, next to the debug
 // menu; here the menu (debug_menu.cpp) is one of the port windows.
@@ -25,6 +32,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
+
+#include <windows.h>
 
 #include <imgui.h>
 
@@ -42,6 +51,7 @@
 #include "debug_menu.h"
 #include "gpu/native/overlay.h"
 #include "perf_overlay.h"
+#include "subtitles.h"
 #include "ui_theme.h"
 
 REXCVAR_DECLARE(std::string, ao2_players_key);
@@ -67,6 +77,9 @@ namespace
   std::atomic<int> g_modal{0};
   std::mutex g_notice_mutex;
   std::function<bool()> g_notice; // under g_notice_mutex
+  std::function<bool()> g_toast;  // under g_notice_mutex (SetToast)
+  uint64_t g_notice_gen = 0, g_toast_gen = 0; // under g_notice_mutex: each set
+  std::atomic<bool> g_notice_on{false}; // either of them
 
   // The game gets no input: a port window is open.
   bool Blocking()
@@ -74,15 +87,58 @@ namespace
     return g_modal.load(std::memory_order_relaxed) > 0;
   }
 
+  // The thread reads the pads for a port window (ao2::menu::ReadPadsHere):
+  // the drivers' active callback lets that read through.
+  thread_local bool t_window_reads_pads = false;
+
+  // Keys and mouse buttons (virtual keys) pressed for a port window: the game
+  // does not see them until they are let go (KeyHeld, InputBlocker).
+  std::atomic<bool> g_swallowed[256];
+
+  bool AsyncHeld(int vk)
+  {
+    return (GetAsyncKeyState(vk) & 0x8000) != 0;
+  }
+
+  // UI thread: the last window closed; whatever is held now was for it.
+  void SwallowHeld()
+  {
+    for (int vk = 1; vk < 256; ++vk)
+    {
+      if (AsyncHeld(vk))
+      {
+        g_swallowed[vk] = true;
+      }
+    }
+  }
+
+  // UI thread: draws the notice (SetNotice), then the toast (SetToast); clears
+  // each once it is over, unless it was set again meanwhile.
   void DrawNotice()
+  {
+    struct Slot
+    {
+      std::function<bool()> *draw;
+      uint64_t *gen;
+    };
+    for (Slot slot : {Slot{&g_notice, &g_notice_gen}, Slot{&g_toast, &g_toast_gen}})
     {
       std::function<bool()> draw;
+      uint64_t gen;
       {
         std::lock_guard lock(g_notice_mutex);
+        draw = *slot.draw;
+        gen = *slot.gen;
       }
       if (draw && !draw())
       {
         std::lock_guard lock(g_notice_mutex);
+        if (*slot.gen == gen)
+        {
+          *slot.draw = nullptr;
+        }
+        g_notice_on = g_notice != nullptr || g_toast != nullptr;
+      }
     }
   }
 
@@ -98,6 +154,7 @@ namespace
       {
         ao2::perf::Draw();
       }
+      ao2::subs::Draw();
       DrawNotice();
     }
   };
@@ -137,6 +194,10 @@ namespace
         return;
       }
       forgotten_ = true;
+      if (--g_modal == 0)
+      {
+        SwallowHeld();
+      }
       auto it = g_windows.find(id_);
       if (it != g_windows.end() && it->second == this)
       {
@@ -153,6 +214,8 @@ namespace
   // UI thread: the overlay's dialog exists while the overlay or a notice is on.
   void SyncPerfDialog()
   {
+    bool on = ao2::perf::GetMode() != ao2::perf::kOff || g_notice_on.load(std::memory_order_relaxed) ||
+              ao2::subs::Active();
     if (on && !g_dialog)
     {
       g_dialog = std::make_unique<PerfDialog>(g_drawer.get());
@@ -191,6 +254,7 @@ namespace
   void RequestFrame()
   {
     bool wanted = g_frames_wanted.load(std::memory_order_relaxed) || ao2::perf::GetMode() != ao2::perf::kOff ||
+                  g_notice_on.load(std::memory_order_relaxed) || ao2::subs::Active();
     if (!wanted || g_frame_queued.exchange(true))
     {
       return;
@@ -256,6 +320,18 @@ namespace
   public:
     void OnKeyDown(rex::ui::KeyEvent &e) override
     {
+      int vk = int(e.virtual_key()) & 0xFF;
+      if (Blocking())
+      {
+        g_swallowed[vk] = true;
+      }
+      else if (!e.prev_state())
+      {
+        g_swallowed[vk] = false; // a new press (its release went elsewhere)
+      }
+      e.set_handled(g_swallowed[vk].load(std::memory_order_relaxed));
+    }
+    void OnKeyUp(rex::ui::KeyEvent &e) override { g_swallowed[int(e.virtual_key()) & 0xFF] = false; }
     void OnKeyChar(rex::ui::KeyEvent &e) override { e.set_handled(Blocking()); }
     void OnMouseDown(rex::ui::MouseEvent &e) override { e.set_handled(Blocking()); }
     void OnMouseMove(rex::ui::MouseEvent &e) override { e.set_handled(Blocking()); }
@@ -312,15 +388,41 @@ namespace ao2::perf
     if (input)
     {
       // Replaces the SDK's callback (window focus).
+      input->SetActiveCallback([window]() { return window->HasFocus() && (!Blocking() || t_window_reads_pads); });
     }
   }
 } // namespace ao2::perf
 
 namespace ao2::menu
 {
+  void ReadPadsHere(bool on) { t_window_reads_pads = on; }
+
   bool IsOpen()
   {
     return Blocking();
+  }
+
+  bool KeyHeld(int vk)
+  {
+    vk &= 0xFF;
+    bool held = AsyncHeld(vk);
+    if (Blocking())
+    {
+      if (held)
+      {
+        g_swallowed[vk] = true;
+      }
+      return false;
+    }
+    if (g_swallowed[vk].load(std::memory_order_relaxed))
+    {
+      if (held)
+      {
+        return false;
+      }
+      g_swallowed[vk] = false;
+    }
+    return held;
   }
 
   void OpenWindow(const std::string &id, std::function<bool()> draw, bool own_escape)
@@ -363,7 +465,20 @@ namespace ao2::menu
   {
     std::lock_guard lock(g_notice_mutex);
     g_notice = std::move(draw);
+    ++g_notice_gen;
+    g_notice_on = g_notice != nullptr || g_toast != nullptr;
+  }
+
+  void SetToast(std::function<bool()> draw)
   {
     std::lock_guard lock(g_notice_mutex);
+    g_toast = std::move(draw);
+    ++g_toast_gen;
+    g_notice_on = g_notice != nullptr || g_toast != nullptr;
+  }
+
+  rex::ui::ImmediateDrawer *NoticeImmediateDrawer()
+  {
+    return g_immediate.get();
   }
 } // namespace ao2::menu

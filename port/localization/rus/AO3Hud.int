@@ -1,0 +1,59 @@
+[GPS]
+HostageHold="ЗАХВАТ ЗАЛОЖНИКА"
+MockSurrender="ЛОЖНАЯ СДАЧА"
+CoopSnipe="ПАРНЫЙ СНАЙПИНГ"
+AggroAndFlank="АГРО И ФЛАНГ"
+ClimbLadder="ПОДЪЕМ ПО ЛЕСТНИЦЕ"
+[WheelMenu]
+Aggro="АГРО"
+[Ammo]
+GrenadeAmmo="X%1"
+[WeaponSelection]
+WeaponCustomization="Настройка оружия"
+FrontMount="Поставить / снять подствольник"
+Scope="Поставить / снять прицел"
+Silencer="Поставить / снять глушитель"
+[CheckpointInfo]
+Checkpoint="контрольная точка..."
+Saving="Сохранение..."
+Player="ИГРОК"
+Kills="УБИЙСТВА"
+Saves="СПАСЕНИЯ"
+Cash="ДЕНЬГИ"
+[GPSDisplayText]
+Objective="ЗАДАЧА"
+ObjectiveBrief="%1: %2"
+HudObjective_Brief="%1"
+HudObjective_Brief_Status="%1 - %2"
+HudObjective_Brief_Money="%1: %2"
+HudObjective_Brief_Status_Money="%1 - %2: %3"
+[Messages]
+AcquiredWeaponCamos="Доступны новые раскраски оружия"
+AcquiredWeapon="Получено оружие: %1"
+AcquiredPart="Получена деталь: %1"
+NewPartAvailable="Доступны новые детали оружия"
+RadioLogCollected="Найдена радиозапись"
+RadioLogInfo="Слушать в меню паузы"
+Objectivefailed="Задача провалена"
+[Sniper]
+ZoomToolTip="ЗУМ"
+ZoomLevel="%1 X"
+[WaitingForPartner]
+WaitingForPartner="Ожидание напарника"
+PartnerIsWaiting="Напарник ждет"
+PartnerIsWounded="Напарник ранен"
+[Achievements]
+; NEEDS TO MATCH XLAST ACHIEVEMENT TRANSLATION
+Achievement8="Мешок с мясом"
+Achievement9="В атаку-у-у!"
+Achievement10="Зверь"
+Achievement12="Пистольеро"
+Achievement13="Старый друг"
+Achievement14="Один выстрел - один труп"
+Achievement15="Быстрая рука"
+Achievement16="Оплеуха!"
+Achievement18="Не так уж и плохо"
+Achievement19="Лекарь"
+Achievement20="Парный снайпер"
+Achievement21="Огонь на себя"
+	

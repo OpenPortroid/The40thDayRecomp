@@ -3,7 +3,10 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 #include <d3dcompiler.h>
 #include <fmt/format.h>
@@ -17,22 +20,176 @@ namespace ao2::gpu
 
   namespace
   {
+    // Smoke, fire and heat haze of the game's half-resolution particles are
+    // put over the picture by a composite pixel shader, one variant per kind
+    // of scene fog (seen: D2119A8BC0131E15, 77367CE8B9DE1A63,
+    // 54D68CBE314E9701, BA8C9B775BF75A77). It takes the half-resolution
     // buffers bilinearly, but discards (and marks in the stencil) a pixel
     // where the four half-resolution depths around it disagree or its own
+    // depth differs from them - the edges of whatever stands in the smoke or
+    // in front of / behind the haze. The game then draws fog and the
+    // particles again at full resolution into the marked pixels only, and
+    // those come out much darker than the half-resolution smoke next to
+    // them: the half-resolution pass lets the picture through by the
+    // shader's second output, the full-resolution one by its alpha. On the
+    // console the edges were a pixel wide at 720p; here they showed as a
+    // black, stepped outline around everything in smoke or heat haze, which
+    // flickered on whatever moved through it (debris of explosions). Only
+    // D2119A8BC0131E15 was patched at first, so levels with another fog
+    // (03_01) still had the outlines. Instead of the discards, such a pixel
+    // takes the smoke of the half-resolution texel nearest to it in depth
+    // (depth-aware upsampling) and stays unmarked, so the full-resolution
+    // passes skip it.
+    //
+    // The variants are found by their shape, not by their hashes: exactly
+    // two kills against c255.x; before the first, one texture (the
+    // half-resolution depth) fetched four times; before the second, one
+    // other texture (the full-resolution depth) fetched once; after the
+    // second, two more textures (the colour and the second output), whose
+    // coordinates are moved to the nearest texel.
+    const char kKillTest[] = "bool xe_kill = any((xe_c[255].xxxx) > (";
+    const char kKillDiscard[] = "      if (xe_kill) {\n        discard;\n      }\n";
+    const char kKillEdge[] = "      xe_ao2_edge = xe_ao2_edge || xe_kill;\n";
+    const char kResultDecl[] = "  XePixelOut xe_result = (XePixelOut)0;\n";
 
+    // Bindings N of the `xe_texN.Sample(` in [from, to), in order.
+    std::vector<int> Samples(const std::string &hlsl, size_t from, size_t to)
+    {
+      std::vector<int> out;
+      for (size_t at = hlsl.find("xe_tex", from); at < to; at = hlsl.find("xe_tex", at + 1))
+      {
+        size_t i = at + 6;
+        if (i + 9 < hlsl.size() && hlsl[i] >= '0' && hlsl[i] <= '9' && hlsl.compare(i + 1, 8, ".Sample(") == 0)
+        {
+          out.push_back(hlsl[i] - '0');
         }
       }
-    {
-      }
+      return out;
     }
 
+    // The register (`xe_r[N]`) and the first two components of the next
+    // `float4 xe_tc = (xe_r[N].ab..);` after `from`, and where its block starts.
+    bool NextCoordinates(const std::string &hlsl, size_t from, std::string &reg, char comp[2], size_t &block)
+    {
+      const char kTc[] = "float4 xe_tc = (";
+      size_t at = hlsl.find(std::string(kTc) + "xe_r[", from);
+      if (at == std::string::npos)
+      {
+        return false;
+      }
+      size_t open = at + sizeof(kTc) - 1;
+      size_t dot = hlsl.find("].", open);
+      if (dot == std::string::npos || dot - open > 8 || dot + 4 > hlsl.size())
+      {
+        return false;
+      }
+      reg = hlsl.substr(open, dot + 1 - open);
+      comp[0] = hlsl[dot + 2];
+      comp[1] = hlsl[dot + 3];
+      block = hlsl.rfind("     {\n", at);
+      return block != std::string::npos && block > from && std::strchr("xyzw", comp[0]) &&
+             std::strchr("xyzw", comp[1]) && comp[0] != comp[1];
+    }
+
+    bool PatchSmokeComposite(std::string &hlsl)
+    {
+      size_t k0 = hlsl.find(kKillTest);
+      size_t k1 = k0 == std::string::npos ? k0 : hlsl.find(kKillTest, k0 + 1);
+      if (k1 == std::string::npos || hlsl.find(kKillTest, k1 + 1) != std::string::npos ||
+          hlsl.find("discard;") < k0)
+      {
+        return false;
+      }
+      std::vector<int> before = Samples(hlsl, 0, k0), between = Samples(hlsl, k0, k1),
+                       after = Samples(hlsl, k1, hlsl.size());
+      int half = -1;
+      for (int t : before)
+      {
+        if (std::count(before.begin(), before.end(), t) == 4)
+        {
+          half = t;
+        }
+      }
+      std::vector<int> others;
+      for (int t : before)
+      {
+        if (t != half)
+        {
+          others.push_back(t);
+        }
+      }
+      others.insert(others.end(), between.begin(), between.end());
+      if (half < 0 || others.size() != 1 || others[0] == half || after.size() != 2 || after[0] == after[1] ||
+          after[0] == half || after[1] == half || after[0] == others[0] || after[1] == others[0])
+      {
+        return false;
+      }
+      int full = others[0];
+      std::string reg;
+      char comp[2] = {};
+      size_t block = 0;
+      size_t d0 = hlsl.find(kKillDiscard, k0), d1 = hlsl.find(kKillDiscard, k1), decl = hlsl.find(kResultDecl);
+      if (!NextCoordinates(hlsl, k1, reg, comp, block) || d0 == std::string::npos || d0 > k1 ||
+          d1 == std::string::npos || d1 > block || decl == std::string::npos || decl > k0)
+      {
+        return false;
+      }
+
+      std::string F = std::to_string(full), H = std::to_string(half);
+      std::string remap;
+      remap += "     {\n";
+      remap += "      // ao2: nearest-depth upsampling instead of the discards (shader_cache.cpp)\n";
+      remap += "      if (xe_ao2_edge) {\n";
+      remap += "        float2 xe_fs = xe_tex_size[" + F + "].xy, xe_hs = xe_tex_size[" + H + "].xy;\n";
+      remap += "        float2 xe_fp = min(floor(xe_in.position.xy), xe_fs - 1.0);\n";
+      remap += "        float xe_full = xe_tex_post(xe_tex" + F + ".Load(int3(int2(xe_fp), 0)), xe_tex_info[" + F +
+               "]).x;\n";
+      remap += "        int2 xe_i0 = int2(floor((xe_fp + 0.5) * (xe_hs / xe_fs) - 0.5));\n";
+      remap += "        float xe_best = 3.0e38;\n";
+      remap += "        int2 xe_bt = clamp(xe_i0, int2(0, 0), int2(xe_hs) - 1);\n";
+      remap += "        [unroll] for (int xe_k = 0; xe_k < 4; ++xe_k) {\n";
+      remap += "          int2 xe_t = clamp(xe_i0 + int2(xe_k & 1, xe_k >> 1), int2(0, 0), int2(xe_hs) - 1);\n";
+      remap += "          float xe_d = abs(xe_tex_post(xe_tex" + H + ".Load(int3(xe_t, 0)), xe_tex_info[" + H +
+               "]).x - xe_full);\n";
+      remap += "          if (xe_d < xe_best) {\n";
+      remap += "            xe_best = xe_d;\n";
+      remap += "            xe_bt = xe_t;\n";
+      remap += "          }\n";
+      remap += "        }\n";
+      remap += "        float2 xe_buv = (float2(xe_bt) + 0.5) / xe_hs;\n";
+      remap += "        " + reg + "." + comp[0] + " = xe_buv.x;\n";
+      remap += "        " + reg + "." + comp[1] + " = xe_buv.y;\n";
+      remap += "      }\n";
+      remap += "    }\n";
+      // Back to front, so the earlier offsets stay valid.
+      hlsl.insert(block, remap);
+      hlsl.replace(d1, sizeof(kKillDiscard) - 1, kKillEdge);
+      hlsl.replace(d0, sizeof(kKillDiscard) - 1, kKillEdge);
+      hlsl.insert(decl + sizeof(kResultDecl) - 1, "  bool xe_ao2_edge = false;\n");
+      return true;
+    }
 
     void PatchHlsl(uint64_t hash, std::string &hlsl, bool smoke_edges)
     {
+      if (!smoke_edges || hlsl.find(kKillTest) == std::string::npos)
       {
         return;
       }
+      static const uint64_t kSeen[] = {0xD2119A8BC0131E15ull, 0x77367CE8B9DE1A63ull, 0x54D68CBE314E9701ull,
+                                       0xBA8C9B775BF75A77ull};
+      bool seen = std::find(std::begin(kSeen), std::end(kSeen), hash) != std::end(kSeen);
+      if (PatchSmokeComposite(hlsl))
       {
+        if (!seen)
+        {
+          std::fprintf(stderr, "ao2: smoke composite edges patched in another variant, ps %016llX\n",
+                       (unsigned long long)hash);
+        }
+      }
+      else if (seen)
+      {
+        std::fprintf(stderr, "ao2: smoke composite shader patch did not apply, ps %016llX\n",
+                     (unsigned long long)hash);
       }
     }
 

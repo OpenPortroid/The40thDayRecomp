@@ -552,8 +552,25 @@ namespace ao2::skip
     // Cutscene state changes in the log: test scripts stop recording at the
     // end of a cutscene (record.py / blinkcatch.py --until-cutscene-end).
     // The names are taken at the start: an ended matinee's level may be gone.
+    //
+    // A pass over every object (GObjObjects: a cache miss each) took ~10 ms
+    // four times a second on the game thread: it goes in slices of
+    // kMatineeSlice objects a tick now, a new pass 250 ms after the last one
+    // ended (a matinee is seen ~0.1 s later at most).
+    constexpr uint32_t kMatineeSlice = 16384;
     static clock::time_point next_check{};
     static std::vector<std::pair<uint32_t, std::string>> matinees;
+    static std::vector<uint32_t> pass_found;
+    static uint32_t pass_at = 0;
+    static bool pass_running = false;
+    if (!pass_running && clock::now() >= next_check)
+    {
+      pass_running = true;
+      pass_at = 0;
+      pass_found.clear();
+    }
+    bool pass_done = false;
+    if (pass_running)
     {
       uint32_t cls = LoadU32(base, kInterpClass);
       if (!cls)
@@ -562,8 +579,25 @@ namespace ao2::skip
       }
       uint32_t objects = LoadU32(base, kObjects);
       uint32_t count = LoadU32(base, kObjects + 4);
+      uint32_t end = std::min(count, pass_at + kMatineeSlice);
+      for (; cls && objects && pass_at < end; ++pass_at)
+      {
+        if (uint32_t object = PlayingMatineeAt(base, objects + pass_at * 4, cls))
         {
+          pass_found.push_back(object);
+        }
+      }
+      if (!cls || !objects || pass_at >= count)
+      {
+        pass_running = false;
+        pass_done = true;
         next_check = clock::now() + std::chrono::milliseconds(250);
+      }
+    }
+    if (pass_done)
+    {
+      std::vector<uint32_t> now_matinees = std::move(pass_found);
+      pass_found.clear();
       for (uint32_t m : now_matinees)
       {
         if (std::find_if(matinees.begin(), matinees.end(), [&](const auto &e) { return e.first == m; }) ==

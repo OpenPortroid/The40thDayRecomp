@@ -21,6 +21,7 @@
 // while the detailed view is shown (PDH collection takes milliseconds).
 #include "perf_overlay.h"
 
+#include "subtitles.h"
 #include "ui_theme.h"
 
 #ifndef NOMINMAX
@@ -718,5 +719,6 @@ namespace ao2::perf
       }
     }
     ao2::ui::AddFonts(atlas); // the notices (coop_invite.cpp)
+    ao2::subs::AddFonts(atlas);
   }
 } // namespace ao2::perf

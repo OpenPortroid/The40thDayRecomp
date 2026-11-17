@@ -1,0 +1,7 @@
+# Written by the game's options menu.
+ao2_volume = 1.00
+ao2_audio_mute = false
+ao2_audio_background_mute = false
+ao2_volume_speech = 1.00
+ao2_volume_effects = 1.00
+ao2_volume_music = 1.00

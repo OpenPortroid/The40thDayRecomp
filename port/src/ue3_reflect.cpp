@@ -32,16 +32,79 @@ namespace
   // Committed readable regions seen by the current lookup (a scan of every
   // object): VirtualQuery over the guest's huge address space costs enough
   // that one VirtualQuery per object made a property lookup take minutes
+  // (the game thread stalled at the level start). Used only inside a scan
+  // (ScanCache): a single check (IsLive, IsA, ObjectName per frame) always
+  // asks VirtualQuery. Before, those calls filled the cache outside any scan
+  // and nothing cleared it, so a region the guest freed later (a level change)
+  // stayed "readable" for that thread for good: the pad poll's IsA then read
+  // a stale controller at 0x88000000 and crashed (crash_20261114_000231).
+  //
+  // With the runtime's memory access epoch (rex_memory_access_epoch: it moves
+  // whenever guest memory may stop being readable - a heap's decommit,
+  // release, protection change) the regions are kept across calls until it
+  // moves: a check that was per object a VirtualQuery each time (the menus'
+  // movies at every pad poll, the cheats' IsA each tick) took a fifth of the
+  // game thread. A runtime without it: as above, only inside a scan.
   thread_local std::vector<std::pair<const uint8_t *, const uint8_t *>> t_readable;
+  thread_local int t_scan_depth = 0;
+  thread_local uint32_t t_readable_epoch = 0;
+
+  using EpochFn = uint32_t (*)();
+  EpochFn AccessEpoch()
+  {
+    static const EpochFn fn = []() -> EpochFn {
       HMODULE runtime = GetModuleHandleW(L"rexruntime.dll");
+      return runtime ? reinterpret_cast<EpochFn>(GetProcAddress(runtime, "rex_memory_access_epoch")) : nullptr;
+    }();
+    return fn;
+  }
+
+  // The cache ends with the outermost scan only without the epoch.
+  void ClearUnlessEpoch()
+  {
+    if (!AccessEpoch())
+    {
+      t_readable.clear();
+    }
+  }
 
   struct ScanCache
   {
+    ScanCache()
+    {
+      if (t_scan_depth++ == 0)
+      {
+        ClearUnlessEpoch();
+      }
+    }
+    ~ScanCache()
+    {
+      if (--t_scan_depth == 0)
+      {
+        ClearUnlessEpoch();
+      }
+    }
+    ScanCache(const ScanCache &) = delete;
+    ScanCache &operator=(const ScanCache &) = delete;
   };
 
   bool Readable(const uint8_t *base, uint32_t addr, uint32_t size)
   {
     const uint8_t *begin = base + addr, *end = begin + size;
+    bool scanning = t_scan_depth > 0;
+    if (EpochFn epoch = AccessEpoch())
+    {
+      // Read before VirtualQuery: a region freed after it moves it again.
+      uint32_t now = epoch();
+      if (now != t_readable_epoch)
+      {
+        t_readable.clear();
+        t_readable_epoch = now;
+      }
+      scanning = true;
+    }
+    if (scanning)
+    {
       for (auto &[lo, hi] : t_readable)
       {
         if (begin >= lo && end <= hi)
@@ -49,6 +112,7 @@ namespace
           return true;
         }
       }
+    }
     MEMORY_BASIC_INFORMATION info;
     if (!VirtualQuery(begin, &info, sizeof(info)) || info.State != MEM_COMMIT ||
         (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
@@ -56,7 +120,12 @@ namespace
       return false;
     }
     const uint8_t *region_end = static_cast<const uint8_t *>(info.BaseAddress) + info.RegionSize;
+    if (scanning)
     {
+      if (t_readable.size() >= 4096)
+      {
+        t_readable.clear();
+      }
       t_readable.emplace_back(static_cast<const uint8_t *>(info.BaseAddress), region_end);
     }
     return end <= region_end;
@@ -221,6 +290,22 @@ namespace ao2::ue3
     auto it = g_masks.find(std::string(cls) + "." + prop);
     mask = it != g_masks.end() ? it->second : 0;
     return offset >= 0 && mask != 0;
+  }
+
+  ScanScope::ScanScope()
+  {
+    if (t_scan_depth++ == 0)
+    {
+      ClearUnlessEpoch();
+    }
+  }
+
+  ScanScope::~ScanScope()
+  {
+    if (--t_scan_depth == 0)
+    {
+      ClearUnlessEpoch();
+    }
   }
 
   bool IsLive(const uint8_t *base, uint32_t object)

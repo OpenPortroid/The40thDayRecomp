@@ -21,6 +21,8 @@
 
 namespace
 {
+  constexpr int kKinds = 9;
+  constexpr float kBaseSize[kKinds] = {34.0f, 23.0f, 18.0f, 15.0f, 14.0f, 58.0f, 27.0f, 19.0f, 21.0f};
   // Letter spacing of Caps, as a share of the font size.
   constexpr float kTracking = 0.14f;
 
@@ -36,6 +38,7 @@ namespace
     return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
   }
 
+  ImFont *Load(ImFontAtlas *atlas, std::initializer_list<const char *> paths, float size, int oversample = 2)
   {
     static const ImWchar kRanges[] = {
         0x0020, 0x00FF, // Basic Latin, Latin-1
@@ -51,6 +54,7 @@ namespace
         continue;
       }
       ImFontConfig config;
+      config.OversampleH = oversample;
       config.OversampleV = 1;
       if (ImFont *font = atlas->AddFontFromFileTTF(path, size, &config, kRanges))
       {
@@ -76,9 +80,32 @@ namespace ao2::ui
     fonts.atlas = atlas;
     for (int k = 0; k < kKinds; ++k)
     {
+      float size = kBaseSize[k] * screen;
+      switch (FontKind(k))
+      {
+      case FontKind::kStamp:
+        fonts.fonts[k] = Load(atlas, {"C:\\Windows\\Fonts\\impact.ttf", "C:\\Windows\\Fonts\\ariblk.ttf",
                                       "C:\\Windows\\Fonts\\arialbd.ttf"},
+                              size, 1); // big: no oversampling, the atlas stays small
+        break;
+      case FontKind::kDisplay:
+      case FontKind::kDisplaySmall:
+        // Bahnschrift is a variable font; stb_truetype takes its default instance (regular, normal width).
+        fonts.fonts[k] = Load(atlas, {"C:\\Windows\\Fonts\\bahnschrift.ttf", "C:\\Windows\\Fonts\\seguisb.ttf",
                                       "C:\\Windows\\Fonts\\arialbd.ttf"},
+                              size);
+        break;
+      case FontKind::kTitle:
+      case FontKind::kHeading:
+      case FontKind::kLabel:
+        fonts.fonts[k] = Load(atlas, {"C:\\Windows\\Fonts\\seguisb.ttf", "C:\\Windows\\Fonts\\segoeui.ttf",
                                       "C:\\Windows\\Fonts\\arialbd.ttf"},
+                              size);
+        break;
+      default:
+        fonts.fonts[k] = Load(atlas, {"C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arial.ttf"}, size);
+        break;
+      }
     }
     if (previous_default)
     {
@@ -179,6 +206,7 @@ namespace ao2::ui
     return n;
   }
 
+  ImVec2 SpacedSize(FontKind kind, const char *text, float tracking)
   {
     float size = FontSize(kind);
     int letters = 0;
@@ -187,10 +215,13 @@ namespace ao2::ui
       ++letters;
     }
     ImVec2 plain = Font(kind)->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
+    return ImVec2(plain.x + size * tracking * float(std::max(letters - 1, 0)), plain.y);
   }
 
+  void Spaced(ImDrawList *dl, FontKind kind, ImVec2 pos, ImU32 col, const char *text, float tracking)
   {
     ImFont *font = Font(kind);
+    float size = FontSize(kind), track = size * tracking;
     float x = std::floor(pos.x), y = std::floor(pos.y);
     for (const char *p = text; *p;)
     {
@@ -203,10 +234,14 @@ namespace ao2::ui
 
   ImVec2 CapsSize(FontKind kind, const char *text)
   {
+    return SpacedSize(kind, text, kTracking);
   }
 
   void Caps(ImDrawList *dl, FontKind kind, ImVec2 pos, ImU32 col, const char *text)
   {
+    Spaced(dl, kind, pos, col, text, kTracking);
+  }
+
   void Corners(ImDrawList *dl, ImVec2 min, ImVec2 max, float length, float thickness, ImU32 col)
   {
     auto corner = [&](ImVec2 p, float dx, float dy) {

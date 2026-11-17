@@ -64,6 +64,7 @@ def size_of(path):
 
 def alive(pid):
     out = subprocess.run(["tasklist", "/fi", "pid eq %d" % pid, "/fo", "csv", "/nh"], capture_output=True,
+                         text=True, errors="replace").stdout
     return "ao40recomp" in out
 
 
@@ -77,6 +78,7 @@ def measure(pid, run_dir, secs):
     gpu_log = os.path.join(run_dir, "native_gpu.log")
     dec0, gpu0 = size_of(dec_log), size_of(gpu_log)
     cpu = subprocess.run([sys.executable, os.path.join(TOOLS, "cpuload.py"), str(pid), str(secs), "6"],
+                         capture_output=True, text=True, errors="replace").stdout
     # the last second's line and the last stats block
     time.sleep(1.5)
     r = {"fps": [], "tick": [], "draw": [], "gpu": {}, "phase": {}, "threads": []}

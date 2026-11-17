@@ -16,7 +16,11 @@
 #include <rex/runtime.h>
 #include <rex/system/gpu_plugin.h>
 
+#include "achievements.h"
+#include "action_keys.h"
+#include "shooter_keys.h"
 #include "aspect_ratio.h"
+#include "audio_settings.h"
 #include "cutscene_skip.h"
 #include "debug_menu.h"
 #include "coop_invite.h"
@@ -24,12 +28,14 @@
 #include "mask_locker.h"
 #include "game_constants.h"
 #include "game_cvars.h"
+#include "game_language.h"
 #include "gpu/native/native_graphics_system.h"
 #include "gpu/native/renderer.h"
 #include "hang_watchdog.h"
 #include "log_files.h"
 #include "menu_mouse.h"
 #include "mouse_aim.h"
+#include "mp_launch.h"
 #include "perf_host.h"
 #include "steam_net.h"
 #include "utils.h"
@@ -51,6 +57,8 @@ public:
 
   void OnPreSetup(rex::RuntimeConfig &config) override
   {
+    // Started again by the old process (mp_launch.cpp): it ends first.
+    ao2::mp::WaitForPreviousProcess();
     if (REXCVAR_GET(ao2_native_gpu) == "on")
     {
       // Native D3D12 renderer: the Xenos emulation plugin is never loaded.
@@ -125,6 +133,9 @@ public:
       ao2::skip::Attach(window());
       ao2::mouse::Attach(window());
       ao2::menumouse::Attach(window());
+      ao2::actionkeys::Attach(window());
+      ao2::shooterkeys::Attach(window());
+      ao2::audio::Attach(window());
       if (!window()->IsFullscreen())
       {
         // The default window (1280x720 logical at the display's DPI) can be
@@ -132,6 +143,12 @@ public:
         ao2::gpu::FitWindowToMonitor(window()->GetNativeWindowHandle());
       }
     }
+    // The keyboard's own keys for what A does (before the game reads its ini).
+    ao2::actionkeys::MountInputConfig(runtime());
+    // The language; in Russian the text and the fonts with Cyrillic.
+    ao2::lang::Install(runtime());
+    // The achievements in that language, the installed content's too, and their unlock notice.
+    ao2::ach::Setup(runtime()->cache_root());
   }
 
   // The utility drive (cache:). Signed in online (the modified runtime) the

@@ -47,6 +47,9 @@ class InputSystem : public system::IInputSystem {
   X_RESULT GetState(uint32_t user_index, X_INPUT_STATE* out_state);
   X_RESULT SetState(uint32_t user_index, X_INPUT_VIBRATION* vibration);
   X_RESULT GetKeystroke(uint32_t user_index, uint32_t flags, X_INPUT_KEYSTROKE* out_keystroke);
+  /// The gamepads with a button or trigger down, one bit per ordinal, whoever
+  /// they are assigned to; `back`: those of them with B down.
+  uint32_t PressedPads(uint32_t* back);
 
  private:
   /// Re-enumerates every driver and notifies the assignment when the set
@@ -78,6 +81,9 @@ class InputSystem : public system::IInputSystem {
 /// keyboard / mouse, or a gamepad (also when one is plugged in).
 enum class LastInput : uint32_t { kNone = 0, kKeyboardMouse = 1, kGamepad = 2 };
 void NoteLastInput(LastInput kind);
+/// A key or mouse button went down (not a key's auto-repeat): counted for
+/// rex_input_key_presses.
+void NoteKeyPress();
 LastInput GetLastInput();
 
 /// No guest user (KeyboardUser when no player has the keyboard).
@@ -107,6 +113,22 @@ extern "C" uint32_t rex_input_keyboard_user();
 /// keyboard and mouse stay player 1's; 0 gives it back. Returns 1 when the
 /// assignment is the automatic one with exactly one gamepad.
 extern "C" uint32_t rex_input_pad_guest(uint32_t on);
+
+/// The campaign's split-screen: while `on`, the keyboard and mouse are
+/// keyboard_user's (0xFFFFFFFF: nobody's) and player 1 and 2 have the gamepads
+/// of their masks (a bit per ordinal); other gamepads play nobody. `on` 2 also
+/// keeps player 2 connected (signed in) on the NOP stand-in. 0: back to the
+/// usual assignment.
+extern "C" void rex_input_split_players(uint32_t on, uint32_t keyboard_user, uint32_t p1_pads,
+                                        uint32_t p2_pads);
+
+/// How many keys and mouse buttons went down since the start (auto-repeats
+/// left out), by name (GetProcAddress): the port tells the keyboard player's
+/// presses from the others' with it.
+extern "C" uint32_t rex_input_key_presses();
+
+/// InputSystem::PressedPads for the port's windows, by name (GetProcAddress).
+extern "C" uint32_t rex_input_pressed_pads(uint32_t* back);
 
 /// The gamepads (physical devices) the assignment last saw.
 extern "C" uint32_t rex_input_gamepads();

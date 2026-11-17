@@ -35,14 +35,24 @@
 #include <rex/cvar.h>
 #include <rex/ppc.h>
 
+#include "action_keys.h"
 #include "autopilot.h"
 #include "coop.h"
 #include "coop_invite.h"
 #include "cutscene_skip.h"
 #include "debug_menu.h"
 #include "input_script.h"
+#include "split_join.h"
 #include "menu_mouse.h"
+#include "menu_settings.h"
 #include "mouse_aim.h"
+#include "shooter_keys.h"
+#include "ue3_reflect.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 REXCVAR_DEFINE_STRING(ao2_input_script, "", "Debug",
                       "Scripted pad input (also from input.script): a b x y start back up down left right lb rb ls "
@@ -316,18 +326,78 @@ constexpr uint32_t kAfterOnlinePadCheck = 0x82C7E454;
 
 // DWORD XInputGetState(DWORD user, XINPUT_STATE *state)
 extern "C" REX_FUNC(__imp__sub_82E93980);
+static void PadPoll(PPCContext &ctx, uint8_t *base, uint32_t user, uint32_t state, uint32_t caller);
+
 extern "C" REX_FUNC(sub_82E93980)
 {
   uint32_t user = ctx.r3.u32;
   uint32_t state = ctx.r4.u32;
   uint32_t caller = uint32_t(ctx.lr);
   __imp__sub_82E93980(ctx, base);
+  // One poll's object checks (the menus' movies, their names, the keyboard
+  // controller's IsA) share the readable regions VirtualQuery found: asked
+  // per check they took over half the game thread (80 FPS at 02_051). Only
+  // for this call: the cache that outlived it crashed (crash_20261114_000231).
+  ao2::ue3::ScanScope readable_cache;
+  PadPoll(ctx, base, user, state, caller);
+  // The port's pages in the options menu take their presses from the pad as
+  // it ends up (menu_settings.cpp).
+  if (state && (user & 0xFF) == ao2::mouse::KeyboardUser() && ctx.r3.u32 == 0 && caller != kAfterOnlinePadCheck)
+  {
+    ao2::menusettings::FilterPad(ctx, base, state);
+  }
+}
+
+static void PadPoll(PPCContext &ctx, uint8_t *base, uint32_t user, uint32_t state, uint32_t caller)
+{
   if (!state)
   {
     return;
   }
   user &= 0xFF;
+  // Split-screen: who pressed last (a pause menu or the shop shows their
+  // button pictures, keyboard_prompts.cpp).
+  if (user < 2 && ao2::split::Diagnose())
+  {
+    static std::atomic<uint16_t> seen[2];
+    uint16_t buttons = uint16_t((base[state + 4] << 8) | base[state + 5]);
+    uint16_t fresh = buttons & ~seen[user].exchange(buttons, std::memory_order_relaxed);
+    if (fresh)
+    {
+      REXLOG_INFO("split_join: poll of user {} (connected {}): new buttons {:04X}, keyboard user {}", user,
+                  ctx.r3.u32 == 0, fresh, ao2::mouse::KeyboardUser());
+    }
+  }
+  if (user < 2 && ctx.r3.u32 == 0 && ao2::split::Playing())
+  {
+    // The keyboard player's keys and mouse buttons from the runtime (a key
+    // bound to an action, such as the shop's, is no pad button); the other
+    // player's pad buttons from their state.
+    static std::atomic<uint16_t> prev[2];
+    uint16_t buttons = uint16_t((base[state + 4] << 8) | base[state + 5]);
+    bool pressed = (buttons & ~prev[user].exchange(buttons, std::memory_order_relaxed)) != 0;
+    if (user == ao2::mouse::KeyboardUser())
+    {
+      using Fn = uint32_t (*)();
+      static Fn presses = []() -> Fn {
         HMODULE runtime = GetModuleHandleW(L"rexruntime.dll");
+        return runtime ? reinterpret_cast<Fn>(GetProcAddress(runtime, "rex_input_key_presses")) : nullptr;
+      }();
+      static std::atomic<uint32_t> seen{0};
+      uint32_t now = presses ? presses() : 0;
+      pressed = presses ? seen.exchange(now, std::memory_order_relaxed) != now : pressed;
+    }
+    if (pressed)
+    {
+      ao2::split::NotePress(user);
+    }
+  }
+  // Player 1's poll: their press on Campaign Mode's split-screen item, and the
+  // split-screen started once both players have their devices (menu_mouse.cpp).
+  if (user == 0)
+  {
+    ao2::menumouse::PlayerOnePoll(ctx, base, state);
+  }
   // Scripted input drives player 1; the mouse (the right stick where it does
   // not aim) goes to the player with the keyboard.
   bool keyboard = user == ao2::mouse::KeyboardUser();
@@ -339,11 +409,22 @@ extern "C" REX_FUNC(sub_82E93980)
   {
     // The menus take the mouse and Esc (menu_mouse.cpp).
     ao2::menumouse::OnPadPoll(ctx, base, state);
+    // Walking, the diagonals, the wheel, aim toggle (shooter_keys.cpp).
+    if (ctx.r3.u32 == 0 && caller != kAfterOnlinePadCheck)
+    {
+      ao2::shooterkeys::Apply(base + state);
+    }
   }
   uint32_t inputs = 0;
   bool scripted = user == 0 && CurrentInputs(inputs);
   int32_t rx = 0, ry = 0;
   bool mouse = keyboard && ctx.r3.u32 == 0 && caller != kAfterOnlinePadCheck && ao2::mouse::TakeStickFallback(rx, ry);
+  // The action / roll / sprint / weapon keys where they are pad buttons
+  // (action_keys.cpp).
+  uint16_t fallback =
+      keyboard && ctx.r3.u32 == 0 ? ao2::actionkeys::PadExtra(base, uint16_t((base[state + 4] << 8) | base[state + 5]))
+                                  : 0;
+  inputs |= fallback;
   if (keyboard && ctx.r3.u32 == 0)
   {
     // The player's own buttons (pad and keys), for a route recording.

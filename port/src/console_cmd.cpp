@@ -41,6 +41,7 @@
 #include "ue3_reflect.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstdio>
@@ -72,6 +73,8 @@ namespace
   constexpr auto kLoadLimit = std::chrono::minutes(3);
 
   std::mutex g_queue_mutex;
+  // steady_clock ticks of the last checkpoint load by the port (0: none).
+  std::atomic<int64_t> g_checkpoint_load_at{0};
   std::vector<std::string> g_queue;
   std::vector<ao2::console::Entry> g_history; // under g_queue_mutex
   std::vector<std::string> g_travels;         // under g_queue_mutex
@@ -343,6 +346,18 @@ namespace ao2::console
 
   bool LoadCheckpoint(PPCContext &ctx, uint8_t *base, const std::string &name)
   {
+    bool ok = Travel(ctx, base, "Checkpoint?LocalPlayers=1?AutoSpawnPAI=1?LoadSaveGame?CheckpointToLoad=" + name);
+    if (ok)
+    {
+      g_checkpoint_load_at.store(clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+    }
+    return ok;
+  }
+
+  bool CheckpointLoadRecent()
+  {
+    int64_t at = g_checkpoint_load_at.load(std::memory_order_relaxed);
+    return at != 0 && clock::now() - clock::time_point(clock::duration(at)) < std::chrono::seconds(30);
   }
 
   void Queue(std::string line)

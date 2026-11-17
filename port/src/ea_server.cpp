@@ -78,6 +78,7 @@ inline int WSAGetLastError() { return errno; }
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -567,14 +568,105 @@ namespace ao2::ea
       std::map<uint32_t, std::weak_ptr<TheaterConn>> pending; // pid -> entering player
       std::map<uint64_t, std::string> names;                  // userId -> gamertag
       std::map<uint64_t, std::string> xuids;                  // userId -> XUID (decimal)
+      // What the game keeps on EA's servers (ea_server_data.txt, see LoadData).
+      std::map<uint64_t, std::map<std::string, std::string>> stats; // owner -> stat key -> value
+      struct Entitlement
+      {
+        std::string group, tag, product, project, granted;
+      };
+      std::map<uint64_t, std::vector<Entitlement>> entitlements; // userId -> granted
     };
 
+    // ---------------------------------------------------------------------
+    // The players' stats and entitlements, kept across runs
+    // ---------------------------------------------------------------------
+    //
+    // The game sends its career totals after a checkpoint (rank UpdateStats:
+    // u.N.o = owner, u.N.s.M.k / v, ut = 0: the value is the new total, 64 of
+    // them as sp_* keys) and grants an entitlement per achievement (acct
+    // NuGrantEntitlement, groupName Ao2TFD360_achievements). EA's servers kept
+    // both; here they go to ea_server_data.txt in the working directory, one
+    // tab-separated line each:
+    //   S <owner> <key> <value>
+    //   E <userId> <group> <tag> <product> <project> <grant date>
+    constexpr const char *kDataFile = "ea_server_data.txt";
+
+    void LoadData(State &st)
+    {
+      std::ifstream in(kDataFile);
+      std::string line;
+      while (std::getline(in, line))
+      {
+        std::vector<std::string> parts;
+        size_t start = 0;
+        for (size_t tab; (tab = line.find('\t', start)) != std::string::npos; start = tab + 1)
+        {
+          parts.push_back(line.substr(start, tab - start));
+        }
+        parts.push_back(line.substr(start));
+        if (parts.size() == 4 && parts[0] == "S")
+        {
+          st.stats[ToU64(parts[1])][parts[2]] = parts[3];
+        }
+        else if (parts.size() == 7 && parts[0] == "E")
+        {
+          st.entitlements[ToU64(parts[1])].push_back({parts[2], parts[3], parts[4], parts[5], parts[6]});
+        }
+      }
+    }
+
+    // Under st.mutex. Written to a temporary file first: a crash mid-write keeps the old data.
+    void SaveData(const State &st)
+    {
+      std::string tmp = std::string(kDataFile) + ".tmp";
+      {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out)
+        {
+          Log("ea data: cannot write %s", tmp.c_str());
+          return;
+        }
+        for (const auto &[owner, stats] : st.stats)
+          for (const auto &[k, v] : stats)
+            out << "S\t" << owner << '\t' << k << '\t' << v << '\n';
+        for (const auto &[uid, list] : st.entitlements)
+          for (const auto &e : list)
+            out << "E\t" << uid << '\t' << e.group << '\t' << e.tag << '\t' << e.product << '\t' << e.project
+                << '\t' << e.granted << '\n';
+        if (!out.flush())
+        {
+          return;
+        }
+      }
+      std::remove(kDataFile);
+      std::rename(tmp.c_str(), kDataFile);
+    }
+
+    // A field value from the game without the file's separators.
+    std::string Clean(std::string v)
+    {
+      for (char &c : v)
+        if (c == '\t' || c == '\n' || c == '\r')
+          c = ' ';
+      return v;
+    }
+
+    // The grant date of an entitlement.
+    std::string UtcNow()
+    {
       std::time_t t = std::time(nullptr);
       std::tm utc = {};
       UtcTime(&t, &utc);
+      char buf[32];
+      std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%MZ", &utc);
+      return buf;
+    }
+
     State &state()
     {
       static State s;
+      static bool loaded = (LoadData(s), true); // once, thread-safe (a static's initialization)
+      (void)loaded;
       return s;
     }
 
@@ -645,6 +737,7 @@ namespace ao2::ea
             state().names[uid] = name_;
             state().xuids[uid] = xuid;
           }
+          uid_ = uid;
           char lkey[32];
           std::snprintf(lkey, sizeof(lkey), "AO2LKEY%010llu", (unsigned long long)uid);
           Send("acct", reply,
@@ -686,20 +779,135 @@ namespace ao2::ea
         }
         else if (p.type == "acct" && txn == "NuGetEntitlements")
         {
+          // Those granted to this player that match the query (a field it leaves out matches all).
+          std::string group = Get(p.fields, "groupName"), tag = Get(p.fields, "entitlementTag"),
+                      product = Get(p.fields, "productId"), project = Get(p.fields, "projectId");
+          Fields out = {{"TXN", txn}};
+          size_t n = 0;
           {
             std::lock_guard lock(state().mutex);
+            auto it = state().entitlements.find(uid_);
+            if (it != state().entitlements.end())
+            {
+              for (size_t i = 0; i < it->second.size(); ++i)
+              {
+                const auto &e = it->second[i];
+                if ((!group.empty() && e.group != group) || (!tag.empty() && e.tag != tag) ||
+                    (!product.empty() && e.product != product) || (!project.empty() && e.project != project))
+                {
+                  continue;
+                }
+                std::string pre = "entitlements." + std::to_string(n++) + ".";
+                out.emplace_back(pre + "entitlementId", std::to_string(i + 1));
+                out.emplace_back(pre + "entitlementTag", e.tag);
+                out.emplace_back(pre + "groupName", e.group);
+                out.emplace_back(pre + "productId", e.product);
+                out.emplace_back(pre + "projectId", e.project);
+                out.emplace_back(pre + "userId", std::to_string(uid_));
+                out.emplace_back(pre + "grantDate", e.granted);
+                out.emplace_back(pre + "terminationDate", "");
+                out.emplace_back(pre + "status", "ACTIVE");
+                out.emplace_back(pre + "statusReasonCode", "");
+                out.emplace_back(pre + "version", "0");
+              }
+            }
+          }
+          out.insert(out.begin() + 1, {"entitlements.[]", std::to_string(n)});
+          Send("acct", reply, out);
+        }
+        else if (p.type == "acct" && txn == "NuGrantEntitlement")
+        {
+          State::Entitlement e{Clean(Get(p.fields, "groupName")), Clean(Get(p.fields, "entitlementTag")),
+                               Clean(Get(p.fields, "productId")), Clean(Get(p.fields, "projectId")), UtcNow()};
+          if (uid_ && !e.tag.empty())
           {
             std::lock_guard lock(state().mutex);
+            auto &list = state().entitlements[uid_];
+            if (std::none_of(list.begin(), list.end(),
+                             [&](const auto &x) { return x.group == e.group && x.tag == e.tag; }))
+            {
+              list.push_back(e);
+              SaveData(state());
+              Log("FESL[\"%s\"]: entitlement %s/%s granted (%zu)", name_.c_str(), e.group.c_str(), e.tag.c_str(),
+                  list.size());
+            }
+          }
+          Send("acct", reply, {{"TXN", txn}});
+        }
+        else if (p.type == "rank" && txn == "UpdateStats")
+        {
+          // u.[] owners, each u.N.o with u.N.s.[] stats (k, v; ut 0 = the new value).
+          size_t changed = 0;
           {
             std::lock_guard lock(state().mutex);
+            uint64_t owners = ToU64(Get(p.fields, "u.[]"));
+            for (uint64_t u = 0; u < owners && u < 16; ++u)
+            {
+              std::string pre = "u." + std::to_string(u) + ".";
+              uint64_t owner = ToU64(Get(p.fields, pre + "o"), uid_);
+              auto &stats = state().stats[owner];
+              uint64_t count = ToU64(Get(p.fields, pre + "s.[]"));
+              for (uint64_t i = 0; i < count && i < 1024; ++i)
+              {
+                std::string sp = pre + "s." + std::to_string(i) + ".";
+                std::string k = Clean(Get(p.fields, sp + "k")), v = Clean(Get(p.fields, sp + "v"));
+                if (k.empty())
+                {
+                  continue;
+                }
+                std::string ut = Get(p.fields, sp + "ut", "0");
+                if (ut != "0")
+                {
+                  // Not seen from this game: taken as a change to add to the total.
+                  double sum = std::strtod(stats[k].c_str(), nullptr) + std::strtod(v.c_str(), nullptr);
+                  char buf[32];
+                  std::snprintf(buf, sizeof(buf), "%.4f", sum);
+                  v = buf;
+                  Log("FESL: stat %s update type %s, added", k.c_str(), ut.c_str());
+                }
+                if (stats[k] != v)
+                {
+                  stats[k] = v;
+                  ++changed;
+                }
+              }
+            }
+            if (changed)
+            {
+              SaveData(state());
+            }
+          }
+          Log("FESL[\"%s\"]: %zu stats changed", name_.c_str(), changed);
+          Send("rank", reply, {{"TXN", txn}});
+        }
+        else if (p.type == "rank" && txn == "GetStats")
+        {
+          // keys.[] / keys.N of the owner (owner, else this player): stats.N.key / value.
+          uint64_t owner = ToU64(Get(p.fields, "owner"), uid_);
+          uint64_t keys = std::min<uint64_t>(ToU64(Get(p.fields, "keys.[]")), 1024);
+          Fields out = {{"TXN", txn}, {"stats.[]", std::to_string(keys)}};
           {
             std::lock_guard lock(state().mutex);
+            const auto &stats = state().stats[owner];
+            for (uint64_t i = 0; i < keys; ++i)
+            {
+              std::string k = Get(p.fields, "keys." + std::to_string(i));
+              auto it = stats.find(k);
+              out.emplace_back("stats." + std::to_string(i) + ".key", k);
+              out.emplace_back("stats." + std::to_string(i) + ".value", it != stats.end() ? it->second : "0.0");
+            }
+          }
+          Send("rank", reply, out);
         }
         else
         {
+          // With its fields: what the game expects can be told from them.
+          Log("FESL: unhandled %s %s, echoing (%s)", p.type.c_str(), txn.c_str(), Describe(p.fields).c_str());
           Send(p.type, reply, {{"TXN", txn}});
         }
       }
+
+      uint64_t uid_ = 0; // userId of the login (XBL360Login / NuXBL360Login)
     };
 
     // ---------------------------------------------------------------------

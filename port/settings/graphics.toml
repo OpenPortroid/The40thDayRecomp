@@ -1,0 +1,7 @@
+# Written by the game's F1 menu (Graphics).
+ao2_vsync = false
+ao2_anisotropy = 16
+ao2_sharpen = 0.00
+ao2_brightness = 1.00
+ao2_contrast = 1.00
+ao2_saturation = 1.00

@@ -1,7 +1,11 @@
+using System;
 using System.Windows.Forms;
 
 namespace AO40Launcher
 {
+    // Choices that ask first, and removing the game.
+    sealed partial class LauncherForm
+    {
         // A choice row's new value: asks first if the row wants to (false: not set now, maybe after the
         // question), then sets it.
         bool SetChoice(Row r, string v)
@@ -38,12 +42,14 @@ namespace AO40Launcher
             }
         }
 
+        // Debug (--snapshot with --ask=uninstall): that question open.
         public void SnapshotAsk(string what)
         {
             if (what == "uninstall")
             {
                 Ask(new Confirm
                 {
+                    Title = "UNINSTALL THE GAME", Danger = true, Ok = "UNINSTALL", Check = "Also delete the saves and achievements",
                     Text = L.F("The game files will be deleted from {0} ({1}). To play again, install the game from your copy. " +
                                "Downloadable content stays in Documents.", @"C:\Games\ArmyOfTwo40thDay\assets", "7.5" + L.T(" GB")),
                 });
@@ -68,6 +74,7 @@ namespace AO40Launcher
                 Title = "UNINSTALL THE GAME",
                 Text = L.F("The game files will be deleted from {0} ({1}). To play again, install the game from your copy. " +
                            "Downloadable content stays in Documents.", Installer.AssetsDir(dir), Installer.Size(Installer.InstalledBytes(dir))),
+                Check = "Also delete the saves and achievements",
                 Ok = "UNINSTALL",
                 Danger = true,
                 OnOk = saves => DoUninstall(dir, saves),
@@ -88,6 +95,7 @@ namespace AO40Launcher
                 Installer.Uninstall(dir);
                 if (saves)
                 {
+                    UserData.DeleteSaves();
                 }
             }
             catch (Exception ex)
@@ -99,6 +107,7 @@ namespace AO40Launcher
                 Cursor = Cursors.Default;
             }
             RefreshInstalled();
+            RefreshStats();
             LayoutRows();
             if (error != null)
             {

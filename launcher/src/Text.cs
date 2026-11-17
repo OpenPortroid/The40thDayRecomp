@@ -183,7 +183,16 @@ namespace AO40Launcher
             a("NETWORK", "СЕТЬ", "RÉSEAU", "NETZWERK", "RED", "RETE");
             a("ADVANCED", "ДОПОЛНИТЕЛЬНО", "AVANCÉ", "ERWEITERT", "AVANZADO", "AVANZATE");
             a("Tabs", "Вкладки", "Onglets", "Tabs", "Pestañas", "Schede");
+            a("DISPLAY", "ЭКРАН", "AFFICHAGE", "ANZEIGE", "PANTALLA", "SCHERMO");
+            a("GAME", "ИГРА", "JEU", "SPIEL", "JUEGO", "GIOCO");
+            a("VERSION AND FILES", "ВЕРСИЯ И ФАЙЛЫ", "VERSION ET FICHIERS", "VERSION UND DATEIEN", "VERSIÓN Y ARCHIVOS", "VERSIONE E FILE");
+            a("VERSION {0}", "ВЕРСИЯ {0}", "VERSION {0}", "VERSION {0}", "VERSIÓN {0}", "VERSIONE {0}");
+            a("Version", "Версия", "Version", "Version", "Versión", "Versione");
+            a("Default: {0}", "Стандартно: {0}", "Par défaut : {0}", "Standard: {0}", "Predeterminado: {0}", "Predefinito: {0}");
             a("BACK", "НАЗАД", "RETOUR", "ZURÜCK", "ATRÁS", "INDIETRO");
+            a("Exit", "Выход", "Quitter", "Beenden", "Salir", "Esci");
+            a("LAUNCHER SETTINGS", "НАСТРОЙКИ ЛАУНЧЕРА", "PARAMÈTRES DU LANCEUR", "LAUNCHER-EINSTELLUNGEN", "AJUSTES DEL LANZADOR", "IMPOSTAZIONI DEL LAUNCHER");
+            a("{0} OF {1} UNLOCKED", "ПОЛУЧЕНО {0} ИЗ {1}", "{0} SUR {1} DÉBLOQUÉS", "{0} VON {1} FREIGESCHALTET", "{0} DE {1} DESBLOQUEADOS", "{0} DI {1} SBLOCCATI");
             a("Select", "Выбрать", "Choisir", "Auswählen", "Elegir", "Seleziona");
             a("Back", "Назад", "Retour", "Zurück", "Atrás", "Indietro");
             a("OFF", "ВЫКЛ", "DÉSACTIVÉ", "AUS", "DESACTIVADO", "DISATTIVATO");
@@ -306,6 +315,20 @@ namespace AO40Launcher
               "stick derecho del mando.",
               "Il mouse gira la telecamera direttamente, come negli sparatutto per PC. Se disattivato, il mouse fa da " +
               "levetta destra del controller.");
+            a("Keyboard button prompts", "Клавиши в подсказках", "Touches du clavier dans les indications",
+              "Tastatur-Tasten in Hinweisen", "Teclas en los indicadores", "Tasti nei suggerimenti");
+            a("The game shows the keys bound to its buttons instead of the gamepad's (tutorials, hints, menus). " +
+              "While a gamepad is in use its buttons come back.",
+              "Игра показывает клавиши, назначенные на её кнопки, вместо кнопок геймпада (обучение, подсказки, меню). " +
+              "Пока используется геймпад, возвращаются его кнопки.",
+              "Le jeu affiche les touches associées à ses boutons au lieu de ceux de la manette (tutoriels, indications, " +
+              "menus). Tant qu'une manette est utilisée, ses boutons reviennent.",
+              "Das Spiel zeigt die Tasten, die seinen Knöpfen zugewiesen sind, statt der Controller-Knöpfe (Tutorials, " +
+              "Hinweise, Menüs). Solange ein Controller benutzt wird, kehren dessen Knöpfe zurück.",
+              "El juego muestra las teclas asignadas a sus botones en lugar de los del mando (tutoriales, indicaciones, " +
+              "menús). Mientras se usa un mando, vuelven sus botones.",
+              "Il gioco mostra i tasti assegnati ai suoi pulsanti invece di quelli del controller (tutorial, suggerimenti, " +
+              "menu). Finché si usa un controller, tornano i suoi pulsanti.");
             a("Mouse sensitivity", "Чувствительность мыши", "Sensibilité de la souris", "Mausempfindlichkeit",
               "Sensibilidad del ratón", "Sensibilità del mouse");
             a("How fast the mouse turns the camera. 1.0 is 0.022° per mouse count (as in Source/Quake); the default is 2.0.",
@@ -396,6 +419,29 @@ namespace AO40Launcher
             a("Crouch (L3)", "Присесть (L3)", "S'accroupir (L3)", "Ducken (L3)", "Agacharse (L3)", "Accovacciati (L3)");
             a("Fire (RT)", "Огонь (RT)", "Tirer (RT)", "Feuern (RT)", "Disparar (RT)", "Fuoco (RT)");
             a("Aim (LT)", "Прицел (LT)", "Viser (LT)", "Zielen (LT)", "Apuntar (LT)", "Mira (LT)");
+            a("Switch camera shoulder (R3)", "Смена плеча камеры (R3)", "Changer d'épaule de la caméra (R3)",
+              "Kameraschulter wechseln (R3)", "Cambiar el hombro de la cámara (R3)", "Cambia spalla della telecamera (R3)");
+            a("R3: camera shoulder", "R3: плечо камеры", "R3 : épaule de la caméra", "R3: Kameraschulter",
+              "R3: hombro de la cámara", "R3: spalla della telecamera");
+            a("Action (A)", "Действие (A)", "Action (A)", "Aktion (A)", "Acción (A)", "Azione (A)");
+            a("Roll / take cover (A)", "Перекат / укрытие (A)", "Roulade / se mettre à couvert (A)", "Rolle / in Deckung (A)",
+              "Rodar / cubrirse (A)", "Capriola / copertura (A)");
+            a("Sprint (hold A) / slide down a ladder", "Бег (удерживать A) / спуск по лестнице",
+              "Sprint (A maintenu) / glisser le long d'une échelle", "Sprint (A halten) / Leiter hinunterrutschen",
+              "Correr (mantener A) / deslizarse por una escalera", "Scatto (tieni premuto A) / scivola giù dalla scala");
+            a("Primary weapon (with Y: D-pad up)", "Основное оружие (с Y: крестовина вверх)",
+              "Arme principale (avec Y : croix haut)", "Primärwaffe (mit Y: Steuerkreuz oben)",
+              "Arma principal (con Y: cruceta arriba)", "Arma primaria (con Y: croce su)");
+            a("Secondary weapon (with Y: D-pad left)", "Второе оружие (с Y: крестовина влево)",
+              "Arme secondaire (avec Y : croix gauche)", "Sekundärwaffe (mit Y: Steuerkreuz links)",
+              "Arma secundaria (con Y: cruceta izquierda)", "Arma secondaria (con Y: croce sinistra)");
+            a("Special weapon (with Y: D-pad right)", "Спецоружие (с Y: крестовина вправо)",
+              "Arme spéciale (avec Y : croix droite)", "Spezialwaffe (mit Y: Steuerkreuz rechts)",
+              "Arma especial (con Y: cruceta derecha)", "Arma speciale (con Y: croce destra)");
+            a("D-pad down / partner camera", "Крестовина вниз / камера напарника", "Croix bas / caméra du partenaire",
+              "Steuerkreuz unten / Partnerkamera", "Cruceta abajo / cámara del compañero", "Croce giù / telecamera del partner");
+            a("Everything A does / confirm (A)", "Всё, что делает A / выбор (A)", "Tout ce que fait A / valider (A)",
+              "Alles, was A tut / bestätigen (A)", "Todo lo que hace A / confirmar (A)", "Tutto ciò che fa A / conferma (A)");
             a("Right stick press (R3)", "Нажатие правого стика (R3)", "Clic du stick droit (R3)", "Rechter Stick drücken (R3)",
               "Pulsar stick derecho (R3)", "Pressione levetta destra (R3)");
             a("Look up (right stick)", "Взгляд вверх (правый стик)", "Regarder en haut (stick droit)", "Nach oben sehen (rechter Stick)",
@@ -778,6 +824,12 @@ namespace AO40Launcher
               "El servidor no responde", "Il server non risponde");
             a("Checking the server…", "Проверка сервера…", "Vérification du serveur…", "Server wird geprüft…",
               "Comprobando el servidor…", "Controllo del server…");
+            a("Play through Steam with Steam friends and anyone in this game's Steam lobbies: no VPN, no open ports. Steam must be running. On the local network the host is found automatically.",
+              "Игра через Steam с друзьями из Steam и с кем угодно из Steam-лобби этой игры: без VPN и открытых портов. Steam должен быть запущен. В локальной сети хост находится сам.",
+              "Jouer via Steam avec tes amis Steam et n'importe qui dans les salons Steam de ce jeu : sans VPN ni ports ouverts. Steam doit être lancé. Sur le réseau local, l'hôte est trouvé automatiquement.",
+              "Über Steam mit Steam-Freunden und jedem in den Steam-Lobbys dieses Spiels spielen: ohne VPN oder offene Ports. Steam muss laufen. Im lokalen Netz wird der Host automatisch gefunden.",
+              "Jugar a través de Steam con tus amigos de Steam y con cualquiera en los lobbies de Steam de este juego: sin VPN ni puertos abiertos. Steam debe estar abierto. En la red local el anfitrión se encuentra solo.",
+              "Gioca tramite Steam con gli amici di Steam e con chiunque nelle lobby Steam di questo gioco: senza VPN né porte aperte. Steam deve essere avviato. Nella rete locale l'host viene trovato da solo.");
             a("The local network or a VPN (Radmin VPN, ZeroTier...). The host is found automatically; " +
               "if it is not, enter its address in the settings.",
               "Локальная сеть или VPN (Radmin VPN, ZeroTier...). Хост находится сам; " +
@@ -790,6 +842,12 @@ namespace AO40Launcher
               "si no, escribe su dirección en los ajustes.",
               "La rete locale o una VPN (Radmin VPN, ZeroTier...). L'host viene trovato da solo; " +
               "altrimenti inserisci il suo indirizzo nelle impostazioni.");
+            a("OpenPortroid: play with anyone on the internet through the OpenPortroid server, no VPN or open ports. Steam: Steam friends and lobbies through Steam (Steam must be running), and the local network.",
+              "OpenPortroid — игра с кем угодно через интернет через сервер OpenPortroid, без VPN и открытых портов. Steam — друзья и лобби через Steam (Steam должен быть запущен) и локальная сеть.",
+              "OpenPortroid : jouer avec n'importe qui sur Internet via le serveur OpenPortroid, sans VPN ni ports ouverts. Steam : les amis et les salons via Steam (Steam doit être lancé), et le réseau local.",
+              "OpenPortroid: mit jedem im Internet über den OpenPortroid-Server spielen, ohne VPN oder offene Ports. Steam: Freunde und Lobbys über Steam (Steam muss laufen) und das lokale Netz.",
+              "OpenPortroid: jugar con cualquiera por internet a través del servidor OpenPortroid, sin VPN ni puertos abiertos. Steam: amigos y lobbies a través de Steam (Steam debe estar abierto) y la red local.",
+              "OpenPortroid: gioca con chiunque su internet tramite il server OpenPortroid, senza VPN né porte aperte. Steam: amici e lobby tramite Steam (Steam deve essere avviato) e la rete locale.");
             a("Host IP", "IP хоста", "IP de l'hôte", "Host-IP", "IP del anfitrión", "IP dell'host");
             a("Leave empty: the host is found automatically on the local network or Radmin VPN. " +
               "Enter an address only if the host is not found, for example over the internet.",
@@ -925,6 +983,12 @@ namespace AO40Launcher
             a("Saves", "Сохранения", "Sauvegardes", "Spielstände", "Partidas guardadas", "Salvataggi");
             a("No saves yet: {0}", "Сохранений пока нет: {0}", "Pas encore de sauvegardes : {0}", "Noch keine Spielstände: {0}",
               "Aún no hay partidas guardadas: {0}", "Ancora nessun salvataggio: {0}");
+            a("The folder of the saves and achievements (Documents\\ao40recomp).",
+              "Папка сохранений и достижений (Documents\\ao40recomp).",
+              "Le dossier des sauvegardes et des succès (Documents\\ao40recomp).",
+              "Der Ordner der Spielstände und Erfolge (Documents\\ao40recomp).",
+              "La carpeta de partidas y logros (Documents\\ao40recomp).",
+              "La cartella dei salvataggi e degli obiettivi (Documents\\ao40recomp).");
             a("Game files and DLC", "Файлы игры и DLC", "Fichiers du jeu et DLC", "Spieldateien und DLC",
               "Archivos del juego y DLC", "File del gioco e DLC");
             a("Desktop shortcut", "Ярлык на рабочем столе", "Raccourci sur le bureau", "Desktop-Verknüpfung",
@@ -1081,6 +1145,8 @@ namespace AO40Launcher
               "Die Spieldateien werden aus {0} gelöscht ({1}). Um wieder zu spielen, installiere das Spiel aus deiner Kopie. Die DLC bleiben in Dokumente.",
               "Los archivos del juego se eliminarán de {0} ({1}). Para volver a jugar, instala el juego desde tu copia. Los DLC se quedan en Documentos.",
               "I file del gioco saranno eliminati da {0} ({1}). Per giocare di nuovo, installa il gioco dalla tua copia. I DLC restano in Documenti.");
+            a("Also delete the saves and achievements", "Также удалить сохранения и достижения", "Supprimer aussi les sauvegardes et les succès",
+              "Auch die Spielstände und Erfolge löschen", "Eliminar también las partidas y los logros", "Elimina anche i salvataggi e gli obiettivi");
             a("Could not delete everything: {0}", "Удалить всё не удалось: {0}", "Impossible de tout supprimer : {0}",
               "Nicht alles konnte gelöscht werden: {0}", "No se pudo eliminar todo: {0}", "Impossibile eliminare tutto: {0}");
             a("The game and the saves are deleted", "Игра и сохранения удалены", "Le jeu et les sauvegardes sont supprimés",
@@ -1090,6 +1156,56 @@ namespace AO40Launcher
 
             // --- Unlock All ---
 
+            // --- Achievements tab, time played ---
+            a("ACHIEVEMENTS", "ДОСТИЖЕНИЯ", "SUCCÈS", "ERFOLGE", "LOGROS", "OBIETTIVI");
+            a("STORY", "СЮЖЕТ", "HISTOIRE", "STORY", "HISTORIA", "STORIA");
+            a("COMBAT", "БОЙ", "COMBAT", "KAMPF", "COMBATE", "COMBATTIMENTO");
+            a("CO-OP", "НАПАРНИК", "COOP", "KOOP", "COOPERATIVO", "COOPERATIVA");
+            a("CHOICES", "ВЫБОР", "CHOIX", "ENTSCHEIDUNGEN", "DECISIONES", "SCELTE");
+            a("COLLECTION", "КОЛЛЕКЦИЯ", "COLLECTION", "SAMMLUNG", "COLECCIÓN", "COLLEZIONE");
+            a("VERSUS", "ПРОТИВОСТОЯНИЕ", "VERSUS", "VERSUS", "VERSUS", "VERSUS");
+            a("CHAPTERS OF DECEIT", "CHAPTERS OF DECEIT", "CHAPTERS OF DECEIT", "CHAPTERS OF DECEIT", "CHAPTERS OF DECEIT", "CHAPTERS OF DECEIT");
+            a("OTHER", "ДРУГИЕ", "AUTRES", "WEITERE", "OTROS", "ALTRI");
+            a("{0} of {1} unlocked, {2} of {3} G", "Получено {0} из {1}, {2} из {3} G", "{0} sur {1} débloqués, {2} sur {3} G",
+              "{0} von {1} freigeschaltet, {2} von {3} G", "{0} de {1} desbloqueados, {2} de {3} G", "{0} di {1} sbloccati, {2} di {3} G");
+            a("Unlock notices", "Уведомления о достижениях", "Notifications de succès", "Erfolgsbenachrichtigungen", "Avisos de logros", "Notifiche degli obiettivi");
+            a("Show an in-game notice with a sound when an achievement unlocks. When off, achievements still unlock, just silently.",
+              "Показывать в игре уведомление со звуком при получении достижения. Если выключено, достижения всё равно открываются, но без уведомления.",
+              "Afficher une notification sonore dans le jeu quand un succès est débloqué. Désactivé : les succès se débloquent quand même, en silence.",
+              "Im Spiel eine Meldung mit Ton zeigen, wenn ein Erfolg freigeschaltet wird. Aus: Erfolge werden trotzdem freigeschaltet, nur still.",
+              "Mostrar un aviso con sonido en el juego al desbloquear un logro. Desactivado: los logros se desbloquean igual, en silencio.",
+              "Mostra nel gioco una notifica con suono quando si sblocca un obiettivo. Disattivato: gli obiettivi si sbloccano comunque, in silenzio.");
+            a("Reset achievements", "Сбросить достижения", "Réinitialiser les succès", "Erfolge zurücksetzen", "Restablecer logros", "Azzera obiettivi");
+            a("Lock every achievement again. Saves and game progress stay as they are; the old list is kept as a copy next to it.",
+              "Снова закрыть все достижения. Сохранения и прогресс в игре не меняются; старый список остаётся копией рядом.",
+              "Verrouiller à nouveau tous les succès. Les sauvegardes et la progression ne changent pas ; l'ancienne liste est gardée en copie à côté.",
+              "Alle Erfolge wieder sperren. Spielstände und Fortschritt bleiben unverändert; die alte Liste bleibt als Kopie daneben.",
+              "Volver a bloquear todos los logros. Las partidas y el progreso no cambian; la lista anterior queda como copia al lado.",
+              "Blocca di nuovo tutti gli obiettivi. Salvataggi e progressi non cambiano; il vecchio elenco resta come copia accanto.");
+            a("RESET ACHIEVEMENTS", "СБРОС ДОСТИЖЕНИЙ", "RÉINITIALISER LES SUCCÈS", "ERFOLGE ZURÜCKSETZEN", "RESTABLECER LOGROS", "AZZERA OBIETTIVI");
+            a("Every achievement will be locked again. The old list is kept as a copy in Documents\\ao40recomp\\achievements.",
+              "Все достижения снова станут закрытыми. Старый список останется копией в Documents\\ao40recomp\\achievements.",
+              "Tous les succès seront de nouveau verrouillés. L'ancienne liste est gardée en copie dans Documents\\ao40recomp\\achievements.",
+              "Alle Erfolge werden wieder gesperrt. Die alte Liste bleibt als Kopie in Documents\\ao40recomp\\achievements.",
+              "Todos los logros volverán a bloquearse. La lista anterior queda como copia en Documents\\ao40recomp\\achievements.",
+              "Tutti gli obiettivi saranno di nuovo bloccati. Il vecchio elenco resta come copia in Documents\\ao40recomp\\achievements.");
+            a("Achievements reset", "Достижения сброшены", "Succès réinitialisés", "Erfolge zurückgesetzt", "Logros restablecidos", "Obiettivi azzerati");
+            a("Could not reset the achievements", "Не удалось сбросить достижения", "Impossible de réinitialiser les succès",
+              "Erfolge konnten nicht zurückgesetzt werden", "No se pudieron restablecer los logros", "Impossibile azzerare gli obiettivi");
+            a("Earned {0}", "Получено {0}", "Obtenu le {0}", "Erhalten am {0}", "Conseguido el {0}", "Ottenuto il {0}");
+            a("Hidden description. Click to show it.", "Описание скрыто. Нажмите, чтобы открыть.", "Description masquée. Cliquez pour l'afficher.",
+              "Beschreibung verborgen. Zum Anzeigen klicken.", "Descripción oculta. Haz clic para verla.", "Descrizione nascosta. Fai clic per vederla.");
+            a("Click to hide the description again.", "Нажмите, чтобы снова скрыть описание.", "Cliquez pour masquer à nouveau la description.",
+              "Zum erneuten Verbergen klicken.", "Haz clic para ocultarla de nuevo.", "Fai clic per nasconderla di nuovo.");
+            a("The achievement list is read from the game's files. Start the game once to see it here.",
+              "Список достижений берётся из файлов игры: запустите игру один раз, чтобы он появился здесь.",
+              "La liste des succès vient des fichiers du jeu : lancez le jeu une fois pour la voir ici.",
+              "Die Liste der Erfolge stammt aus den Spieldateien: Starte das Spiel einmal, um sie hier zu sehen.",
+              "La lista de logros se lee de los archivos del juego: inicia el juego una vez para verla aquí.",
+              "L'elenco degli obiettivi viene dai file del gioco: avvia il gioco una volta per vederlo qui.");
+            a("Time played: {0}", "Время в игре: {0}", "Temps de jeu : {0}", "Spielzeit: {0}", "Tiempo de juego: {0}", "Tempo di gioco: {0}");
+            a("{0} h", "{0} ч", "{0} h", "{0} Std.", "{0} h", "{0} h");
+            a("{0} min", "{0} мин", "{0} min", "{0} Min.", "{0} min", "{0} min");
 
             // --- The 40th Day: controls ---
             a("Reload / pick up a weapon (X)", "Перезарядка / подобрать оружие (X)", "Recharger / ramasser une arme (X)",
@@ -1113,6 +1229,12 @@ namespace AO40Launcher
             a("RB: grenade", "RB: граната", "RB : grenade", "RB: Granate", "RB: granada", "RB: granata");
 
             // --- The 40th Day: settings ---
+            a("Language of the game and this launcher. Auto follows the language of Windows.",
+              "Язык игры и лаунчера. Авто — язык Windows.",
+              "Langue du jeu et de ce lanceur. Auto suit la langue de Windows.",
+              "Sprache des Spiels und dieses Launchers. Auto folgt der Sprache von Windows.",
+              "Idioma del juego y de este lanzador. Auto sigue el idioma de Windows.",
+              "Lingua del gioco e di questo launcher. Auto segue la lingua di Windows.");
             a("Enter or Space skips movies and in-engine cutscenes. In online co-op only movies can be skipped, for both players.",
               "Enter или Пробел пропускают ролики и сцены на движке. В сетевом кооперативе пропускаются только ролики, сразу у обоих игроков.",
               "Entrée ou Espace passe les vidéos et les cinématiques. En coop en ligne, seules les vidéos se passent, pour les deux joueurs.",

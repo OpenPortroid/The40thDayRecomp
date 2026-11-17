@@ -48,7 +48,17 @@ def main():
     def ends_function(addr):
         # A return, padding, or a tail branch (b without link: the two-instruction
         # `addi r3,r3,-N; b X` thunks of a vtable, codegen joins the next one to it).
+        # A `b` to a place in the same function is a jump over a block, not an end:
+        # what follows it is a label of that function (the SEH scope tables and the
+        # C++ IP-to-state maps in .rdata point at such labels).
         prev = word(addr - 4)
+        if prev in (BLR, BCTR, 0):
+            return True
+        if prev is None or (prev & 0xFC000003) != 0x48000000:
+            return False
+        disp = prev & 0x03FFFFFC
+        target = (addr - 4 + (disp - 0x04000000 if disp & 0x02000000 else disp)) & 0xFFFFFFFF
+        return containing(target) != containing(addr - 4)
 
     def containing(addr):
         i = bisect.bisect_right(starts, addr) - 1

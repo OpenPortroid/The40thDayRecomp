@@ -1,0 +1,32 @@
+// keyboard_prompts.h - Keyboard keys instead of controller buttons wherever
+// the game shows a button (see keyboard_prompts.cpp).
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+namespace ao2::prompts
+{
+  // Renderer, once per frame: keys or the controller's buttons, by what
+  // player 1 used last.
+  void Tick();
+  // Changes whenever the pictures switch between the keys and the
+  // controller's buttons; the textures below are then looked at again.
+  uint32_t Generation();
+  // Split-screen in a level with one player on the keyboard: the keyboard
+  // player's and the other's part of the guest back buffer (x0, y0, x1, y1 in
+  // 0..1). A replaced button texture is drawn as ours in `keys` and as the
+  // guest's own in `pad`. False otherwise (one picture for the whole screen).
+  bool SplitRegions(float keys[4], float pad[4]);
+  // Whether a texture of this shape can be one with button pictures, keys
+  // shown or not.
+  bool MayBeButton(uint32_t format, uint32_t width, uint32_t height);
+  // Which of the game's textures with button pictures this is (-1 if none,
+  // or the controller's buttons are shown): `guest_data` its base level,
+  // `size` bytes of it.
+  int PictureOf(uint32_t format, uint32_t width, uint32_t height, const uint8_t *guest_data, uint32_t size);
+  // Its replacement, RGBA8 `width` x `height` (straight alpha): the guest's
+  // picture with keys drawn over the buttons.
+  bool BuildPicture(int index, const uint8_t *guest_data, std::vector<uint8_t> &rgba, uint32_t &width,
+                    uint32_t &height);
+} // namespace ao2::prompts

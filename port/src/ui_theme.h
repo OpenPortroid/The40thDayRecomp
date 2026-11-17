@@ -15,6 +15,10 @@ namespace ao2::ui
     kBody,    // Segoe UI: text, buttons
     kSmall,   // Segoe UI: labels, hints
     kLabel,   // Segoe UI Semibold: captions in letter-spaced capitals (buttons, sections)
+    kStamp,   // Impact: the F1 menu's red stamp (the "40 DAY" label of the logo)
+    kDisplay, // Bahnschrift: the F1 menu's sections, rows and values
+    kDisplaySmall, // Bahnschrift: group captions, hints, the note's footer
+    kNote,    // Segoe UI: the F1 menu's note text
   };
 
   // ImGui font setup of a drawer (inside its ConfigureFonts, its context
@@ -39,6 +43,16 @@ namespace ao2::ui
   constexpr ImU32 kGreen = IM_COL32(120, 200, 140, 255);
   constexpr ImU32 kRed = IM_COL32(255, 116, 96, 255);         // warnings, decline
   constexpr ImU32 kWhite = IM_COL32(255, 255, 255, 255);
+  // The F1 menu's field kit (as the launcher's Style.cs): the game's highlight red, the box art's ember, the
+  // taped note's paper and ink.
+  constexpr ImU32 kBlood = IM_COL32(224, 16, 16, 255);
+  constexpr ImU32 kBloodInk = IM_COL32(26, 5, 4, 255);
+  constexpr ImU32 kEmber = IM_COL32(242, 163, 58, 255);
+  constexpr ImU32 kPaper = IM_COL32(236, 226, 214, 255);
+  constexpr ImU32 kDust = IM_COL32(157, 139, 126, 255);
+  constexpr ImU32 kNotePaper = IM_COL32(235, 226, 210, 255);
+  constexpr ImU32 kNoteInk = IM_COL32(23, 16, 12, 255);
+  constexpr ImU32 kNoteDim = IM_COL32(74, 53, 40, 255);
 
   // `col` with its alpha multiplied by `alpha` (0..1).
   ImU32 Fade(ImU32 col, float alpha);
@@ -56,6 +70,9 @@ namespace ao2::ui
   // like the launcher's captions.
   ImVec2 CapsSize(FontKind kind, const char *text);
   void Caps(ImDrawList *dl, FontKind kind, ImVec2 pos, ImU32 col, const char *text);
+  // The same with `tracking` (a share of the font size) between the letters.
+  ImVec2 SpacedSize(FontKind kind, const char *text, float tracking);
+  void Spaced(ImDrawList *dl, FontKind kind, ImVec2 pos, ImU32 col, const char *text, float tracking);
   // Military corner brackets around a rectangle.
   void Corners(ImDrawList *dl, ImVec2 min, ImVec2 max, float length, float thickness, ImU32 col);
   // Diagonal hazard stripes filling a rectangle, scrolled by `offset` px.

@@ -30,6 +30,7 @@ namespace AO40Launcher
             { "game_pick", "" },
             { "game_update_muted", "0" },
             { "mouse_aim", "1" },
+            { "keyboard_prompts", "1" },
             { "mouse_sens", "2" },
             { "mouse_zoom", "1" },
             { "invert_y", "0" },
@@ -37,6 +38,7 @@ namespace AO40Launcher
             { "skip_cutscenes", "1" },
             { "skip_unskippable", "1" },
             { "god_mode", "0" },
+            { "ach_notices", "1" },
             { "net_mode", "openportroid" },
             { "op_key", "" },
             { "host_ip", "" },
@@ -55,7 +57,12 @@ namespace AO40Launcher
             { "desktop_shortcut", "1" },
             { "game_path", "" },
             { "tab", "0" },
+            { "binds_version", BindsVersion },
         };
+
+        // The keyboard layout the kb_* defaults are of. A file of an older one gets the new defaults
+        // (2: E / Space / Shift split A, Q is Y; 3: 1-3 are the weapons).
+        const string BindsVersion = "3";
 
         // Key and gamepad bindings: kb_<name> / pad_<name> (Bindings.cs).
         static Settings()
@@ -109,6 +116,7 @@ namespace AO40Launcher
                 {
                     return;
                 }
+                string version = "";
                 foreach (string raw in File.ReadAllLines(FilePath, Encoding.UTF8))
                 {
                     string line = raw.Trim();
@@ -127,6 +135,22 @@ namespace AO40Launcher
                         values[key] = line.Substring(eq + 1).Trim();
                     }
                     if (key == "net_mode" && (values[key] == "lan" || (values[key] == "steam" && !Game.SteamAvailable)))
+                    {
+                        // LAN is no longer offered: the default instead (Steam also finds a host on the local network).
+                        values[key] = "openportroid";
+                    }
+                    if (key == "binds_version")
+                    {
+                        version = values[key];
+                    }
+                }
+                if (version != BindsVersion)
+                {
+                    foreach (var b in Bindings.Keyboard)
+                    {
+                        values[b.KbKey] = b.Default;
+                    }
+                    values["binds_version"] = BindsVersion;
                 }
             }
             catch
@@ -194,8 +218,10 @@ namespace AO40Launcher
             return v;
         }
 
+        // Everything but the game's path and the OpenPortroid key (the player's name).
         public void Reset()
         {
+            string game = this["game_path"], seen = this["seen_version"], key = this["op_key"];
             values.Clear();
             foreach (var kv in Defaults)
             {

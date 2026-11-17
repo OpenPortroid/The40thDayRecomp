@@ -1,0 +1,22 @@
+; Russian for the text only the downloadable content has (game_language.cpp); UTF-8.
+[ChapterSelection]
+CheckpointName_08_00="Без оружия"
+CheckpointName_08_01="Расплата"
+CheckpointName_08_02="Береги свои активы"
+CheckpointName_08_03="Выстрел всей жизни"
+CheckpointName_08_04="Снова обмануты"
+CheckpointName_08_05="Последний бой"
+CheckpointName_09_00="Герои поневоле"
+CheckpointName_09_01="Нет покоя грешникам"
+CheckpointName_09_012="Пан или пропал"
+CheckpointName_09_02="Осиное гнездо"
+CheckpointName_09_021="Диверсанты"
+CheckpointName_09_022="Крушение поезда"
+
+[CreditEntries]
+CreditIntroTitle_DLC="Дополнение Chapters of Deceit"
+CreditIntroTitle_DLC="Дополнение Chapters of Deceit"
+Producer_DLC="Продюсер"
+DevelopmentDirector_DLC="Директор по разработке"
+Lead_SoundDesigner_DLC="Ведущий звукорежиссер"
+Lead_Animator_DLC="Ведущий аниматор"

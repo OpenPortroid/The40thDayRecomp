@@ -1,0 +1,239 @@
+[AO2MaskCollection_Novak]
+MaskLocText[0]=(MaskName="Мрачное напоминание",MaskDescription="")
+MaskLocText[1]=(MaskName="Гремучник",MaskDescription="")
+MaskLocText[2]=(MaskName="Лесная война",MaskDescription="")
+MaskLocText[3]=(MaskName="Буря в пустыне",MaskDescription="")
+MaskLocText[4]=(MaskName="Храбрец Мохаве",MaskDescription="")
+MaskLocText[5]=(MaskName="Элита SSC",MaskDescription="")
+MaskLocText[6]=(MaskName="Серый волк",MaskDescription="")
+MaskLocText[7]=(MaskName="Черная стража",MaskDescription="")
+MaskLocText[8]=(MaskName="Темное сердце",MaskDescription="")
+MaskLocText[9]=(MaskName="Уличная война",MaskDescription="")
+MaskLocText[10]=(MaskName="Правосудие",MaskDescription="")
+MaskLocText[11]=(MaskName="Ветеран AO2",MaskDescription="")
+[AO2MaskCollection_Rosco]
+MaskLocText[0]=(MaskName="Татуировка",MaskDescription="")
+MaskLocText[1]=(MaskName="Городская война",MaskDescription="")
+MaskLocText[2]=(MaskName="Щит пустыни",MaskDescription="")
+MaskLocText[3]=(MaskName="Оперативник SSC",MaskDescription="")
+MaskLocText[4]=(MaskName="Чужак",MaskDescription="")
+MaskLocText[5]=(MaskName="Рейнджер",MaskDescription="")
+MaskLocText[6]=(MaskName="Балаган",MaskDescription="")
+MaskLocText[7]=(MaskName="Островитянин",MaskDescription="")
+MaskLocText[8]=(MaskName="Клайд",MaskDescription="")
+MaskLocText[9]=(MaskName="Красный дьявол",MaskDescription="")
+MaskLocText[10]=(MaskName="Хака",MaskDescription="")
+MaskLocText[11]=(MaskName="Бледный всадник",MaskDescription="")
+[AO2Character_NPC_grunt_enemy]
+FullCharacterName=Рядовой
+[AO2Character_NPC_heavy_enemy]
+FullCharacterName=Тяжеловес
+[AO2Character_NPC_elite_enemy]
+FullCharacterName=Капрал
+[AO2Character_Morality]
+FullCharacterName=Мирный житель
+[AO2Character_Morality_Prisoner]
+CharacterName=Брюс
+[AO2Character_Morality_Police]
+CharacterName=Джек
+[AO2Character_Novak]
+CharacterName=Риос
+FullCharacterName=Тайсон Риос
+[AO2Character_Rosco]
+CharacterName=Сейлем
+FullCharacterName=Эллиот Сейлем
+[AO2Char_ml_JB]
+FullCharacterName=Жан-Батист
+[AO2Char_ma_hugo]
+FullCharacterName=Вэй Ху
+Civilian_IDCard_LastName=Ху
+Civilian_IDCard_FirstName=Вэй
+Civilian_IDCard_Age=30
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ms_asianChild]
+FullCharacterName=Чин
+[AO2Char_fa_murray]
+FullCharacterName=Элис Мюррей
+[AO2Char_ma_breznev]
+FullCharacterName=Брежнев
+[AO2Character_Civilian]
+FullCharacterName=Мирный житель
+Civilian_IDCard_LastName=Ло
+Civilian_IDCard_FirstName=Нет данных
+Civilian_IDCard_Age=45
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_bob]
+Civilian_IDCard_LastName=Эббс
+Civilian_IDCard_FirstName=Боб
+Civilian_IDCard_Age=45
+Civilian_IDCard_Nationality=ЮАР
+[AO2Char_ma_wilcox]
+Civilian_IDCard_LastName=Чань
+Civilian_IDCard_FirstName=Сюй
+Civilian_IDCard_Age=35
+Civilian_IDCard_Nationality=Китай
+[AO2Char_fa_asianCivilian01]
+Civilian_IDCard_LastName=Кун
+Civilian_IDCard_FirstName=Ин
+Civilian_IDCard_Age=34
+Civilian_IDCard_Nationality=Китай
+[AO2Char_fa_asianCivilian02]
+Civilian_IDCard_LastName=Ху
+Civilian_IDCard_FirstName=Пин
+Civilian_IDCard_Age=36
+Civilian_IDCard_Nationality=Китай
+[AO2Char_fa_nurse]
+Civilian_IDCard_LastName=Сюань
+Civilian_IDCard_FirstName=Д-р Си
+Civilian_IDCard_Age=25
+Civilian_IDCard_Nationality=Китай
+[AO2Char_fa_patient01]
+Civilian_IDCard_LastName=Чэн
+Civilian_IDCard_FirstName=Сюэ
+Civilian_IDCard_Age=33
+Civilian_IDCard_Nationality=Китай
+[AO2Char_fa_wife]
+Civilian_IDCard_LastName=Лу
+Civilian_IDCard_FirstName=Энн
+Civilian_IDCard_Age=22
+Civilian_IDCard_Nationality=Китай
+[AO2Char_fs_asianOld]
+Civilian_IDCard_LastName=Гао
+Civilian_IDCard_FirstName=Джоджо
+Civilian_IDCard_Age=72
+Civilian_IDCard_Nationality=Китай
+[AO2Char_fs_asianYoung]
+Civilian_IDCard_LastName=Вань
+Civilian_IDCard_FirstName=Ли
+Civilian_IDCard_Age=13
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_africanBlack01]
+Civilian_IDCard_LastName=Пинаар
+Civilian_IDCard_FirstName=Мариус
+Civilian_IDCard_Age=51
+Civilian_IDCard_Nationality=Африка
+[AO2Char_ma_africanBlack02]
+Civilian_IDCard_LastName=Фури
+Civilian_IDCard_FirstName=Луис
+Civilian_IDCard_Age=42
+Civilian_IDCard_Nationality=ЮАР
+[AO2Char_ma_africanBlack03]
+Civilian_IDCard_LastName=Стоттер
+Civilian_IDCard_FirstName=Джордж
+Civilian_IDCard_Age=39
+Civilian_IDCard_Nationality=ЮАР
+[AO2Char_ma_africanBlack04]
+Civilian_IDCard_LastName=Ван Никерк
+Civilian_IDCard_FirstName=Дирк
+Civilian_IDCard_Age=47
+Civilian_IDCard_Nationality=ЮАР
+[AO2Char_ma_asianCivilian01]
+Civilian_IDCard_LastName=Ляо
+Civilian_IDCard_FirstName=Вэй
+Civilian_IDCard_Age=24
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_asianCivilian02]
+Civilian_IDCard_LastName=Пань
+Civilian_IDCard_FirstName=Ку
+Civilian_IDCard_Age=26
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_asianCivilian02a]
+Civilian_IDCard_LastName=Пань
+Civilian_IDCard_FirstName=Чао
+Civilian_IDCard_Age=26
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_asianCivilian03]
+Civilian_IDCard_LastName=Дэн
+Civilian_IDCard_FirstName=Тао
+Civilian_IDCard_Age=21
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_asianCivilian04]
+Civilian_IDCard_LastName=Ся
+Civilian_IDCard_FirstName=Дун
+Civilian_IDCard_Age=21
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_asianCivilian05]
+Civilian_IDCard_LastName=Ма
+Civilian_IDCard_FirstName=Чжуан
+Civilian_IDCard_Age=33
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_asianDoc]
+Civilian_IDCard_LastName=Чэн
+Civilian_IDCard_FirstName=Д-р Мин
+Civilian_IDCard_Age=50
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_asianfat]
+Civilian_IDCard_LastName=Бао
+Civilian_IDCard_FirstName=Рю
+Civilian_IDCard_Age=37
+Civilian_IDCard_Nationality=Япония
+[AO2Char_ma_asianOld]
+Civilian_IDCard_LastName=Сюэ
+Civilian_IDCard_FirstName=Вэнь
+Civilian_IDCard_Age=66
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_employeeZoo01]
+Civilian_IDCard_LastName=Цай
+Civilian_IDCard_FirstName=Чжи
+Civilian_IDCard_Age=45
+Civilian_IDCard_Nationality=Тимор
+[AO2Char_ma_employeeZoo02]
+Civilian_IDCard_LastName=Тань
+Civilian_IDCard_FirstName=И
+Civilian_IDCard_Age=44
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_employeeZoo03]
+Civilian_IDCard_LastName=Ван
+Civilian_IDCard_FirstName=Я
+Civilian_IDCard_Age=51
+Civilian_IDCard_Nationality=Монголия
+[AO2Char_ma_nurse01]
+Civilian_IDCard_LastName=Го
+Civilian_IDCard_FirstName=Ин
+Civilian_IDCard_Age=22
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_nurse02]
+Civilian_IDCard_LastName=Шэнь
+Civilian_IDCard_FirstName=Сюэ
+Civilian_IDCard_Age=27
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ma_patient01]
+Civilian_IDCard_LastName=Чон
+Civilian_IDCard_FirstName=Го
+Civilian_IDCard_Age=31
+Civilian_IDCard_Nationality=Корея
+[AO2Char_ma_patient02]
+Civilian_IDCard_LastName=Мао
+Civilian_IDCard_FirstName=Хун
+Civilian_IDCard_Age=30
+Civilian_IDCard_Nationality=Китай
+[AO2Char_mc_asianKid]
+Civilian_IDCard_LastName=Лу
+Civilian_IDCard_FirstName=Вон
+Civilian_IDCard_Age=15
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ms_asianOld]
+Civilian_IDCard_LastName=Чжу
+Civilian_IDCard_FirstName=Фо-Хай
+Civilian_IDCard_Age=65
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ms_asianYoung]
+Civilian_IDCard_LastName=Юй
+Civilian_IDCard_FirstName=Гэндзё
+Civilian_IDCard_Age=13
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ms_asianYoung01]
+Civilian_IDCard_LastName=Хэ
+Civilian_IDCard_FirstName=Маньчу
+Civilian_IDCard_Age=14
+Civilian_IDCard_Nationality=Китай
+[AO2Char_ms_asianYoung02]
+Civilian_IDCard_LastName=Чхве
+Civilian_IDCard_FirstName=Няо-ка
+Civilian_IDCard_Age=15
+Civilian_IDCard_Nationality=Корея
+[Hostage_Status]
+Unknown=Неизвестно
+Rescued=Спасен
+Killed_by_Ennemy=Убит врагом
+Killed_by_Player=Сопутствующий ущерб

@@ -37,6 +37,7 @@ def stop(run_dir):
     except (OSError, ValueError):
         return
     out = subprocess.run(["tasklist", "/fi", "pid eq %d" % pid, "/fo", "csv", "/nh"], capture_output=True,
+                         text=True, errors="replace").stdout
     if "ao40recomp" in out:
         subprocess.call(["taskkill", "/f", "/pid", str(pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print("stopped the previous game (pid %d)" % pid)

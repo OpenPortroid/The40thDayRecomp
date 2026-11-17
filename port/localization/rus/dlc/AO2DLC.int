@@ -1,0 +1,71 @@
+; Russian for the text only the downloadable content has (game_language.cpp); UTF-8.
+[AO2ObjectiveManager]
+09_Escape_Brief="Покиньте город на поезде"
+09_Escape_Description="По слухам, неподалеку еще ходит поезд. Найдите его и уезжайте из Шанхая."
+09_Rescue_Brief="Спасите мирных жителей, запертых в храме"
+09_Rescue_Description="Бойцы Инициативы убивают мирных жителей, запертых в храме. Пробейтесь в щитовую на верхнем этаже и включите рубильник, чтобы открыть все двери."
+09_Train_Brief="Уничтожьте поезд Инициативы"
+09_Train_Description="Инициатива захватила поезд и возит на нем по Шанхаю солдат и технику. Путь к отступлению отрезан - так хоть взорвем его! Заложите заряды C4 на опорах путей."
+09_FirstC4_Brief="Заложите C4: 1 из 2"
+09_FirstC4_Description="Заложите C4: 1 из 2"
+09_SecondC4_Brief="Заложите C4: 2 из 2"
+09_SecondC4_Description="Заложите C4: 2 из 2"
+09_RunAway_Brief="Уйдите из зоны взрыва"
+09_RunAway_Description="C4 заложена, пора уносить отсюда ноги."
+09_Windows_Brief="Закройте окна, чтобы защитить мирных жителей"
+09_Windows_Description="Бойцы Инициативы стреляют по мирным жителям через окна. Стреляйте по опорам, чтобы обрушить леса и закрыть обзор. Тогда жители смогут спокойно уйти."
+10_Assassination_Brief="Найдите и убейте главу Инициативы"
+10_Assassination_Description="У вас есть шанс убить Джону, главу Инициативы. Найдите его через своих связных. "
+10_LocateSchedule_Brief="Узнайте распорядок Джоны"
+10_LocateSchedule_Description="Найдите распорядок Джоны. К нему вас выведет офицер, предавший Инициативу. "
+10_LocateWu_Brief="Встретьтесь с доктором Ву в клинике"
+10_LocateWu_Description="У доктора Ву последняя недостающая подсказка о том, где Джона. Встретьтесь с ним в его полевой клинике в здании. "
+10_DefendWu_Brief="Помогите доктору Ву"
+10_DefendWu_Description="Защищайте доктора Ву от солдат Инициативы, пока он ищет сведения."
+10_LocateWounded_Brief="Найдите раненого солдата Инициативы"
+10_LocateWounded_Description="Ву указал на солдата Инициативы, который скажет, где именно Джона. Он на 17-м этаже. "
+10_DefendWounded_Brief="Защитите раненого солдата"
+10_DefendWounded_Description="Не дайте связному погибнуть. Он скажет, где Джона, если вы защитите его от бойцов Инициативы."
+10_KillJonah_Brief="Убейте Джону"
+10_KillJonah_Description="Джона снимает неподалеку пропагандистский ролик. Он ненадолго окажется на виду - возможно, это ваш единственный шанс. "
+10_EscapeAmbush_Brief=" Вырвитесь из засады"
+10_EscapeAmbush_Description=" Это был не Джона, а двойник. Вас подставили. Уходите, пока можете."
+10_Tagging_Brief="Отметьте двух солдат Инициативы"
+10_Tagging_Description="Риосу нужна ваша помощь, чтобы убить двух вражеских солдат. Откройте GPS и отметьте их. "
+
+[MapContextualStrings]
+09_Rios_MO_Neg="Риос решил казнить информатора."
+09_Rios_MO_Pos="Риос решил пощадить информатора."
+09_Salem_MO_Neg="Сейлем решил казнить информатора."
+09_Salem_MO_Pos="Сейлем решил пощадить информатора."
+
+[AO2Char_ma_friendlyfdi]
+FullCharacterName=Союзник из Инициативы
+
+[AO2Char_ma_friendlywu]
+FullCharacterName=Доктор Ву
+
+[AO2Char_ma_jonah]
+FullCharacterName=Джона
+
+[AO2Char_ma_woundedfdi]
+FullCharacterName=Союзник из Инициативы
+
+[AO2UnlockableMasks]
+Title=Открыты новые маски
+Message=В меню масок появились новые предметы.
+
+[ChapterSelection]
+CheckpointName_08_00="Без оружия"
+CheckpointName_08_01="Расплата"
+CheckpointName_08_02="Береги свои активы"
+CheckpointName_08_03="Выстрел всей жизни"
+CheckpointName_08_04="Снова обмануты"
+CheckpointName_08_05="Последний бой"
+CheckpointName_09_00="Герои поневоле"
+CheckpointName_09_01="Нет покоя грешникам"
+CheckpointName_09_012="Пан или пропал"
+CheckpointName_09_02="Осиное гнездо"
+CheckpointName_09_021="Диверсанты"
+CheckpointName_09_022="Крушение поезда"
+

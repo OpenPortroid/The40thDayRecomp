@@ -56,6 +56,7 @@
 #include <vector>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/ppc.h>
 
 namespace ao2::masks
@@ -223,6 +224,7 @@ namespace ao2::masks
                     "numFiles=\"%zu\" maxFiles=\"%d\" numBytes=\"%zu\" maxBytes=\"2867200\">\n",
                     pers.c_str(), entries.size(), kSlots * 2, bytes);
       Log("dir pers=%s: %zu masks (%s)", pers.c_str(), entries.size() / 2,
+          local ? rex::path_to_utf8(g_dir).c_str() : "the player's game");
       return head + files + "</LOCKER>\n";
     }
 
@@ -453,6 +455,7 @@ namespace ao2::masks
       }
       return;
     }
+    Log("custom masks from %s on 127.0.0.1:%u", rex::path_to_utf8(dir).c_str(), kLockerPort);
     std::thread([s]() {
       while (true)
       {

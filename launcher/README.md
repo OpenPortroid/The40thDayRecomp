@@ -11,6 +11,13 @@ look and code, with this game's executable, files, settings and art.
   in Segoe UI) in the tones of this game's art — dark red-brown ink, warm grey paper for the main button, a rust accent.
   The art and the logo are baked into cached backdrops, so a repaint takes a few milliseconds (`--bench=<file>` measures
   it per screen).
+- Two screens. **Main**: the art over the whole window; the version at the top right (click: the update window when
+  there is one, else the patch notes), the logo, then Play with Settings and Exit under it; the time played and the
+  achievements (the icons of the latest unlocked, a bar, unlocked / all; click: Achievements) at the left, the network
+  switch (OpenPortroid / Steam; a LAN setting left from before becomes OpenPortroid) above the Discord / GitHub links
+  at the right. **Settings**: the Graphics,
+  Controls, Keyboard, Gamepad, Split-Screen, Network, Advanced and Achievements sections at the left, the rows in the
+  middle, the row's
   description at the right; Back returns to the main screen. A section longer than the panel scrolls (wheel, or by
   moving the selection).
 - **Graphics**: the launcher's language, display mode, window size, monitor, aspect ratio (`ao2_aspect_ratio`), render
@@ -38,6 +45,17 @@ look and code, with this game's executable, files, settings and art.
   Co-op (see `port\docs\online_coop.md`). If the host is not found (over the internet, for example), enter its address
   in Network → Host IP. Network → Player name is `--net_gamertag`. The discovery packet is the first game's ("AO2D"), so
   a host of either game answers it.
+- **Achievements** (`src\Achievements.cs`): the game's 50 and those of the installed content packages (Chapters of
+  Deceit), section by section with the progress of each, in the launcher's language. The names, descriptions and icons
+  are the game's: it writes them to `Documents\ao40recomp\cache\achievements` (`catalog.tsv`, `icons\`) when it starts
+  (`port\src\achievements.cpp`); the unlocks are `Documents\ao40recomp\achievements\454108D8.toml`. Also: unlock notices
+  (`ao2_achievement_notices`) and a reset (the old list is kept as `454108D8.toml.reset_<date>`). A locked achievement
+  whose description the game hides (the secret ones) shows the game's teaser; a click on it (or Enter on the row) shows
+  the real description, another click hides it again.
+- **Time played** (`src\Playtime.cs`): the game does not count it, so Play also starts a tracker (a copy of the launcher
+  in `%TEMP%\AO40LauncherTracker`, `--track=<pid>`) that waits for the game and adds its time once a minute to
+  `ArmyOfTwo40thDayLauncher.playtime` next to the ini. Only games started from the launcher count.
+- One player data folder, the game's usual `Documents\ao40recomp` (`src\UserData.cs`); the launcher has no profiles.
 - Controls. Main screen: ←→/↑↓/Tab select, Enter/Space press, Esc quit; gamepad: D-pad/stick, A/Start, B quit.
   Settings: ↑↓ row, ←→ value, Tab/Shift+Tab/PageUp/PageDown/Q/E tabs, Enter/Space select, Esc back;
   gamepad: LB/RB tabs, A select, B back.

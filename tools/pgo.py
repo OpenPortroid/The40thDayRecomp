@@ -27,6 +27,7 @@ ROUTES = {"01_00": "jbgear"}
 
 def alive(pid):
     out = subprocess.run(["tasklist", "/fi", "pid eq %d" % pid, "/fo", "csv", "/nh"], capture_output=True,
+                         text=True, errors="replace").stdout
     return "ao40recomp" in out
 
 

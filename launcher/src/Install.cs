@@ -166,6 +166,7 @@ namespace AO40Launcher
         // folder (Documents\ao40recomp), content of every player, marketplace content.
         public static string DlcRoot()
         {
+            return Path.Combine(UserData.Root, "0000000000000000", TitleId.ToString("X8"), "00000002");
         }
 
         public static int InstalledDlcCount()

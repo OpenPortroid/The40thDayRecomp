@@ -141,6 +141,7 @@ namespace
       PPCContext keep = ctx;
       ctx.r7.u64 = i == 4; // the last try: no check
       ctx.r8.u64 = 0;
+      uint32_t ok = ao2::guest::Call(ctx, base, kFarMoveActor, stack, world, move, dest, 0, i == 4);
       ctx = keep;
       if (ok)
       {

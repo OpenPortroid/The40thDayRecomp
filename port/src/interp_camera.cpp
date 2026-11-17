@@ -31,9 +31,14 @@
 // it around the pawn (Controller.Pawn +528, Actor.Location +240; skipped
 // when that point is not near the camera) - the pawn as drawn, between its
 // places on the last two steps like everything else.
+//
+// The same call widens the drawn field of view by ao2_fov (WidenFov), with
+// or without the decoupled simulation; the camera's own FOV (which the mouse
+// sensitivity and the aiming read) stays the game's.
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdio>
@@ -54,6 +59,11 @@ REXCVAR_DEFINE_BOOL(ao2_predict_camera_orbit, true, "Input",
                     "turn (as the third-person camera orbits it)");
 REXCVAR_DEFINE_INT32(ao2_interp_debug, 0, "Debug",
                      "Log this many interpolated views (step, alpha, yaw in and out) to interp.log");
+
+REXCVAR_DEFINE_DOUBLE(ao2_fov, 70.0, "Gameplay",
+                      "Field of view of the on-foot camera in degrees (horizontal; 70 = the game's). Aiming and "
+                      "the other cameras are widened alike, the scenes keep theirs")
+    .range(50.0, 120.0);
 
 namespace
 {
@@ -359,7 +369,37 @@ namespace
     }
     return radius;
   }
+  // The view's field of view (degrees) widened by ao2_fov: the on-foot 70
+  // becomes ao2_fov, every other one (aiming, vehicles) is scaled alike in
+  // tangent space, so a zoom keeps its magnification relative to the camera.
+  // Not in cinematic mode (the controller's bCinematicMode, +544 0x80): the
+  // scenes are framed for their own lens.
+  constexpr double kGameFov = 70.0;
+  constexpr uint32_t kCinematicFlags = 544, kCinematicMode = 0x80;
+  std::atomic<float> g_scene_fov{70.0f};
+
+  double WidenFov(const uint8_t *base, uint32_t controller, double fov)
+  {
+    double want = std::clamp(REXCVAR_GET(ao2_fov), 50.0, 120.0);
+    bool cinematic = controller && (LoadU32(base, controller + kCinematicFlags) & kCinematicMode);
+    if (want != kGameFov && !cinematic && fov > 1.0 && fov < 170.0)
+    {
+      constexpr double kHalfDegree = 3.14159265358979323846 / 360.0;
+      double k = std::tan(want * kHalfDegree) / std::tan(kGameFov * kHalfDegree);
+      fov = std::min(std::atan(std::tan(fov * kHalfDegree) * k) / kHalfDegree, 170.0);
+    }
+    g_scene_fov.store(float(fov), std::memory_order_relaxed);
+    return fov;
+  }
 } // namespace
+
+namespace ao2::camera
+{
+  float SceneFov()
+  {
+    return g_scene_fov.load(std::memory_order_relaxed);
+  }
+} // namespace ao2::camera
 
 // ULocalPlayer::CalcSceneView: remember whose view is being made and where
 // its location goes.
@@ -383,7 +423,13 @@ extern "C" REX_FUNC(sub_82902FC0)
   uint32_t stack = ctx.r1.u32;
   uint32_t controller = ctx.r3.u32;
   __imp__sub_82902FC0(ctx, base);
+  if (lr != kAfterFov)
   {
+    return;
+  }
+  if (!t_view_player || !t_view_location || !REXCVAR_GET(ao2_interp_camera) || !ao2::decouple::Active())
+  {
+    ctx.f1.f64 = WidenFov(base, controller, ctx.f1.f64);
     return;
   }
   uint32_t location = t_view_location, rotation = stack + kViewRotation;
@@ -402,4 +448,5 @@ extern "C" REX_FUNC(sub_82902FC0)
                     predict_yaw);
   }
   DebugView(step, interpolated ? alpha : -1.0, yaw_in, yaw_out, !interpolated, predict_yaw, predict_pitch, orbit);
+  ctx.f1.f64 = WidenFov(base, controller, ctx.f1.f64);
 }

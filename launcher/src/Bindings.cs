@@ -13,11 +13,14 @@ namespace AO40Launcher
             public string Name;    // the game setting is keybind_<Name> / padbind_<Name>
             public string Label;   // English, translated by L.T
             public string Default;
+            public string Flag;    // the game's keyboard setting (keybind_<Name> unless given)
 
+            public Bind(string name, string label, string def, string flag = null)
             {
                 Name = name;
                 Label = label;
                 Default = def;
+                Flag = flag ?? "keybind_" + name;
             }
 
             public string KbKey
@@ -32,18 +35,32 @@ namespace AO40Launcher
         }
 
         // The keyboard: what each Xbox 360 control does in the game. Defaults as in settings\mapping.toml.
+        // What A does has a key of its own for each part (action, roll / cover, sprint: the game's
+        // ao2_key_* settings, port\src\action_keys.cpp); the A row presses A itself.
         public static readonly Bind[] Keyboard =
         {
             new Bind("lstick_up", "Move forward", "W"),
             new Bind("lstick_down", "Move back", "S"),
             new Bind("lstick_left", "Move left", "A"),
             new Bind("lstick_right", "Move right", "D"),
+            new Bind("lstick_press", "Crouch (L3)", "C,Control"),
             new Bind("right_trigger", "Fire (RT)", "LMB"),
             new Bind("left_trigger", "Aim (LT)", "RMB"),
+            new Bind("action", "Action (A)", "E", "ao2_key_action"),
+            new Bind("roll", "Roll / take cover (A)", "Space", "ao2_key_roll"),
+            new Bind("sprint", "Sprint (hold A) / slide down a ladder", "Shift", "ao2_key_sprint"),
             new Bind("x", "Reload / pick up a weapon (X)", "R"),
+            new Bind("y", "Cycle guns / customize (Y)", "Q,MB4"),
+            new Bind("b", "Melee / back (B)", "V,Backspace"),
             new Bind("left_shoulder", "Partner orders (LB)", "F"),
             new Bind("right_shoulder", "Grenade (RB)", "G,MB5"),
+            new Bind("rstick_press", "Switch camera shoulder (R3)", "MMB"),
+            new Bind("a", "Everything A does / confirm (A)", "Return"),
+            new Bind("weapon1", "Primary weapon (with Y: D-pad up)", "1", "ao2_key_weapon1"),
+            new Bind("weapon2", "Secondary weapon (with Y: D-pad left)", "2", "ao2_key_weapon2"),
+            new Bind("weapon3", "Special weapon (with Y: D-pad right)", "3", "ao2_key_weapon3"),
             new Bind("dpad_up", "D-pad up", "Up"),
+            new Bind("dpad_down", "D-pad down / partner camera", "Down,4"),
             new Bind("dpad_left", "D-pad left", "Left"),
             new Bind("dpad_right", "D-pad right", "Right"),
             new Bind("rstick_up", "Look up (right stick)", ""),
@@ -67,6 +84,7 @@ namespace AO40Launcher
             new Bind("left_shoulder", "LB: partner orders", "LB"),
             new Bind("right_shoulder", "RB: grenade", "RB"),
             new Bind("lstick_press", "L3: crouch", "L3"),
+            new Bind("rstick_press", "R3: camera shoulder", "R3"),
             new Bind("dpad_up", "D-pad up", "Up"),
             new Bind("dpad_down", "D-pad down", "Down"),
             new Bind("dpad_left", "D-pad left", "Left"),

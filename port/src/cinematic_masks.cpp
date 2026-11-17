@@ -17,10 +17,12 @@
 // (sub_82C936A0, as for a character). An actor is dressed once.
 #include "cinematic_masks.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -100,43 +102,128 @@ namespace ao2::masks
 
     std::set<uint32_t> g_dressed; // skeletal components given a mask mesh
 
+    // One pass over every object, kChunk objects a frame: the players'
+    // characters and the masks they wear, the cinematic actors, the
+    // characters' defaults. In one go a pass took ~50 ms of the game thread
+    // once a second for as long as any matinee played (the levels' ambient
+    // ones loop): a hitch every second or two.
+    constexpr uint32_t kChunk = 8192;
+    struct Pass
+    {
+      bool active = false;
+      uint32_t next = 0;
+      uint32_t actor_class = 0, character_class = 0, static_class = 0;
       std::map<uint32_t, uint32_t> mask_of; // owner -> its mask mesh's component
       std::vector<uint32_t> characters, actors;
       std::map<std::string, uint32_t> defaults; // "AO2Char_<mesh>" -> its default object
+    } g_pass;
+
+    // Collects the next chunk; true when the pass is through.
+    bool Collect(const uint8_t *base, const Offsets &o)
+    {
+      Pass &p = g_pass;
+      // Without the scope every IsA asked VirtualQuery: a pass took seconds,
+      // a level load seemed hung. Only the chunk: the game runs in between.
+      ao2::ue3::ScanScope scan;
+      uint32_t n = ao2::ue3::ObjectCount(base);
+      uint32_t end = std::min(n, p.next + kChunk);
+      for (uint32_t i = p.next; i < end; ++i)
       {
         uint32_t object = ao2::ue3::ObjectAt(base, i);
         if (!object)
         {
           continue;
         }
+        if (ao2::ue3::IsA(base, object, p.character_class))
         {
           std::string name = ao2::ue3::ObjectName(base, object);
           if (name.rfind("Default__", 0) == 0)
           {
+            p.defaults[name.substr(9)] = object;
           }
           else
           {
+            p.characters.push_back(object);
           }
         }
+        else if (ao2::ue3::IsA(base, object, p.actor_class))
         {
           if (ao2::ue3::ObjectName(base, object).rfind("Default__", 0) != 0)
           {
+            p.actors.push_back(object);
           }
         }
+        else if (ao2::ue3::IsA(base, object, p.static_class))
         {
           uint32_t mesh = LoadU32(base, object + uint32_t(o.static_mesh));
           if (mesh && ao2::ue3::ObjectName(base, mesh).rfind("uu_mask", 0) == 0)
           {
+            p.mask_of[LoadU32(base, object + uint32_t(o.owner))] = object;
+          }
+        }
       }
+      p.next = end;
+      return end >= n;
     }
+
+    // The properties' offsets, null until the classes are loaded.
+    const Offsets *GetOffsets(const uint8_t *base)
     {
       static Offsets o{};
       static bool found = false;
+      if (!found)
+      {
+        found = o.Find(base);
       }
+      return found ? &o : nullptr;
+    }
+
+    // Starts a pass; false when the game is not ready for one.
+    bool Begin(const uint8_t *base)
+    {
+      if (!GetOffsets(base))
+      {
+        return false;
+      }
+      Pass &p = g_pass;
+      p.actor_class = ao2::ue3::FindClass(base, "SkeletalMeshActor");
+      p.character_class = ao2::ue3::FindClass(base, "AO2Character");
+      p.static_class = ao2::ue3::FindClass(base, "StaticMeshComponent");
+      if (!LoadU32(base, kLogoManager) || !p.actor_class || !p.character_class || !p.static_class)
+      {
+        return false;
+      }
+      p.mask_of.clear();
+      p.characters.clear();
+      p.actors.clear();
+      p.defaults.clear();
+      p.next = 0;
+      p.active = true;
+      return true;
+    }
+
+    // The pass is through: dresses the actors it found. Objects found frames
+    // ago may be gone: each is checked before use.
     void Dress(PPCContext &ctx, uint8_t *base)
     {
+      const Offsets &o = *GetOffsets(base);
+      Pass &p = g_pass;
       uint32_t manager = LoadU32(base, kLogoManager);
+      if (!manager)
+      {
+        return;
+      }
+      auto live = [&](uint32_t object) { return ao2::ue3::IsLive(base, object); };
+      std::erase_if(p.characters, [&](uint32_t c) { return !live(c) || !ao2::ue3::IsA(base, c, p.character_class); });
+      std::erase_if(p.actors, [&](uint32_t a) { return !live(a) || !ao2::ue3::IsA(base, a, p.actor_class); });
+      std::erase_if(p.mask_of, [&](const auto &kv) {
+        return !live(kv.second) || !ao2::ue3::IsA(base, kv.second, p.static_class);
+      });
       uint32_t texture[2] = {0, 0}; // by Character()
+      auto &mask_of = p.mask_of;
+      auto &characters = p.characters;
+      auto &actors = p.actors;
+      auto &defaults = p.defaults;
       for (uint32_t character : characters)
       {
         uint32_t mesh = LoadU32(base, character + uint32_t(o.pawn_mesh));
@@ -200,9 +287,18 @@ namespace ao2::masks
     using clock = std::chrono::steady_clock;
     static clock::time_point next{};
     clock::time_point now = clock::now();
+    if (!g_pass.active)
+    {
+      if (now < next || !ao2::skip::MatineePlaying() || !Begin(base))
+      {
+        return;
+      }
+    }
+    if (!Collect(base, *GetOffsets(base)))
     {
       return;
     }
+    g_pass.active = false;
     next = now + std::chrono::seconds(1);
     Dress(ctx, base);
   }

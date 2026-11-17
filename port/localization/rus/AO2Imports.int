@@ -1,0 +1,287 @@
+[AO2Game]
+Camaraderie_UpBig=ТОВАРИЩЕСТВО
+Camaraderie_UpSmall=ТОВАРИЩЕСТВО
+Camaraderie_DownBig=ТОВАРИЩЕСТВО
+Camaraderie_DownSmall=ТОВАРИЩЕСТВО
+Morality_UpBig=КРАЙНЯЯ МОРАЛЬ
+Morality_UpSmall=МОРАЛЬ
+Morality_DownBig=КРАЙНЯЯ МОРАЛЬ
+Morality_DownSmall=МОРАЛЬ
+CamaraderieQualifiers[0]=НЕНАВИСТНИКИ
+CamaraderieQualifiers[1]=ВРАГИ
+CamaraderieQualifiers[2]=СОПЕРНИКИ
+CamaraderieQualifiers[3]=НЕСОВМЕСТИМЫЕ
+CamaraderieQualifiers[4]=НЕДРУЖНЫЕ
+CamaraderieQualifiers[5]=РАВНОДУШНЫЕ
+CamaraderieQualifiers[6]=ПРИЯТЕЛИ
+CamaraderieQualifiers[7]=ДРУЗЬЯ
+CamaraderieQualifiers[8]=НЕРАЗЛУЧНЫЕ
+CamaraderieQualifiers[9]=ВЕРНЫЕ
+CamaraderieQualifiers[10]=НЕОДНОЗНАЧНЫЕ
+MoralityQualifiers[0]=ПОДОНКИ
+MoralityQualifiers[1]=ДЬЯВОЛЫ
+MoralityQualifiers[2]=УБЛЮДКИ
+MoralityQualifiers[3]=ПРЕСТУПНИКИ
+MoralityQualifiers[4]=ЗЛОДЕИ
+MoralityQualifiers[5]=ПРОХВОСТЫ
+MoralityQualifiers[6]=БАНДИТЫ
+MoralityQualifiers[7]=НАЕМНИКИ
+MoralityQualifiers[8]=ДОБРЫЕ САМАРЯНЕ
+MoralityQualifiers[9]=ЗАЩИТНИКИ
+MoralityQualifiers[10]=ДЖЕНТЛЬМЕНЫ
+MoralityQualifiers[11]=ФИЛАНТРОПЫ
+MoralityQualifiers[12]=СПАСИТЕЛИ
+MoralityQualifiers[13]=ГЕРОИ
+MoralityQualifiers[14]=ПРАВЕДНИКИ
+LevelLocationNotifiers[0]=""
+LevelLocationNotifiers[1]="Ранее... Нанкинская улица, Шанхай"
+LevelLocationNotifiers[2]="Башня Цай, Шанхай, у консульства ЮАР, 22:31"
+LevelLocationNotifiers[3]="Улица Хунцяо, Шанхай, у Шанхайского зоопарка, 15:12"
+LevelLocationNotifiers[4]="Улица Хэншань, Шанхай, 19:24"
+LevelLocationNotifiers[5]="Улица Жуйцзинь, Шанхай, 17:12"
+LevelLocationNotifiers[6]="Набережная Вайтань, Шанхай, 18:09"
+[AO2CheckpointManager]
+SaveGameFriendlyName=Army of TWO™: TFD, контрольная точка
+[AO2CSARequestData]
+Swap_Primary=ОСНОВНОЕ
+Swap_Secondary=ДОПОЛНИТЕЛЬНОЕ
+Swap_Special=СПЕЦИАЛЬНОЕ
+Swap_Explosive=ВЗРЫВЧАТКА
+Swap_Unswap=ВЕРНУТЬ ОРУЖИЕ
+[AO2AmmoPack]
+PrimaryAmmoPicked=x патроны основного оружия
+SecondaryAmmoPicked=x патроны дополнительного оружия
+SpecialAmmoPicked=x патроны специального оружия
+ExplosivesPicked=x гранаты
+FrontMountAmmoPicked=x заряды подствольника
+[AO2HUD]
+LoadingMap=ЗАГРУЗКА КАРТЫ...
+LoadingString=Загрузка...
+Reward=Награда:
+ObjectivesComplete=Задачи выполнены
+CheckpointReachedString=КОНТРОЛЬНАЯ ТОЧКА... СОХРАНЕНИЕ...
+WaitingForOtherPlayer=Ожидание другого игрока...
+OtherPlayerInPauseMenu=Другой игрок в меню паузы...
+VehicleDockedMessage=Транспорт причалил
+[AO2HudItem_PartnerPIP]
+StopSpeech=ПРЕРВАТЬ РАЗГОВОР
+[AO2HudDataManager]
+GPSMetric=м
+GPSTypeToDescriptionCntr[0]=Подсадка
+GPSTypeToDescriptionCntr[1]=Штурмовой щит
+GPSTypeToDescriptionCntr[2]=Причал
+GPSTypeToDescriptionCntr[3]=Цель парного снайпинга
+GPSTypeToDescriptionCntr[4]=Задача
+GPSTypeToDescriptionCntr[5]=Переключатель
+GPSTypeToDescriptionCntr[6]=Парный спуск
+GPSTypeToDescriptionCntr[7]=Лестница
+GPSTypeToDescriptionCntr[8]=Пулемет
+GPSTypeToDescriptionCntr[9]=Ховеркрафт
+GPSTypeToDescriptionCntr[10]=Парная дверь
+GPSTypeToDescriptionCntr[11]=Парашют
+[UIScene_Objective]
+ObjectiveComplete=ВЫПОЛНЕНО
+ObjectiveFailed=ПРОВАЛЕНО
+ObjectivePending=В ПРОЦЕССЕ
+NoObjective=НЕТ ЗАДАЧИ
+[UIScene_CheckpointInfo]
+Title=Контрольная точка
+Kills=Убийства
+TotalCash=Всего денег
+[AO2GameplayModifier_RockPaperScissors]
+RockPaperScissors_Tie=НИЧЬЯ! ЕЩЕ РАЗ!
+RockPaperScissors_Win=%1 БЬЕТ %2! ПОБЕДИЛ %3!
+[AO2HudItem_Aggro]
+Stealth=Скрытность
+DoubleDamage=Двойной урон
+AggroMeter=Агрометр
+[AO2HudItem_GPSInfo]
+GPSTitle=SSC
+ObjectiveTitle=Текущая задача
+[AO2PlayerController]
+MPMapNames_Any=Любая
+CoopLobby_WaitingForPlayer="Ожидание игрока..."
+MPLobby_Empty="Пусто"
+ReadyRoom_Ready="Готов"
+MPHost=Хост:
+ConstrollerDisconnectionMessageTitle="Контроллер отключен"
+ConstrollerDisconnectionMessageBody="Снова подключите контроллер игрока %1"
+PS3Invite_Title="Приглашение в игру"
+PS3Invite_Message="Вас пригласили в игру!"
+PS3Invite_Buttons=<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>Показать друзей  <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>Отмена
+PS3InviteReceived="Получено приглашение"
+UnlockWeapon_Message="Открыто единиц оружия:"
+UnlockWeapon_Title=Открытие оружия
+UnlockWeaponError_Message=Введен неверный код.  Оружие не открыто.
+MoneyCollectablePicked=собрано
+GPSDataNotificationMessage="В GPS добавлены новые заметки"
+[AO2GameplayModifier_PowerMode]
+PowerModeLabel=ОВЕРКИЛЛ:
+[AO2GameplayModifier_BackToBack]
+HUDLabel=СПИНА К СПИНЕ
+[AO2Character]
+AmmoReplenished=Боезапас пополнен
+[AO2OnlineSettings]
+LocalizedSettingsMappings[0]=(ValueMappings=((Name="Улицы"),(Name="Посольство"),(Name="Зоопарк"),(Name="Больница"),(Name="Торговый центр"),(Name="Храм"),(Name="Загрузка 1"),(Name="Загрузка 2"),(Name="Загрузка 3"),(Name="Загрузка 4"),(Name="Загрузка 5"),(Name="Загрузка 6"),(Name="Загрузка 7"),(Name="Загрузка 8"),(Name="Загрузка 9"),(Name="Загрузка 10"),(Name="Загрузка 11"),(Name="Загрузка 12"),(Name="Загрузка 13"),(Name="Загрузка 14"),(Name="Загрузка 15"),(Name="Загрузка 16"),(Name="Загрузка 17"),(Name="Загрузка 18"),(Name="Загрузка 19"),(Name="Загрузка 20")))
+;ProfileSettingIds(3)=HudOnOff
+;ProfileSettingIds(4)=MatureLang
+;ProfileSettingIds(5)=AO2StickConfig
+;ProfileSettingIds(6)=AO2TriggerConfig
+;ProfileSettingIds(7)=Subtitles
+;ProfileSettingIds(8)=MusicVolume
+;ProfileSettingIds(9)=FxVolume
+;ProfileSettingIds(10)=DialogueVolume
+;ProfileSettingIds(11)=CogMPCharacter
+;ProfileSettingIds(12)=LocustMPCharacter
+;ProfileSettingIds(13)=Gore
+;ProfileSettingIds(14)=GameIntensity
+;ProfileSettingIds(15)=GammaSetting
+[AO2ProfileSettings]
+ProfileMappings[3]=(ValueMappings=((Name="Выкл."),(Name="Вкл.")))
+ProfileMappings[4]=(ValueMappings=((Name="Выкл."),(Name="Вкл.")))
+ProfileMappings[6]=(ValueMappings=((Name="Да"),(Name="Нет")))
+ProfileMappings[7]=(ValueMappings=((Name="Да"),(Name="Нет")))
+[StrategicInformations]
+Door=Дверь
+Ladder=Лестница
+ExplosiveBarrel=Взрывчатка
+Objective=Задача
+[LoadingScreenHints]
+Hint1_Title=Скольжение в укрытие
+Hint1_Description=Нажмите <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/> рядом с укрытием, чтобы нырнуть за препятствие пригнувшись или прижаться к углу дверного проема.
+Hint2_Title=Бег
+Hint2_Description=Удерживайте <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>, чтобы бежать. Гораздо быстрее, чем идти. И безопаснее.
+Hint3_Title=Рывок в укрытие
+Hint3_Description=Если бежать, удерживая <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>, и отпустить кнопку рядом с укрытием, рывок закончится скольжением в укрытие. Стильно.
+Hint4_Title=Всегда используйте укрытия
+Hint4_Description=Укрыться можно за большинством предметов по пояс. Нажмите <Fonts:00_fonts.Xbox360_18pt>LeftClick<Fonts:/>, чтобы пригнуться, и подойдите к предмету вплотную. В укрытии удерживайте <Fonts:00_fonts.Xbox360_18pt>LT<Fonts:/>, чтобы целиться поверх или сбоку.
+Hint5_Title=Обращайте агро себе на пользу
+Hint5_Description=Любые агрессивные действия набирают агро. Наберите достаточно агро, и враги сосредоточатся на вас, а напарник сможет зайти с фланга или снять их из снайперской винтовки.
+Hint6_Title=Дверные проемы и колонны - отличные укрытия
+Hint6_Description=Остановитесь у дверного проема или угла здания, и вы автоматически укроетесь. Затем удерживайте <Fonts:00_fonts.Xbox360_18pt>LT<Fonts:/>, чтобы выглянуть и прицелиться.
+Hint7_Title=Смена стороны камеры
+Hint7_Description=Нажмите <Fonts:00_fonts.Xbox360_18pt>RightClick<Fonts:/>, чтобы перебросить камеру на другое плечо. Очень удобно, чтобы лучше видеть из-за укрытия.
+Hint8_Title=Жесты
+Hint8_Description=Выразите разочарование чудовищно плохой стрельбой напарника: встаньте рядом и нажмите <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/> вне боя. Или одобрите его, нажав <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>. Ваши отношения можно посмотреть в меню паузы.
+Hint9_Title=Настройка оружия
+Hint9_Description=Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> и выберите настройку оружия <Fonts:00_fonts.Xbox360_18pt>Down<Fonts:/>, чтобы подогнать арсенал под себя.
+Hint10_Title=Обвес оружия
+Hint10_Description=Глушитель, подствольник или прицел на оружии можно в любой момент снять или поставить, чтобы сменить тактику. Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>, выберите оружие и поставьте или снимите обвес.
+Hint11_Title=Укрытие пригнувшись
+Hint11_Description=Нажмите <Fonts:00_fonts.Xbox360_18pt>LeftClick<Fonts:/> за предметом, чтобы укрыться, или прижмитесь к дверному косяку или колонне.
+Hint12_Title=Самодельные детали
+Hint12_Description=Поставьте штык и нажмите <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/> рядом с ближайшей живой подушечкой для иголок. Или наденьте на новый G36C глушитель из банки из-под газировки.
+Hint13_Title=Мирные жители
+Hint13_Description=Не спешите, если в деле замешаны мирные жители. Спасать их не обязательно, но спасенные наградят вас деньгами или деталями оружия.
+Hint14_Title=Следите за званием противника
+Hint14_Description=Если взять в заложники офицера, все остальные солдаты сдадутся. А если схватить рядового, результат может удивить.
+Hint15_Title=Таран плечом
+Hint15_Description=На бегу можно сбивать врагов плечом. Только разбегитесь хотя бы немного, чтобы удар действительно был сильным.
+Hint16_Title=Смена стороны камеры
+Hint16_Description=Нажмите <Fonts:00_fonts.Xbox360_18pt>RightClick<Fonts:/>, чтобы перебросить камеру на другое плечо. Очень удобно, чтобы лучше видеть из-за укрытия.
+Hint17_Title=Приказы напарнику
+Hint17_Description=Если вы играете с напарником под управлением компьютера, приказывайте ему наступать, отходить к вам или держать позицию с помощью <Fonts:00_fonts.Xbox360_18pt>Left Up Right<Fonts:/>. Нажмите то же направление дважды, чтобы сменить агрессивный вариант приказа на осторожный и обратно.
+Hint18_Title=Совместный выбор
+Hint18_Description=Не все бывает черным и белым, и любое ваше решение касается и напарника. Кто вы, когда последствий может и не быть?
+Hint19_Title=Камень, ножницы, бумага
+Hint19_Description=Устали стрелять? Вечно спорите с напарником? Решите спор партией в «камень, ножницы, бумага». Просто нажмите <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> рядом с напарником вне боя, а затем <Fonts:00_fonts.Xbox360_18pt>Up Left Right<Fonts:/>, чтобы сделать выбор.
+[Tutorials]
+// Here you can see the different button aliases that you can use for the tutorials
+ExampleButtons=<Fonts:00_fonts.Xbox360_18pt>A B X Y LB RB LT RT LeftStick RightStick LeftClick RightClick Left Up Down Right Back<Fonts:/>
+ExampleButtons_PS3=<Fonts:00_fonts.Xbox360_18pt>Cross Circle Square Triangle L1 R1 L2 R2 LeftStick RightStick LeftClick RightClick Left Up Down Right Select<Fonts:/>
+InvertY=Посмотрите на цель вверху с помощью <Fonts:00_fonts.Xbox360_18pt>RightStick<Fonts:/>
+PostInvertY=Вертикальное движение камеры настроено. Изменить его можно в меню настроек
+Camera=Двигайте камеру с помощью <Fonts:00_fonts.Xbox360_18pt>RightStick<Fonts:/> или нажмите <Fonts:00_fonts.Xbox360_18pt>RightClick<Fonts:/>, чтобы сменить сторону камеры
+Movement=Двигайтесь с помощью <Fonts:00_fonts.Xbox360_18pt>LeftStick<Fonts:/>
+Vault=Нажмите <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/> перед препятствием, чтобы перепрыгнуть его
+Vault_PS3=Нажмите <Fonts:00_fonts.Xbox360_18pt>Cross<Fonts:/> перед препятствием, чтобы перепрыгнуть его
+CameraSide=Нажмите <Fonts:00_fonts.Xbox360_18pt>RightClick<Fonts:/>, чтобы сменить сторону камеры
+Tagging=Включив GPS, нажмите <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>, чтобы отметить врагов для напарника
+OpenGPS=Нажмите <Fonts:00_fonts.Xbox360_18pt>Back<Fonts:/>, чтобы включить или выключить GPS
+OpenGPS_PS3=Нажмите <Fonts:00_fonts.Xbox360_18pt>Select<Fonts:/>, чтобы включить или выключить GPS
+GPSReminder001=Откройте GPS кнопкой <Fonts:00_fonts.Xbox360_18pt>Back<Fonts:/> и идите по зеленой линии к следующей задаче
+GPSReminder002=Откройте GPS кнопкой <Fonts:00_fonts.Xbox360_18pt>Back<Fonts:/> и идите по зеленой линии к следующей задаче
+GPSReminder003=Откройте GPS кнопкой <Fonts:00_fonts.Xbox360_18pt>Back<Fonts:/> и идите по зеленой линии к следующей задаче
+GPSReminder001_PS3=Откройте GPS кнопкой <Fonts:00_fonts.Xbox360_18pt>Select<Fonts:/> и идите по зеленой линии к следующей задаче
+GPSReminder002_PS3=Откройте GPS кнопкой <Fonts:00_fonts.Xbox360_18pt>Select<Fonts:/> и идите по зеленой линии к следующей задаче
+GPSReminder003_PS3=Откройте GPS кнопкой <Fonts:00_fonts.Xbox360_18pt>Select<Fonts:/> и идите по зеленой линии к следующей задаче
+Sprint=Удерживайте <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>, чтобы бежать
+Sprint_PS3=Удерживайте <Fonts:00_fonts.Xbox360_18pt>Cross<Fonts:/>, чтобы бежать
+RiotShield=Щит защищает от вражеского огня, но выдерживает лишь ограниченный урон
+HostageSituation=
+HostageSituation002=
+WeaponCustomization_Title=Настройка оружия
+WeaponCustomization=Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> и выберите настройку оружия <Fonts:00_fonts.Xbox360_18pt>Down<Fonts:/>, чтобы покупать и настраивать оружие
+StepJump=Нажмите <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>, чтобы подсадить напарника
+StepJump002=Отклоните <Fonts:00_fonts.Xbox360_18pt>LeftStick<Fonts:/> вверх, чтобы поднять напарника
+StepJump002_PS3=Отклоните <Fonts:00_fonts.Xbox360_18pt>LeftStick<Fonts:/> вверх, чтобы поднять напарника
+MockSurrender001=Пока бой не начался, можно нажать <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>, чтобы притвориться, что сдаетесь
+MockSurrender002=Нажмите <Fonts:00_fonts.Xbox360_18pt>LB<Fonts:/> рядом с противником, чтобы схватить его
+MockSurrender002_PS3=Нажмите <Fonts:00_fonts.Xbox360_18pt>L2<Fonts:/> рядом с противником, чтобы схватить его
+MockSurrender003_Title=Ложная сдача
+MockSurrender003=Во время ложной сдачи напарник может зайти с фланга или снять врагов из снайперской винтовки. \n\n Если нажать <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/> рядом с напарником, вы оба притворитесь, что сдаетесь.
+NonCombat001=Оцените противника до боя и составьте план с напарником
+NonCombat002=Звание каждого врага показывает значок над ним в GPS <Fonts:00_fonts.Xbox360_18pt>Back<Fonts:/>
+NonCombat003=Нажмите <Fonts:00_fonts.Xbox360_18pt>LB<Fonts:/> рядом с противником, чтобы схватить его
+NonCombat003_PS3=Нажмите <Fonts:00_fonts.Xbox360_18pt>L2<Fonts:/> рядом с противником, чтобы схватить его
+NonCombat004=Нажмите <Fonts:00_fonts.Xbox360_18pt>LB<Fonts:/> рядом с противником, чтобы схватить его
+NonCombat004_PS3=Нажмите <Fonts:00_fonts.Xbox360_18pt>L2<Fonts:/> рядом с противником, чтобы схватить его
+NonCombat005=Когда враг сдался, нажмите <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>, чтобы связать его
+NonCombat006=Когда враг сдался, нажмите <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>, чтобы связать его
+NonCombat007_Title=Перед боем
+NonCombat007=Когда враг сдался, нужно решить, что с ним делать. \n\n Нажмите <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/> рядом с ним, чтобы связать, или откройте огонь. \n\n Помните: выстрелы могут встревожить ближайшие отряды.
+ShouldGoShopping1=У вас накопилось много денег. Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> и выберите настройку оружия <Fonts:00_fonts.Xbox360_18pt>Down<Fonts:/>, чтобы покупать и настраивать оружие.
+ShouldGoShopping2=У вас накопилось много денег. Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> и выберите настройку оружия <Fonts:00_fonts.Xbox360_18pt>Down<Fonts:/>, чтобы покупать и настраивать оружие.
+ShouldGoShopping3=У вас накопилось много денег. Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> и выберите настройку оружия <Fonts:00_fonts.Xbox360_18pt>Down<Fonts:/>, чтобы покупать и настраивать оружие.
+ShouldGoShopping1_PS3=У вас накопилось много денег. Удерживайте <Fonts:00_fonts.Xbox360_18pt>Triangle<Fonts:/> и выберите настройку оружия <Fonts:00_fonts.Xbox360_18pt>Down<Fonts:/>, чтобы покупать и настраивать оружие.
+ShouldGoShopping2_PS3=У вас накопилось много денег. Удерживайте <Fonts:00_fonts.Xbox360_18pt>Triangle<Fonts:/> и выберите настройку оружия <Fonts:00_fonts.Xbox360_18pt>Down<Fonts:/>, чтобы покупать и настраивать оружие.
+ShouldGoShopping3_PS3=У вас накопилось много денег. Удерживайте <Fonts:00_fonts.Xbox360_18pt>Triangle<Fonts:/> и выберите настройку оружия <Fonts:00_fonts.Xbox360_18pt>Down<Fonts:/>, чтобы покупать и настраивать оружие.
+CouldSwitchCamera1=Нажмите <Fonts:00_fonts.Xbox360_18pt>RightClick<Fonts:/>, чтобы сменить сторону камеры
+CouldSwitchCamera2=Нажмите <Fonts:00_fonts.Xbox360_18pt>RightClick<Fonts:/>, чтобы сменить сторону камеры
+CouldSwitchCamera3=Нажмите <Fonts:00_fonts.Xbox360_18pt>RightClick<Fonts:/>, чтобы сменить сторону камеры
+ChangeWeapon=Нажимайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/>, чтобы менять оружие
+ChangeWeapon_PS3=Нажимайте <Fonts:00_fonts.Xbox360_18pt>Triangle<Fonts:/>, чтобы менять оружие
+Crouch=Нажмите <Fonts:00_fonts.Xbox360_18pt>LeftClick<Fonts:/>, чтобы пригнуться
+TakeCover=Нажмите <Fonts:00_fonts.Xbox360_18pt>LeftClick<Fonts:/>, чтобы пригнуться, и подойдите к предмету вплотную, чтобы укрыться
+TakeAggro=Нажмите <Fonts:00_fonts.Xbox360_18pt>RT<Fonts:/>, чтобы открыть огонь и набрать агро
+TakeAggro_PS3=Нажмите <Fonts:00_fonts.Xbox360_18pt>R1<Fonts:/>, чтобы открыть огонь и набрать агро
+CoopPlaybook=Нажмите <Fonts:00_fonts.Xbox360_18pt>Back<Fonts:/>, чтобы открыть GPS
+CoopPlaybook_PS3=Нажмите <Fonts:00_fonts.Xbox360_18pt>Select<Fonts:/>, чтобы открыть GPS
+PartnerOrders=С помощью <Fonts:00_fonts.Xbox360_18pt>Left Up Right<Fonts:/> приказывайте напарнику держать позицию, наступать или отходить к вам
+Precision=Удерживайте <Fonts:00_fonts.Xbox360_18pt>LT<Fonts:/> и нажмите <Fonts:00_fonts.Xbox360_18pt>RT<Fonts:/>, чтобы прицелиться и выстрелить
+Precision_PS3=Удерживайте <Fonts:00_fonts.Xbox360_18pt>L1<Fonts:/> и нажмите <Fonts:00_fonts.Xbox360_18pt>R1<Fonts:/>, чтобы прицелиться и выстрелить
+Morality_Title=Совместный выбор
+Morality=По ходу игры вам встретятся ситуации, где решение нужно принять вместе с напарником. \n Кто решит первым, тот решает и за напарника. \n Решения влияют на доступное снаряжение и на то, как вас видят другие персонажи, так что выбирайте с умом. \n\n Примечание: ваш статус можно посмотреть в меню паузы.
+LootBox_Title=Ящики с припасами
+LootBox=Захватчики расставили по городу ящики с припасами. \n Если убрать охрану рядом, не подняв тревоги, вам достанется их снаряжение. \n Если охрана поднимет тревогу, ящик закроется.
+CivilianHostage_Title=Мирные жители
+CivilianHostage=В Шанхае повсюду мирные жители, оказавшиеся в ловушке. Чтобы их спасти, вам с напарником придется действовать сообща. \n Возьмите в заложники командира, а затем разберитесь с остальными солдатами, чтобы спасти группу. \n Действуйте быстро, пока пленников не казнили, а если провалитесь, ждите подкрепления.
+WeaponCustomization002_Title=Настройка оружия
+WeaponCustomization002=Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> и выберите настройку оружия <Fonts:00_fonts.Xbox360_18pt>Down<Fonts:/>, чтобы покупать и настраивать оружие. \n Новое оружие и детали можно найти по ходу игры, или они появятся в продаже позже.
+TakeCover002_Title=Укрытие
+TakeCover002=Подойдите к предмету вплотную, чтобы автоматически укрыться. \n\n При необходимости нажмите <Fonts:00_fonts.Xbox360_18pt>LeftClick<Fonts:/>, чтобы пригнуться. \n\n Чтобы сменить сторону камеры в укрытии, нажмите <Fonts:00_fonts.Xbox360_18pt>RightClick<Fonts:/>.
+Grenades_Title=Гранаты
+Grenades=Нажмите <Fonts:00_fonts.Xbox360_18pt>RB<Fonts:/>, чтобы бросить гранату, или удерживайте <Fonts:00_fonts.Xbox360_18pt>RB<Fonts:/>, чтобы прицелиться. \n Запас гранат показан в левом нижнем углу экрана.
+Grenades_PS3=Нажмите <Fonts:00_fonts.Xbox360_18pt>R1<Fonts:/>, чтобы бросить гранату, или удерживайте <Fonts:00_fonts.Xbox360_18pt>R1<Fonts:/>, чтобы прицелиться. \n Запас гранат показан в левом нижнем углу экрана.
+SilencerGameplay_Title=Глушители
+SilencerGameplay=Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> и выберите «Глушитель», чтобы поставить или снять глушитель. \n Так можно убирать одиночных врагов, не поднимая на ноги весь отряд.
+ScopeGameplay_Title=Прицелы
+ScopeGameplay=Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> и выберите «Прицел», чтобы поставить или снять прицел. \n Так можно снимать далеких врагов.
+FrontMountGameplay_Title=Подствольники
+FrontMountGameplay=Удерживайте <Fonts:00_fonts.Xbox360_18pt>Y<Fonts:/> и нажмите <Fonts:00_fonts.Xbox360_18pt>Up<Fonts:/>, чтобы поставить или снять подствольник.
+RadioCollectable_Title=Радиозаписи
+RadioCollectable=По всему городу разбросаны радиоприемники. Слушайте радиозаписи в меню паузы и будьте в курсе того, что творится в Шанхае.
+AutoTag_Title=Отметки
+AutoTag=Откройте GPS <Fonts:00_fonts.Xbox360_18pt>Back<Fonts:/> и нажмите <Fonts:00_fonts.Xbox360_18pt>B<Fonts:/>, чтобы отметить всех врагов в зоне. \n\n Отмеченные видны и в GPS напарника, так что вы сможете действовать по плану.
+PartnerWounded_Title=Игрок ранен
+PartnerWounded=Раненого нужно вылечить, пока он не истек кровью или его не добили враги. \n\n Ищите мигающий красный череп и лечите, удерживая <Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>.
+WeaponLockerPositive=Ву наградил вас за прежние добрые решения. \n\n Дверь оружейного шкафа открыта.
+WeaponLockerNegative=Ву наказал вас за прежнее дурное поведение. \n\n Дверь оружейного шкафа заперта.
+ResistancePositive01=Спасенные ранее мирные жители вернулись вам на помощь.
+ResistanceNegative01=Вы спасли слишком мало мирных жителей. Придется сражаться в одиночку.
+ResistancePositive02=Спасенные ранее мирные жители вернулись вам на помощь.
+ResistanceNegative02=Вы спасли слишком мало мирных жителей. Придется сражаться в одиночку.
+ResistancePositive03=Спасенные ранее мирные жители вернулись вам на помощь.
+ResistanceNegative03=Вы спасли слишком мало мирных жителей. Придется сражаться в одиночку.
+[AO2GameplayModifier_TemporaryWeapon]
+TemporaryWeaponAmmoPicked=x патроны временного оружия

@@ -42,8 +42,11 @@ REXCVAR_DEFINE_STRING(ao2_native_gpu, "on", "GPU",
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_dump_shaders, false, "GPU",
                     "Native renderer: dump every shader to shader_dump/ (microcode; HLSL and disassembly of those compiled, not taken from shader_cache/)");
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_smoke_edges, true, "GPU",
+                    "Native renderer: smoke, fire, heat haze and fog of the half-resolution particles reach the edges of objects in "
                     "them by depth-aware upsampling (false = the game's full-resolution redraw of the edges, which "
                     "comes out as a dark stepped outline)");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_edram_mirrors, true, "GPU",
+                    "Native renderer: EDRAM tiles taken back unchanged from another surface need no transfer");
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_async_pipelines, true, "GPU",
                     "Native renderer: create pipelines never seen before on a background thread (the draw "
                     "is skipped meanwhile) instead of stalling the frame");
@@ -60,6 +63,10 @@ REXCVAR_DEFINE_INT32(ao2_native_gpu_capture_frame, 0, "GPU",
 REXCVAR_DEFINE_INT32(ao2_native_gpu_trace_ring, 0, "GPU",
                      "Native renderer: keep a short record of every draw of the last N frames and stamp the frame "
                      "number on the picture; ring.dump writes asked-for frames to ring_dump/ (0 = off)");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_occlusion_depth_snap, false, "GPU",
+                    "Native renderer debugging: copy the depth buffer before the first occlusion query draw of "
+                    "every frame (a frame whose queries drop to 0 samples writes it to depth_snap_<frame>.raw), "
+                    "and check whether the queries' vertices and indices changed after their draw");
 REXCVAR_DEFINE_INT32(ao2_native_gpu_writeback_texels, 4096, "GPU",
                      "Native renderer: resolves of up to this many texels are copied back to guest memory");
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_capture_draws, false, "GPU",
@@ -79,6 +86,46 @@ REXCVAR_DEFINE_INT32(ao2_native_gpu_stats_every, 600, "GPU",
 REXCVAR_DEFINE_DOUBLE(ao2_native_gpu_resolution_scale, 2.0, "GPU",
                       "Native renderer: internal resolution multiplier in steps of 0.25 (1 = 1280x720 at 16:9, "
                       "1.5 = 1920x1080, 2 = 2560x1440, up to 4)");
+// The picture settings of the F1 menu's Graphics section (saved to
+// settings\graphics.toml there), all live.
+REXCVAR_DEFINE_BOOL(ao2_vsync, false, "GPU",
+                    "Vertical sync: frames are shown on the display's refresh (no tearing, adds latency)");
+REXCVAR_DEFINE_INT32(ao2_anisotropy, 0, "GPU",
+                     "Anisotropic filtering forced on the game's mip-mapped textures: 0 = as the game, 2, 4, 8 or 16")
+    .range(0, 16);
+REXCVAR_DEFINE_DOUBLE(ao2_brightness, 1.0, "GPU",
+                      "Picture brightness (a gamma curve on the presented frame, 1 = the game's)")
+    .range(0.5, 2.0);
+REXCVAR_DEFINE_DOUBLE(ao2_contrast, 1.0, "GPU", "Picture contrast (1 = the game's)").range(0.5, 1.5);
+REXCVAR_DEFINE_DOUBLE(ao2_saturation, 1.0, "GPU", "Colour saturation (0 = grey, 1 = the game's)").range(0.0, 2.0);
+REXCVAR_DEFINE_DOUBLE(ao2_sharpen, 0.0, "GPU",
+                      "Contrast-adaptive sharpening of the presented frame (0 = off, 1 = strongest)")
+    .range(0.0, 1.0);
+REXCVAR_DEFINE_INT32(ao2_ambient_occlusion, 0, "GPU",
+                     "Screen-space ambient occlusion of the port over the game's scene: 0 = off, 1 = normal, "
+                     "2 = strong")
+    .range(0, 2);
+REXCVAR_DEFINE_BOOL(ao2_ambient_occlusion_debug, false, "Debug",
+                    "Shows the ambient occlusion alone in place of the scene (before the translucency and the "
+                    "post-processing)");
+REXCVAR_DEFINE_BOOL(ao2_ambient_occlusion_half, true, "GPU",
+                    "Ambient occlusion computed at half resolution, blurred and brought up by depth (false: every "
+                    "pixel, about three times the GPU time)");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_placed_textures, true, "GPU",
+                    "Guest textures are placed in 64 MB heaps the renderer reuses (false: a committed resource each, "
+                    "~0.4 ms to create: the hitches of streaming)");
+REXCVAR_DEFINE_INT32(ao2_native_gpu_upload_threads, 0, "GPU",
+                     "Threads converting guest textures for upload: 0 = half the cores (at most 6), 1 = on the "
+                     "command thread")
+    .range(0, 16);
+REXCVAR_DEFINE_BOOL(ao2_fxaa_debug, false, "Debug",
+                    "Paints the pixels FXAA (ao2_antialiasing = 2) finds on an edge red");
+REXCVAR_DEFINE_DOUBLE(ao2_ambient_occlusion_near, 10.0, "Debug",
+                      "Ambient occlusion: the game's near clipping plane (view z = near / depth)")
+    .range(0.1, 100.0);
+REXCVAR_DEFINE_DOUBLE(ao2_ambient_occlusion_radius, 60.0, "Debug",
+                      "Ambient occlusion: the radius around a point that occludes it, world units")
+    .range(5.0, 500.0);
 REXCVAR_DEFINE_INT32(ao2_native_gpu_small_target_width, 480, "GPU",
                      "Native renderer: render targets at most this wide (guest pixels: downsampled copies, blur, "
                      "bloom, depth of field) are emulated at guest resolution - their draws and what is resolved "

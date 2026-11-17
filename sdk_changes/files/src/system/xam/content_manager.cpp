@@ -72,6 +72,7 @@ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view
                                                                   /*allow_share_delete=*/true);
   if (auto overlays = REXCVAR_GET(content_overlay_root); !overlays.empty()) {
     rex::filesystem::SetHostPathOverlay(device.get(),
+                                        rex::to_path(overlays) / package_path.filename());
   }
   if (auto save_name = REXCVAR_GET(save_file_name);
       !save_name.empty() && data.content_type == XContentType::kSavedGame &&

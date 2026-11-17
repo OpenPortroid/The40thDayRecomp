@@ -1,57 +1,131 @@
+// debug_menu.cpp - The F1 menu: the display, graphics, sound, controls, the
+// game's settings, co-op, the testing tools and achievements.
 //
 // A port window (perf_host.h OpenWindow: modal, the game gets no input while
+// it is open): a full screen overlay in the look of the game's own menus,
+// redrawn without the game's textures (the "field kit" below, as the
+// launcher's): the game darkened toward the left with ink in the corners, a
+// red stamp with the section's name at the top left, the sections under it as
+// the game's slanted list (a click, 1-9 and 0, Tab / Shift+Tab, Q / E), the
+// section's rows in the middle (the selected one on a red plate with an
+// arrow; choices as "< VALUE >", numbers on the game's tick meter), the
+// selected row's help as a taped note at the right, and the hints at the
+// bottom right (the gamepad's buttons only once the gamepad was used). The
+// arrows pick a row and change it, Enter does it, Y puts the section's
+// standard settings back. The sections:
 //
+// - Display: the frame rate overlay and cap, vsync, the resolution scale
+//   (kept in settings\graphics.toml), the decoupled simulation (until the
+//   game is closed; the launcher keeps the lasting one).
+// - Graphics: the picture (anisotropy, sharpening, brightness, contrast,
+//   saturation) and the game's effects (anti-aliasing, AO, depth of field,
+//   motion blur, FOV), kept in settings\graphics.toml.
+// - Sound: the volume, mute (always or out of focus), speech, effects, music
+//   (audio_settings.cpp), kept in settings\audio.toml.
+// - Controls: mouse sensitivities, aiming, screen shake.
+// - Game: cutscene skipping, subtitles, the achievement notice (with a test).
 // - Co-op: the session as the port sees it (players, lockstep frame, the
 //   travels), the players window, the partner's character teleported to this
 //   player's (coop_teleport.cpp), and ao2_coop_start_checkpoint (both players
+//   set it before the host starts the game, console_cmd.cpp). The menu opens
+//   on it while an invite waits for an answer.
+// - Checkpoints: every checkpoint of AO3Game\Checkpoints by chapter, with the
 //   game's own names (CheckpointName_<name> in Localization\Coalesced.int; the
 //   in-between ones, e.g. 01_011, have none). A double-click or Load runs the
 //   console's "checkpoint <name>" (console_cmd.cpp); a filter; the last loads.
 //   Single player only: in online co-op a load on one machine desyncs the
 //   lockstep. The loaded checkpoint becomes the profile's current one when the
 //   game saves.
+// - Cheats: god mode, the partner's, infinite ammo (cheats.cpp), the game speed
+//   (ao2_game_speed: WorldInfo.TimeDilation, as UE3's "slomo"; single player
+//   only), and what the game thread reads for the menu: the level, the pawn's
+//   health and position.
+// - Console: UE3 console commands (console_cmd.cpp Queue) with the engine's
 //   answers.
+// - Achievements: every achievement with its unlock (achievements.h).
+//
+// The list's badges: the cheats on, an invite waiting, achievements unlocked.
+// The words are English or Russian with the game's language.
 //
 // F1 (ao2_debug_menu_key) opens and closes it, as Esc does.
 #include "debug_menu.h"
 
+#include "achievements.h"
 #include "coop.h"
 #include "coop_invite.h"
 #include "console_cmd.h"
+#include "game_language.h"
 #include "guest_call.h"
 #include "perf_host.h"
 #include "perf_overlay.h"
 #include "ue3_reflect.h"
 #include "ui_theme.h"
+#include "utils.h"
 
 #include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <map>
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <imgui.h>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/runtime.h>
 
 REXCVAR_DEFINE_STRING(ao2_debug_menu_key, "F1", "Debug",
+                      "Key that opens the port's menu (settings, co-op, checkpoints, cheats, console, achievements); empty = none");
 REXCVAR_DEFINE_DOUBLE(ao2_game_speed, 1.0, "Cheats",
                       "Debug: game speed (WorldInfo.TimeDilation, as UE3's slomo), single player only; 1 = normal")
     .range(0.05, 8.0);
 
 REXCVAR_DECLARE(bool, ao2_god_mode);
+REXCVAR_DECLARE(bool, ao2_god_partner);
+REXCVAR_DECLARE(bool, ao2_infinite_ammo);
+REXCVAR_DECLARE(bool, ao2_achievement_notices);
+REXCVAR_DECLARE(double, ao2_achievement_sound);
+REXCVAR_DECLARE(double, ao2_volume);
+REXCVAR_DECLARE(bool, ao2_audio_mute);
+REXCVAR_DECLARE(bool, ao2_audio_background_mute);
+REXCVAR_DECLARE(double, ao2_volume_speech);
+REXCVAR_DECLARE(double, ao2_volume_effects);
+REXCVAR_DECLARE(double, ao2_volume_music);
+REXCVAR_DECLARE(double, ao2_subtitles_scale);
+REXCVAR_DECLARE(double, ao2_mouse_zoom_sensitivity);
+REXCVAR_DECLARE(double, ao2_mouse_stick_sensitivity);
+REXCVAR_DECLARE(bool, ao2_mouse_invert_y);
+REXCVAR_DECLARE(bool, ao2_aim_toggle);
+REXCVAR_DECLARE(bool, ao2_subtitles);
+REXCVAR_DECLARE(std::string, ao2_subtitles_language);
 REXCVAR_DECLARE(bool, ao2_fps_unlock);
 REXCVAR_DECLARE(int32_t, ao2_fps_target);
 REXCVAR_DECLARE(double, ao2_native_gpu_resolution_scale);
+REXCVAR_DECLARE(bool, ao2_vsync);
+REXCVAR_DECLARE(int32_t, ao2_anisotropy);
+REXCVAR_DECLARE(double, ao2_brightness);
+REXCVAR_DECLARE(double, ao2_contrast);
+REXCVAR_DECLARE(double, ao2_saturation);
+REXCVAR_DECLARE(double, ao2_sharpen);
+REXCVAR_DECLARE(int32_t, ao2_antialiasing);
+REXCVAR_DECLARE(int32_t, ao2_ambient_occlusion);
+REXCVAR_DECLARE(bool, ao2_depth_of_field);
+REXCVAR_DECLARE(double, ao2_motion_blur);
+REXCVAR_DECLARE(double, ao2_fov);
+REXCVAR_DECLARE(std::string, ao2_aspect_ratio);
+REXCVAR_DECLARE(int32_t, ao2_fps_overlay);
 REXCVAR_DECLARE(bool, ao2_decouple);
 REXCVAR_DECLARE(int32_t, ao2_sim_hz);
 REXCVAR_DECLARE(bool, ao2_interp_camera);
@@ -63,6 +137,7 @@ REXCVAR_DECLARE(bool, ao2_skip_unskippable);
 REXCVAR_DECLARE(bool, ao2_auto_skip_cutscenes);
 REXCVAR_DECLARE(double, ao2_mouse_sensitivity);
 REXCVAR_DECLARE(bool, ao2_mouse_dash_smooth);
+REXCVAR_DECLARE(double, ao2_camera_shake);
 REXCVAR_DECLARE(std::string, ao2_coop_start_checkpoint);
 REXCVAR_DECLARE(std::string, ao2_fps_overlay_key);
 REXCVAR_DECLARE(std::string, ao2_players_key);
@@ -73,6 +148,14 @@ namespace
   namespace ui = ao2::ui;
   using ui::FontKind;
   using namespace ao2::guest;
+
+  // The port's own words, in English or Russian with the game.
+  const char *L(const char *english, const char *russian)
+  {
+    // Asked once: the language is set before the game starts.
+    static const bool in_russian = ao2::lang::Russian();
+    return in_russian ? russian : english;
+  }
 
   constexpr uint32_t kWorld = 0x837BCE50; // GWorld
   constexpr uint32_t kPawnOffset = 528;   // Controller.Pawn
@@ -163,7 +246,9 @@ namespace
   {
     if (chapter.prefix == "00")
     {
+      return L("00  ·  Tests / service", "00  ·  Тестовые / служебные");
     }
+    std::string title = chapter.prefix + L("  ·  Chapter ", "  ·  Глава ") + std::to_string(std::atoi(chapter.prefix.c_str()));
     for (const Checkpoint &cp : chapter.checkpoints)
     {
       if (!cp.title.empty())
@@ -282,6 +367,7 @@ namespace
   }
 
   // ---------------------------------------------------------------------------
+  // Drawing
   // ---------------------------------------------------------------------------
 
   const uint8_t *GuestBase()
@@ -290,33 +376,492 @@ namespace
     return runtime ? runtime->virtual_membase() : nullptr;
   }
 
+  // A hover state kept by ImGui for `id` (0..1, eased).
+  float Eased(const char *id, bool on, float speed = 14.0f)
+  {
+    float &h = *ImGui::GetStateStorage()->GetFloatRef(ImGui::GetID(id), 0.0f);
+    h = ui::Approach(h, on ? 1.0f : 0.0f, speed);
+    return h;
+  }
+
+  bool Hovering(ImVec2 mn, ImVec2 mx, bool live)
+  {
+    return live && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(mn, mx);
+  }
+
+  // `text` wrapped to `width` at `pos`; returns the y under it.
+  float Wrapped(ImDrawList *dl, FontKind kind, ImVec2 pos, float width, ImU32 col, const char *text)
+  {
+    ImFont *font = ui::Font(kind);
+    float size = ui::FontSize(kind);
+    dl->AddText(font, size, ImVec2(std::floor(pos.x), std::floor(pos.y)), col, text, nullptr, width);
+    return pos.y + font->CalcTextSizeA(size, FLT_MAX, width, text).y;
+  }
+
+  // --- The field kit: the game's own menus redrawn, no textures of the game ---------------------------------------
+  // Slanted plates at 14 degrees, the blood red highlight with a white arrow or dot, a rough red stamp for the
+  // title, the options meter's thin ticks, a taped paper note for the help, ink splatter in the corners. The
+  // launcher draws the same (launcher\src\Style.cs).
+
+  constexpr float kSlant = 0.25f; // tan(14 degrees)
+  constexpr float kPi = 3.14159265f;
+
+  // A small deterministic random sequence (the splatter and the stamp's rough edges stay put from frame to frame).
+  struct Rng
+  {
+    uint32_t state;
+    float operator()()
+    {
+      state = state * 1664525u + 1013904223u;
+      return float(state >> 8) / 16777216.0f;
+    }
+  };
+
+  uint32_t Hash(const char *text)
+  {
+    uint32_t h = 2166136261u;
+    for (; *text; ++text)
+    {
+      h = (h ^ uint8_t(*text)) * 16777619u;
+    }
+    return h;
+  }
+
+  // Capitals of `text`: Latin and Cyrillic.
+  std::string Upper(const char *text)
+  {
+    std::string out;
+    for (const unsigned char *p = reinterpret_cast<const unsigned char *>(text); *p; ++p)
+    {
+      unsigned char c = *p;
+      if (c >= 'a' && c <= 'z')
+      {
+        out += char(c - 32);
+      }
+      else if (c == 0xD0 && p[1] >= 0xB0 && p[1] <= 0xBF) // а-п
+      {
+        out += char(0xD0);
+        out += char(p[1] - 0x20);
+        ++p;
+      }
+      else if (c == 0xD1 && p[1] >= 0x80 && p[1] <= 0x8F) // р-я
+      {
+        out += char(0xD0);
+        out += char(p[1] + 0x20);
+        ++p;
+      }
+      else if (c == 0xD1 && p[1] == 0x91) // ё
+      {
+        out += char(0xD0);
+        out += char(0x81);
+        ++p;
+      }
+      else
+      {
+        out += char(c);
+      }
+    }
+    return out;
+  }
+
+  // A plate slanted as the game's (its top edge further right), coloured `left` to `right`.
+  void SkewQuad(ImDrawList *dl, ImVec2 mn, ImVec2 mx, ImU32 left, ImU32 right)
+  {
+    float k = (mx.y - mn.y) * kSlant * 0.5f;
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    dl->PrimReserve(6, 4);
+    ImDrawIdx i = ImDrawIdx(dl->_VtxCurrentIdx);
+    dl->PrimWriteIdx(i);
+    dl->PrimWriteIdx(ImDrawIdx(i + 1));
+    dl->PrimWriteIdx(ImDrawIdx(i + 2));
+    dl->PrimWriteIdx(i);
+    dl->PrimWriteIdx(ImDrawIdx(i + 2));
+    dl->PrimWriteIdx(ImDrawIdx(i + 3));
+    dl->PrimWriteVtx(ImVec2(mn.x + k, mn.y), uv, left);
+    dl->PrimWriteVtx(ImVec2(mx.x + k, mn.y), uv, right);
+    dl->PrimWriteVtx(ImVec2(mx.x - k, mx.y), uv, right);
+    dl->PrimWriteVtx(ImVec2(mn.x - k, mx.y), uv, left);
+  }
+
+  // Turns what was drawn since vertex `from` by `angle` (radians) about `c`, scaled by `scale`.
+  void Turn(ImDrawList *dl, int from, float angle, ImVec2 c, float scale = 1.0f)
+  {
+    float cs = std::cos(angle) * scale, sn = std::sin(angle) * scale;
+    for (int i = from; i < dl->VtxBuffer.Size; ++i)
+    {
+      ImVec2 &p = dl->VtxBuffer[i].pos;
+      float x = p.x - c.x, y = p.y - c.y;
+      p = ImVec2(c.x + x * cs - y * sn, c.y + x * sn + y * cs);
+    }
+  }
+
+  // A rectangle with torn edges (clockwise, as ImGui's filling wants).
+  void RoughRect(ImDrawList *dl, ImVec2 mn, ImVec2 mx, ImU32 col, uint32_t seed, float amp)
+  {
+    Rng r{seed};
+    ImVec2 pts[64];
+    int n = 0;
+    auto edge = [&](ImVec2 a, ImVec2 b, int steps) {
+      for (int i = 0; i < steps; ++i)
+      {
+        float t = float(i) / float(steps);
+        pts[n++] = ImVec2(a.x + (b.x - a.x) * t + (r() - 0.5f) * 2.0f * amp,
+                          a.y + (b.y - a.y) * t + (r() - 0.5f) * 2.0f * amp);
+      }
+    };
+    edge(mn, ImVec2(mx.x, mn.y), 22);
+    edge(ImVec2(mx.x, mn.y), mx, 8);
+    edge(mx, ImVec2(mn.x, mx.y), 22);
+    edge(ImVec2(mn.x, mx.y), mn, 8);
+    dl->AddConcavePolyFilled(pts, n, col);
+  }
+
+  // The red stamp at `pos`: `text` in Impact, dark on a worn red label, turned by `degrees`; `pop` (0..1) swells it
+  // as it lands. Its height.
+  float Stamp(ImDrawList *dl, ImVec2 pos, const char *text, float degrees, float a, float pop)
+  {
+    float s = ui::Scale();
+    ImVec2 ts = ui::TextSize(FontKind::kStamp, text);
+    float padx = 22.0f * s, pad_top = 2.0f * s, pad_bottom = 4.0f * s;
+    ImVec2 mn = pos, mx(pos.x + ts.x + 2.0f * padx, pos.y + ts.y + pad_top + pad_bottom);
+    float alpha = a * (1.0f - pop);
+    int from = dl->VtxBuffer.Size;
+    uint32_t seed = Hash(text);
+    RoughRect(dl, ImVec2(mn.x + 5.0f * s, mn.y + 6.0f * s), ImVec2(mx.x + 5.0f * s, mx.y + 6.0f * s),
+              ui::Fade(ui::kInk, 0.55f * alpha), seed + 7, 1.6f * s);
+    RoughRect(dl, mn, mx, ui::Fade(ui::kBlood, alpha), seed, 1.6f * s);
+    ui::Text(dl, FontKind::kStamp, ImVec2(mn.x + padx, mn.y + pad_top), ui::Fade(ui::kBloodInk, alpha), text);
+    // Worn: specks of the red over the ink and of the ink over the red.
+    Rng r{seed ^ 0x9E3779B9u};
+    for (int i = 0; i < 70; ++i)
+    {
+      ImVec2 p(mn.x + r() * (mx.x - mn.x), mn.y + r() * (mx.y - mn.y));
+      bool dark = r() < 0.5f;
+      dl->AddCircleFilled(p, (0.6f + r() * 1.3f) * s,
+                          ui::Fade(dark ? ui::kBloodInk : ui::kBlood, (dark ? 0.35f : 0.8f) * alpha), 6);
+    }
+    Turn(dl, from, degrees * kPi / 180.0f, ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f), 1.0f + 0.35f * pop);
+    return mx.y - mn.y;
+  }
+
+  // Ink splatter in the corners of [p0, p0 + size].
+  void InkSplatter(ImDrawList *dl, ImVec2 p0, ImVec2 size, float a, uint32_t seed)
+  {
+    Rng r{seed};
+    float w = size.x, h = size.y;
+    struct Spot
+    {
+      float x, y, size;
+    };
+    const Spot spots[] = {{0.0f, 0.0f, 0.24f}, {0.0f, h, 0.2f}, {w, h, 0.18f}, {w * 0.31f, 0.0f, 0.08f}};
+    auto blob = [&](float x, float y, float radius, float alpha) {
+      ImVec2 pts[12];
+      for (int k = 0; k < 12; ++k)
+      {
+        float t = float(k) / 12.0f * 2.0f * kPi, rr = radius * (0.7f + r() * 0.5f);
+        pts[k] = ImVec2(p0.x + x + std::cos(t) * rr, p0.y + y + std::sin(t) * rr);
+      }
+      dl->AddConcavePolyFilled(pts, 12, ui::Fade(IM_COL32(0, 0, 0, 255), alpha * a));
+    };
+    for (const Spot &spot : spots)
+    {
+      for (int i = 0; i < 14; ++i)
+      {
+        float ang = r() * 2.0f * kPi, d = r() * w * spot.size * 0.5f;
+        blob(spot.x + std::cos(ang) * d, spot.y + std::sin(ang) * d * 0.7f, w * spot.size * (0.08f + r() * 0.16f),
+             0.55f + r() * 0.4f);
+      }
+      for (int i = 0; i < 36; ++i)
+      {
+        float ang = r() * 2.0f * kPi, d = w * spot.size * (0.35f + r() * 0.7f);
+        blob(spot.x + std::cos(ang) * d, spot.y + std::sin(ang) * d * 0.7f, 1.0f + r() * w * 0.004f,
+             0.5f + r() * 0.5f);
+      }
+    }
+  }
+
+  // The game's options meter over [mn, mx]: thin upright ticks; a dim copy is the track, the bright copy is cut
+  // at `t` (so it fills smoothly, not by whole ticks), a taller cap marks the value.
+  void Meter(ImDrawList *dl, ImVec2 mn, ImVec2 mx, float t, ImU32 on, ImU32 off, ImU32 cap)
+  {
+    float s = ui::Scale(), tick = 3.0f * s, pitch = 9.0f * s;
+    float cut = mn.x + (mx.x - mn.x) * ui::Clamp01(t);
+    for (float x = mn.x; x + tick <= mx.x + 0.5f; x += pitch)
+    {
+      if (x + tick <= cut)
+      {
+        dl->AddRectFilled(ImVec2(x, mn.y), ImVec2(x + tick, mx.y), on);
+      }
+      else if (x < cut)
+      {
+        dl->AddRectFilled(ImVec2(x, mn.y), ImVec2(cut, mx.y), on);
+        dl->AddRectFilled(ImVec2(cut, mn.y), ImVec2(x + tick, mx.y), off);
+      }
+      else
+      {
+        dl->AddRectFilled(ImVec2(x, mn.y), ImVec2(x + tick, mx.y), off);
+      }
+    }
+    dl->AddRectFilled(ImVec2(cut - 5.0f * s, mn.y - 7.0f * s), ImVec2(cut + 5.0f * s, mx.y + 7.0f * s),
+                      ui::Fade(cap, 0.18f));
+    dl->AddRectFilled(ImVec2(cut - 3.0f * s, mn.y - 5.0f * s), ImVec2(cut + 3.0f * s, mx.y + 5.0f * s), cap);
+  }
+
+  // A filled triangle pointing left (dir < 0) or right around `c`.
+  void Tri(ImDrawList *dl, ImVec2 c, float dir, float size, ImU32 col)
+  {
+    float hw = size * 0.5f, hh = size * 0.6f;
+    if (dir < 0.0f)
+    {
+      dl->AddTriangleFilled(ImVec2(c.x - hw, c.y), ImVec2(c.x + hw, c.y - hh), ImVec2(c.x + hw, c.y + hh), col);
+    }
+    else
+    {
+      dl->AddTriangleFilled(ImVec2(c.x - hw, c.y - hh), ImVec2(c.x + hw, c.y), ImVec2(c.x - hw, c.y + hh), col);
+    }
+  }
+
+  // The selected row's arrow: a ">" around `c`.
+  void Chevron(ImDrawList *dl, ImVec2 c, float size, ImU32 col, float thickness)
+  {
+    ImVec2 pts[3] = {ImVec2(c.x - size * 0.5f, c.y - size), ImVec2(c.x + size * 0.5f, c.y),
+                     ImVec2(c.x - size * 0.5f, c.y + size)};
     dl->AddPolyline(pts, 3, col, ImDrawFlags_None, thickness);
   }
 
+  // A gamepad's face button ("A", "B", "X", "Y") as a coloured ball, or a bumper ("LB", "RB") as a grey cap, at
+  // `x` (left) around `cy`; its width.
+  float PadGlyph(ImDrawList *dl, float x, float cy, const char *name, float a)
+  {
+    float s = ui::Scale(), r = 13.0f * s;
+    bool bumper = name[1] != 0;
+    ImVec2 ts = ui::TextSize(FontKind::kDisplaySmall, name);
+    if (bumper)
+    {
+      float w = std::max(46.0f * s, ts.x + 18.0f * s);
+      ImVec2 mn(x, cy - r), mx(x + w, cy + r);
+      dl->AddRectFilled(ImVec2(mn.x - 1.5f * s, mn.y - 1.5f * s), ImVec2(mx.x + 1.5f * s, mx.y + 1.5f * s),
+                        ui::Fade(IM_COL32(0, 0, 0, 255), a), 7.0f * s);
+      dl->AddRectFilledMultiColor(mn, mx, ui::Fade(IM_COL32(242, 242, 242, 255), a),
+                                  ui::Fade(IM_COL32(242, 242, 242, 255), a), ui::Fade(IM_COL32(185, 185, 185, 255), a),
+                                  ui::Fade(IM_COL32(185, 185, 185, 255), a));
+      ui::Text(dl, FontKind::kDisplaySmall, ImVec2(x + (w - ts.x) * 0.5f, cy - ts.y * 0.5f),
+               ui::Fade(IM_COL32(34, 34, 34, 255), a), name);
+      return w;
+    }
+    ImU32 dark, light;
+    switch (name[0])
+    {
+    case 'A':
+      dark = IM_COL32(47, 138, 29, 255), light = IM_COL32(143, 227, 106, 255);
+      break;
+    case 'B':
+      dark = IM_COL32(167, 18, 12, 255), light = IM_COL32(255, 107, 94, 255);
+      break;
+    case 'X':
+      dark = IM_COL32(18, 70, 167, 255), light = IM_COL32(110, 160, 255, 255);
+      break;
+    default:
+      dark = IM_COL32(196, 138, 0, 255), light = IM_COL32(255, 226, 122, 255);
+      break;
+    }
+    ImVec2 c(x + r, cy);
+    dl->AddCircleFilled(c, r + 1.5f * s, ui::Fade(IM_COL32(0, 0, 0, 255), a), 24);
+    dl->AddCircleFilled(c, r, ui::Fade(dark, a), 24);
+    dl->AddCircleFilled(ImVec2(c.x - r * 0.15f, c.y - r * 0.2f), r * 0.68f, ui::Fade(light, 0.75f * a), 24);
+    ui::Text(dl, FontKind::kDisplaySmall, ImVec2(c.x - ts.x * 0.5f, cy - ts.y * 0.5f + 1.0f * s),
+             ui::Fade(IM_COL32(0, 0, 0, 160), a), name);
+    ui::Text(dl, FontKind::kDisplaySmall, ImVec2(c.x - ts.x * 0.5f, cy - ts.y * 0.5f), ui::Fade(ui::kWhite, a), name);
+    return 2.0f * r;
+  }
+
+  // A keyboard key's name in a thin frame at `x` around `cy`; its width.
+  float KeyFrame(ImDrawList *dl, float x, float cy, const char *key, float a)
+  {
+    float s = ui::Scale();
+    ImVec2 ts = ui::SpacedSize(FontKind::kDisplaySmall, key, 0.05f);
+    float w = ts.x + 14.0f * s, h = ts.y + 4.0f * s;
+    dl->AddRect(ImVec2(x, cy - h * 0.5f), ImVec2(x + w, cy + h * 0.5f), ui::Fade(ui::kPaper, 0.35f * a), 4.0f * s,
+                ImDrawFlags_None, 1.0f * s);
+    ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(x + 7.0f * s, cy - ts.y * 0.5f), ui::Fade(ui::kDust, a), key, 0.05f);
+    return w;
+  }
+
+  // The taped field note at `pos`, `w` wide: the title in capitals, the text, a dashed rule and `meta`; turned a
+  // little. Its height.
+  float FieldNote(ImDrawList *dl, ImVec2 pos, float w, const char *title, const char *body, const char *meta, float a)
+  {
+    float s = ui::Scale(), pad = 30.0f * s, wrap = w - 2.0f * pad;
+    std::string head = Upper(title ? title : "");
+    ImFont *tf = ui::Font(FontKind::kDisplay);
+    float tsz = ui::FontSize(FontKind::kDisplay) * 1.15f;
+    float th = tf->CalcTextSizeA(tsz, FLT_MAX, wrap, head.c_str()).y;
+    ImFont *bf = ui::Font(FontKind::kNote);
+    float bsz = ui::FontSize(FontKind::kNote);
+    float bh = body && *body ? bf->CalcTextSizeA(bsz, FLT_MAX, wrap, body).y : 0.0f;
+    float mh = meta && *meta ? ui::FontSize(FontKind::kDisplaySmall) + 26.0f * s : 0.0f;
+    float h = pad * 0.95f + th + (bh > 0.0f ? 12.0f * s + bh : 0.0f) + mh + pad * 0.85f;
+    ImVec2 mn = pos, mx(pos.x + w, pos.y + h);
+
+    int from = dl->VtxBuffer.Size;
+    for (int k = 3; k >= 1; --k)
+    {
+      float o = float(k) * 4.0f * s;
+      dl->AddRectFilled(ImVec2(mn.x + o, mn.y + o * 1.4f), ImVec2(mx.x + o, mx.y + o * 1.4f),
+                        ui::Fade(IM_COL32(0, 0, 0, 255), 0.22f * a), 6.0f * s);
+    }
+    RoughRect(dl, mn, mx, ui::Fade(ui::kNotePaper, a), Hash(head.c_str()) | 1u, 1.1f * s);
+    {
+      int tape = dl->VtxBuffer.Size;
+      ImVec2 tmn(mn.x + w * 0.33f, mn.y - 17.0f * s), tmx(tmn.x + 116.0f * s, tmn.y + 34.0f * s);
+      dl->AddRectFilled(tmn, tmx, ui::Fade(ui::kPaper, 0.42f * a));
+      Turn(dl, tape, -5.0f * kPi / 180.0f, ImVec2((tmn.x + tmx.x) * 0.5f, (tmn.y + tmx.y) * 0.5f));
+    }
+    float y = mn.y + pad * 0.95f;
+    dl->AddText(tf, tsz, ImVec2(std::floor(mn.x + pad), std::floor(y)), ui::Fade(ui::kNoteInk, a), head.c_str(),
+                nullptr, wrap);
+    y += th;
+    if (bh > 0.0f)
+    {
+      y += 12.0f * s;
+      dl->AddText(bf, bsz, ImVec2(std::floor(mn.x + pad), std::floor(y)), ui::Fade(ui::kNoteInk, a), body, nullptr,
+                  wrap);
+      y += bh;
+    }
+    if (mh > 0.0f)
+    {
+      y += 14.0f * s;
+      for (float x = mn.x + pad; x < mx.x - pad; x += 9.0f * s)
+      {
+        dl->AddLine(ImVec2(x, y), ImVec2(std::min(x + 5.0f * s, mx.x - pad), y), ui::Fade(ui::kNoteInk, 0.4f * a),
+                    1.0f * s);
+      }
+      y += 10.0f * s;
+      ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(mn.x + pad, y), ui::Fade(ui::kNoteDim, a), meta, 0.06f);
+    }
+    Turn(dl, from, 0.6f * kPi / 180.0f, ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f));
+    return h;
+  }
+
+  // The sections, in the list's order (keys 1-9 and 0, Tab, Q / E).
+  enum Tab
+  {
+    kTabDisplay,
+    kTabGraphics,
+    kTabSound,
+    kTabControls,
+    kTabGame,
+    kTabOnline,
+    kTabCheckpoints,
+    kTabCheats,
+    kTabConsole,
+    kTabAchievements,
+    kTabCount,
+  };
+
+  // A hairline in the list before these: the settings, co-op, the testing tools, the achievements.
+  constexpr bool BreakBefore(int tab)
+  {
+    return tab == kTabOnline || tab == kTabCheckpoints || tab == kTabAchievements;
+  }
+
+  // The pages of rows (the rest are lists of their own).
+  constexpr bool RowsPage(int tab)
+  {
+    return tab <= kTabGame || tab == kTabCheats;
+  }
+
+  struct TabName
+  {
+    const char *english, *russian;         // in the list and on the stamp
+    const char *english_sub, *russian_sub; // under the stamp: what is in it
+  };
+  constexpr TabName kTabNames[kTabCount] = {
+      {"DISPLAY", "ЭКРАН", "FPS · RESOLUTION · SMOOTHNESS", "FPS · РАЗРЕШЕНИЕ · ПЛАВНОСТЬ"},
+      {"GRAPHICS", "ГРАФИКА", "PICTURE · EFFECTS", "КАРТИНКА · ЭФФЕКТЫ"},
+      {"SOUND", "ЗВУК", "VOLUME · CHANNELS", "ГРОМКОСТЬ · КАНАЛЫ"},
+      {"CONTROLS", "УПРАВЛЕНИЕ", "MOUSE · CAMERA", "МЫШЬ · КАМЕРА"},
+      {"GAME", "ИГРА", "CUTSCENES · SUBTITLES · NOTICES", "РОЛИКИ · СУБТИТРЫ · УВЕДОМЛЕНИЯ"},
+      {"CO-OP", "КООП", "SESSION · TELEPORT · START", "СЕССИЯ · ТЕЛЕПОРТ · СТАРТ"},
+      {"CHECKPOINTS", "ЧЕКПОИНТЫ", "CHAPTERS · LOADING", "ГЛАВЫ · ЗАГРУЗКА"},
+      {"CHEATS", "ЧИТЫ", "CHEATS · STATE", "ЧИТЫ · СОСТОЯНИЕ"},
+      {"CONSOLE", "КОНСОЛЬ", "UE3 COMMANDS", "КОМАНДЫ UE3"},
+      {"ACHIEVEMENTS", "ДОСТИЖЕНИЯ", "", ""},
+  };
+
+  constexpr ImU32 kBadgeGold = IM_COL32(236, 192, 96, 255);
+
   int g_theme_colors = 0;
 
+  // The theme's colours on ImGui's own widgets (the lists, the console; popped by PopTheme).
   void PushTheme(float alpha)
   {
+    float s = ui::Scale();
     ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 8.0f * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * s, 12.0f * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f * s, 7.0f * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f * s, 8.0f * s));
     const std::pair<ImGuiCol, ImU32> colors[] = {
+        {ImGuiCol_ChildBg, ui::Fade(ui::kInk, 0.45f)},
         {ImGuiCol_PopupBg, ui::kPanel},
+        {ImGuiCol_Border, ui::Fade(ui::kPaper, 0.14f)},
+        {ImGuiCol_Text, ui::kPaper},
+        {ImGuiCol_TextDisabled, ui::kDust},
+        {ImGuiCol_FrameBg, ui::Fade(ui::kInk, 0.7f)},
+        {ImGuiCol_FrameBgHovered, ui::Fade(ui::kBlood, 0.25f)},
+        {ImGuiCol_FrameBgActive, ui::Fade(ui::kBlood, 0.40f)},
+        {ImGuiCol_Button, ui::Fade(ui::kBlood, 0.8f)},
+        {ImGuiCol_ButtonHovered, ui::kBlood},
+        {ImGuiCol_ButtonActive, IM_COL32(170, 10, 10, 255)},
+        {ImGuiCol_Header, ui::Fade(ui::kBlood, 0.35f)},
+        {ImGuiCol_HeaderHovered, ui::Fade(ui::kBlood, 0.6f)},
+        {ImGuiCol_HeaderActive, ui::Fade(ui::kBlood, 0.85f)},
+        {ImGuiCol_CheckMark, ui::kWhite},
+        {ImGuiCol_SliderGrab, ui::kBlood},
+        {ImGuiCol_SliderGrabActive, ui::kWhite},
+        {ImGuiCol_Separator, ui::Fade(ui::kPaper, 0.14f)},
+        {ImGuiCol_ScrollbarBg, ui::Fade(ui::kWhite, 0.0f)},
+        {ImGuiCol_ScrollbarGrab, ui::Fade(ui::kBlood, 0.6f)},
+        {ImGuiCol_ScrollbarGrabHovered, ui::Fade(ui::kBlood, 0.8f)},
+        {ImGuiCol_ScrollbarGrabActive, ui::kBlood},
+        {ImGuiCol_TextSelectedBg, ui::Fade(ui::kBlood, 0.45f)},
     };
     for (const auto &[col, value] : colors)
     {
       ImGui::PushStyleColor(col, value);
     }
     g_theme_colors = IM_ARRAYSIZE(colors);
+    ImGui::PushFont(ui::Font(FontKind::kBody), ui::FontSize(FontKind::kBody));
   }
 
   void PopTheme()
   {
+    ImGui::PopFont();
     ImGui::PopStyleColor(g_theme_colors);
+    ImGui::PopStyleVar(10);
   }
 
+  // A group caption inside ImGui's flow (the lists' pages), as the rows' groups.
+  void FlowSection(const char *label)
   {
+    float s = ui::Scale();
+    ImGui::Dummy(ImVec2(0.0f, 4.0f * s));
     ImDrawList *dl = ImGui::GetWindowDrawList();
     ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImVec2 size = ui::SpacedSize(FontKind::kDisplaySmall, label, 0.3f);
     float right = pos.x + ImGui::GetContentRegionAvail().x;
+    ui::Spaced(dl, FontKind::kDisplaySmall, pos, ui::kEmber, label, 0.3f);
+    float ly = std::floor(pos.y + size.y * 0.55f);
+    ImU32 from = ui::Fade(ui::kEmber, 0.4f), to = ui::Fade(ui::kEmber, 0.0f);
+    dl->AddRectFilledMultiColor(ImVec2(pos.x + size.x + 16.0f * s, ly), ImVec2(right, ly + 1.0f * s), from, to, to,
+                                from);
+    ImGui::Dummy(ImVec2(0.0f, size.y + 2.0f * s));
   }
 
   void Hint(const char *text)
@@ -326,8 +871,38 @@ namespace
     ImGui::PopStyleColor();
   }
 
+// A row for a bool cvar (Off / On) and one for a number's slider; inside Menu, between BeginRows and EndRows.
+#define AO2_TOGGLE_ROW(cvar, label, help, enabled)                                                                     \
+  do                                                                                                                   \
+  {                                                                                                                    \
+    bool value_ = REXCVAR_GET(cvar);                                                                                   \
+    if (ToggleRow(#cvar, label, help, value_, &value_, enabled))                                                       \
+    {                                                                                                                  \
+      REXCVAR_SET(cvar, value_);                                                                                       \
+    }                                                                                                                  \
+  } while (0)
+#define AO2_SLIDER_ROW(cvar, label, help, lo, hi, format, step, shown, enabled)                                        \
+  do                                                                                                                   \
+  {                                                                                                                    \
+    using Value_ = std::decay_t<decltype(REXCVAR_GET(cvar))>;                                                          \
+    double value_ = double(REXCVAR_GET(cvar));                                                                         \
+    char text_[32];                                                                                                    \
+    std::snprintf(text_, sizeof(text_), format, value_ * (shown));                                                     \
+    if (SliderRow(#cvar, label, help, value_, lo, hi, text_, enabled))                                                 \
+    {                                                                                                                  \
+      REXCVAR_SET(cvar, Value_(std::round(value_ / (step)) * (step)));                                                 \
+    }                                                                                                                  \
+  } while (0)
+
+  // The menu: a full screen overlay in the game's own menus' look (the field kit above): a red stamp with the
+  // section's name at the top left, the sections under it, the section's rows in the middle, the selected row's
+  // help as a taped note at the right, the buttons' hints at the bottom right (the gamepad's only after the gamepad
+  // was used). The content slides in from the side it was picked on. Esc, F1 and Back play it out.
   struct Menu
   {
+    static constexpr float kOpenTime = 0.3f;
+    static constexpr float kCloseTime = 0.18f;
+
     std::vector<Chapter> chapters;
     bool scanned = false;
     std::string selected;
@@ -335,9 +910,36 @@ namespace
     std::vector<std::string> recent; // newest first
     char command[256] = {};
     int history_seen = 0;
+    bool console_focus = false;
     char coop_checkpoint[16] = {};
     double opened = -1.0;
     double closing = -1.0;
+
+    int tab = kTabDisplay; // kept between openings
+    int tab_dir = 1;
+    double tab_changed = 0.0;
+    bool fresh = true; // the section's first frame: its content starts over
+    float content_alpha = 1.0f;
+    double badges_time = 0.0;
+    int ach_got = 0, ach_total = 0;
+
+    // The rows: the selected one (the mouse over a row or the arrows pick it), the count drawn this frame and the
+    // last, what the keys asked of the selected row this frame.
+    int sel = 0;
+    int rows_seen = 0, rows_last = 0;
+    int step = 0;          // Left / Right: -1, +1
+    bool activate = false; // Enter / A
+    bool keys_moved = false; // the arrows moved the selection: scrolled into view
+    bool reset_now = false;  // Y: the section's settings back to the standard ones
+    bool can_reset = false;  // the section drawn has standard settings to go back to
+    bool pad_input = false;  // the gamepad was used last: its buttons in the hints
+    // The selected row's note.
+    const char *note_title = nullptr, *note_body = nullptr, *note_meta = nullptr;
+    const char *group_meta = nullptr; // what the current group's rows say of saving
+
+    // The rows being drawn (BeginRows .. EndRows).
+    float rx0 = 0.0f, rx1 = 0.0f, ry = 0.0f, ry_top = 0.0f, ra = 1.0f;
+    bool rlive = true;
 
     void Load(const std::string &id)
     {
@@ -373,6 +975,7 @@ namespace
       }
       if (!cp.parent_title.empty())
       {
+        return cp.id + "    " + cp.parent_title + L("  (in-between)", "  (промежуточный)");
       }
       return cp.id;
     }
@@ -388,67 +991,827 @@ namespace
       return hay.find(needle) != std::string::npos;
     }
 
+    void BeginClose()
     {
+      if (closing < 0.0)
       {
+        closing = ImGui::GetTime();
       }
-    {
-      }
-    {
-    {
-    {
-      ImDrawList *dl = ImGui::GetWindowDrawList();
-      }
-    }
     }
 
+    void SetTab(int to, double now)
     {
+      to = (to + kTabCount) % kTabCount;
+      if (to == tab)
+      {
+        return;
+      }
+      tab_dir = to > tab ? 1 : -1;
+      tab = to;
+      tab_changed = now;
+      fresh = true;
+      sel = 0;
+      rows_last = 0;
+    }
+
+    // Y on a page with standard settings: true once, for the page to put them back.
+    bool TakeReset()
+    {
+      can_reset = true;
+      bool r = reset_now;
+      reset_now = false;
+      return r;
+    }
+
+    // --- The settings sections' rows -------------------------------------------
+
+    static float RowHeight()
+    {
+      return 54.0f * ui::Scale();
+    }
+    // The value column at the right of the rows.
+    float ValueWidth() const
+    {
+      return std::min(300.0f * ui::Scale(), (rx1 - rx0) * 0.44f);
+    }
+
+    // A group's caption in ember capitals with a fading line; `meta`: what its rows say of saving (the note's foot).
+    void BeginRows(const char *label, const char *meta = nullptr)
+    {
+      float s = ui::Scale();
       ImDrawList *dl = ImGui::GetWindowDrawList();
+      if (ry > ry_top + 1.0f)
+      {
+        ry += 20.0f * s;
+      }
+      ImVec2 ts = ui::SpacedSize(FontKind::kDisplaySmall, label, 0.3f);
+      ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(rx0 + 6.0f * s, ry), ui::Fade(ui::kEmber, ra), label, 0.3f);
+      float ly = std::floor(ry + ts.y * 0.55f), lx = rx0 + 6.0f * s + ts.x + 16.0f * s;
+      if (lx < rx1)
+      {
+        ImU32 from = ui::Fade(ui::kEmber, 0.4f * ra), to = ui::Fade(ui::kEmber, 0.0f);
+        dl->AddRectFilledMultiColor(ImVec2(lx, ly), ImVec2(rx1, ly + 1.0f * s), from, to, to, from);
+      }
+      ry += ts.y + 8.0f * s;
+      group_meta = meta;
+    }
+
+    void EndRows()
+    {
+      ry += 2.0f * ui::Scale();
+    }
+
+    struct RowState
+    {
+      bool on;     // the selected row
+      float h;     // its highlight, eased
+      ImVec2 mn, mx;
+    };
+
+    // A row: the mouse over it selects it; the selected one has the red plate and the arrow, and its help goes to
+    // the note. Draws the label (dim when `enabled` is false).
+    RowState RowBase(const char *id, const char *label, const char *help, bool enabled = true)
+    {
+      float s = ui::Scale(), row_h = RowHeight();
+      ImDrawList *dl = ImGui::GetWindowDrawList();
+      ImGuiIO &io = ImGui::GetIO();
+      int index = rows_seen++;
+      ImVec2 mn(rx0, ry), mx(rx1, ry + row_h);
+      if (Hovering(mn, mx, rlive) &&
+          (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f || ImGui::IsMouseClicked(ImGuiMouseButton_Left)))
+      {
+        sel = index;
+      }
+      bool on = index == sel;
+      if (on)
+      {
+        note_title = label;
+        note_body = help;
+        note_meta = group_meta;
+        if (keys_moved)
         {
+          keys_moved = false;
+          float wy0 = ImGui::GetWindowPos().y, wy1 = wy0 + ImGui::GetWindowHeight();
+          if (mn.y < wy0 + 8.0f * s || mx.y > wy1 - 8.0f * s)
+          {
+            ImGui::SetScrollFromPosY((mn.y + mx.y) * 0.5f - wy0, 0.5f);
+          }
         }
-      {
-      ImDrawList *dl = ImGui::GetWindowDrawList();
-      {
       }
+      float h = Eased(id, on, 22.0f);
+      float cy = (mn.y + mx.y) * 0.5f;
+      if (h > 0.01f)
       {
+        SkewQuad(dl, ImVec2(mn.x + 8.0f * s, mn.y + 3.0f * s), ImVec2(mx.x, mx.y - 3.0f * s),
+                 ui::Fade(ui::kBlood, 0.85f * h * ra), ui::Fade(ui::kBlood, 0.35f * h * ra));
+        float nudge = 3.0f * s * (0.5f + 0.5f * std::sin(float(ImGui::GetTime()) * 7.0f));
+        Chevron(dl, ImVec2(mn.x + 18.0f * s + nudge, cy), 7.0f * s, ui::Fade(ui::kWhite, h * ra), 2.6f * s);
       }
+      float dim = enabled ? 1.0f : 0.38f;
+      float label_x1 = rx1 - 16.0f * s - ValueWidth() - 12.0f * s;
+      ImVec2 ts = ui::TextSize(FontKind::kDisplay, label);
+      dl->PushClipRect(ImVec2(mn.x, mn.y), ImVec2(label_x1, mx.y), true);
+      ui::Text(dl, FontKind::kDisplay, ImVec2(mn.x + 36.0f * s, cy - ts.y * 0.5f),
+               ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, h), (0.82f + 0.18f * h) * dim * ra), label);
+      dl->PopClipRect();
+      return {on, h, mn, mx};
+    }
+
+    // An invisible button over the row; true when clicked (and `live`).
+    bool RowButton(const char *id, const RowState &r, bool live)
+    {
+      ImGui::PushID(id);
+      ImGui::SetCursorScreenPos(r.mn);
+      bool press = ImGui::InvisibleButton("##row", ImVec2(r.mx.x - r.mn.x, r.mx.y - r.mn.y)) && live;
+      bool hovered = live && ImGui::IsItemHovered();
+      ImGui::PopID();
+      if (hovered)
       {
-    {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
       }
+      return press;
+    }
+
+    // A choice as the game's: "< VALUE >". A click on the left arrow's side steps back, elsewhere on the row forward;
+    // Left / Right and Enter on the selected row. The one picked, -1: none.
+    int ChoiceRow(const char *id, const char *label, const char *help, std::initializer_list<const char *> choices,
+                  int chosen, bool enabled = true)
     {
+      RowState r = RowBase(id, label, help, enabled);
+      float s = ui::Scale(), row_h = RowHeight();
       ImDrawList *dl = ImGui::GetWindowDrawList();
+      std::vector<const char *> names(choices);
+      int n = int(names.size());
+      float vw = ValueWidth(), vx1 = rx1 - 16.0f * s, vx0 = vx1 - vw, cy = ry + row_h * 0.5f;
+      bool live = rlive && enabled;
+      int dir = 0;
+      if (RowButton(id, r, live))
+      {
+        dir = ImGui::GetIO().MousePos.x < vx0 + vw * 0.3f ? -1 : 1;
+      }
+      if (r.on && live)
+      {
+        dir = step ? step : (activate ? 1 : dir);
+      }
+      int picked = -1;
+      if (dir && n > 0)
+      {
+        picked = chosen < 0 ? (dir > 0 ? 0 : n - 1) : (chosen + dir + n) % n;
+      }
+      float tri = 11.0f * s, dim = enabled ? 1.0f : 0.38f;
+      ImU32 tc = ui::Fade(ui::kPaper, (0.35f + 0.65f * r.h) * dim * ra);
+      Tri(dl, ImVec2(vx0 + tri * 0.5f, cy), -1.0f, tri, tc);
+      Tri(dl, ImVec2(vx1 - tri * 0.5f, cy), 1.0f, tri, tc);
+      std::string value = Upper(chosen >= 0 && chosen < n ? names[chosen] : "-");
+      ImVec2 ts = ui::SpacedSize(FontKind::kDisplay, value.c_str(), 0.06f);
+      dl->PushClipRect(ImVec2(vx0 + tri * 1.5f, r.mn.y), ImVec2(vx1 - tri * 1.5f, r.mx.y), true);
+      ui::Spaced(dl, FontKind::kDisplay, ImVec2(std::max(vx0 + tri * 1.5f, (vx0 + vx1 - ts.x) * 0.5f), cy - ts.y * 0.5f),
+                 ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, r.h), dim * ra), value.c_str(), 0.06f);
+      dl->PopClipRect();
+      ry += row_h;
+      return picked;
+    }
+
+    // Off / On; true when switched (`out` has the new state).
+    bool ToggleRow(const char *id, const char *label, const char *help, bool value, bool *out, bool enabled = true)
     {
+      int clicked = ChoiceRow(id, label, help, {L("Off", "Выкл"), L("On", "Вкл")}, value ? 1 : 0, enabled);
+      if (clicked < 0 || (clicked == 1) == value)
+      {
+        return false;
+      }
+      *out = clicked == 1;
+      return true;
+    }
+
+    // A step of about a twentieth of [lo, hi], rounded to 1, 2 or 5 times a power of ten.
+    static double NiceStep(double lo, double hi)
+    {
+      double raw = (hi - lo) / 20.0;
+      double p = std::pow(10.0, std::floor(std::log10(raw)));
+      double m = raw / p;
+      return (m <= 1.0 ? 1.0 : m <= 2.0 ? 2.0 : m <= 5.0 ? 5.0 : 10.0) * p;
+    }
+
+    // The game's meter and the value's `text` at the right; dragged, clicked, or Left / Right on the selected row.
+    // True when moved.
+    bool SliderRow(const char *id, const char *label, const char *help, double &value, double lo, double hi,
+                   const char *text, bool enabled = true)
+    {
+      RowState r = RowBase(id, label, help, enabled);
+      float s = ui::Scale(), row_h = RowHeight();
       ImDrawList *dl = ImGui::GetWindowDrawList();
+      float vw = ValueWidth(), vx1 = rx1 - 16.0f * s, vx0 = vx1 - vw, cy = ry + row_h * 0.5f;
+      float num_w = 84.0f * s, mx0 = vx0, mx1 = vx1 - num_w - 12.0f * s;
+      bool live = rlive && enabled;
+      ImGui::PushID(id);
+      ImGui::SetCursorScreenPos(ImVec2(mx0 - 6.0f * s, r.mn.y));
+      ImGui::InvisibleButton("##meter", ImVec2(mx1 - mx0 + 12.0f * s, row_h));
+      bool active = live && ImGui::IsItemActive();
+      bool hovered = live && ImGui::IsItemHovered();
+      ImGui::PopID();
+      if (hovered || active)
+      {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+      }
+      bool changed = false;
+      if (active)
+      {
+        double t = std::clamp(double(ImGui::GetIO().MousePos.x - mx0) / double(mx1 - mx0), 0.0, 1.0);
+        double v = lo + (hi - lo) * t;
+        if (v != value)
+        {
+          value = v;
+          changed = true;
+        }
+      }
+      if (r.on && live && step)
+      {
+        double k = NiceStep(lo, hi);
+        double v = std::clamp((std::round(value / k) + double(step)) * k, lo, hi);
+        if (v != value)
+        {
+          value = v;
+          changed = true;
+        }
+      }
+      float dim = enabled ? 1.0f : 0.38f;
+      float t = float(std::clamp((value - lo) / (hi - lo), 0.0, 1.0));
+      float bh = 11.0f * s;
+      ImU32 on = ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, r.h), dim * ra);
+      ImU32 off = r.h > 0.5f ? ui::Fade(IM_COL32(0, 0, 0, 255), 0.4f * ra) : ui::Fade(ui::kPaper, 0.3f * dim * ra);
+      Meter(dl, ImVec2(mx0, cy - bh), ImVec2(mx1, cy + bh), t, on, off, on);
+      ImVec2 ts = ui::TextSize(FontKind::kDisplay, text);
+      ui::Text(dl, FontKind::kDisplay, ImVec2(vx1 - ts.x, cy - ts.y * 0.5f),
+               ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, r.h), (0.82f + 0.18f * r.h) * dim * ra), text);
+      ry += row_h;
+      return changed;
     }
+
+    // A figure the game thread read, at the right.
+    void ValueRow(const char *id, const char *label, const std::string &value)
     {
+      RowState r = RowBase(id, label, nullptr);
+      float s = ui::Scale(), row_h = RowHeight();
+      ImVec2 ts = ui::TextSize(FontKind::kDisplay, value.c_str());
+      ui::Text(ImGui::GetWindowDrawList(), FontKind::kDisplay,
+               ImVec2(rx1 - 16.0f * s - ts.x, ry + (row_h - ts.y) * 0.5f),
+               ui::Fade(ui::Mix(ui::kEmber, ui::kWhite, r.h), ra), value.c_str());
+      ry += row_h;
     }
+
+    // A row that does something: `action` in capitals with an arrow at the right. True when clicked, or Enter /
+    // Right on the selected row.
+    bool ActionRow(const char *id, const char *label, const char *help, const char *action, bool enabled = true)
     {
+      RowState r = RowBase(id, label, help, enabled);
+      float s = ui::Scale(), row_h = RowHeight();
+      ImDrawList *dl = ImGui::GetWindowDrawList();
+      bool live = rlive && enabled;
+      bool go = RowButton(id, r, live) || (r.on && live && (activate || step > 0));
+      std::string text = Upper(action) + "  \xE2\x80\xBA"; // ›
+      ImVec2 ts = ui::SpacedSize(FontKind::kDisplay, text.c_str(), 0.06f);
+      float x = rx1 - 16.0f * s - ts.x, cy = ry + row_h * 0.5f, dim = enabled ? 1.0f : 0.38f;
+      ui::Spaced(dl, FontKind::kDisplay, ImVec2(x, cy - ts.y * 0.5f),
+                 ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, r.h), dim * ra), text.c_str(), 0.06f);
+      if (r.h > 0.01f && enabled)
+      {
+        dl->AddRectFilled(ImVec2(x, cy + ts.y * 0.5f + 1.0f * s), ImVec2(x + ts.x, cy + ts.y * 0.5f + 3.0f * s),
+                          ui::Fade(ui::kWhite, r.h * ra));
+      }
+      ry += row_h;
+      return go;
     }
+
+    // A line of small print under the rows.
+    void Note(const char *text)
+    {
+      float s = ui::Scale();
+      ry = Wrapped(ImGui::GetWindowDrawList(), FontKind::kSmall, ImVec2(rx0 + 36.0f * s, ry + 10.0f * s),
+                   rx1 - rx0 - 52.0f * s, ui::Fade(ui::kDust, ra), text) +
+           12.0f * s;
+    }
+
+    void StartRows(ImVec2 o, float w, float a, bool live)
+    {
+      rx0 = o.x;
+      rx1 = o.x + w;
+      ry = ry_top = o.y;
+      ra = a;
+      rlive = live;
+      group_meta = nullptr;
+    }
+
+    // A scrolling child window over [mn, mx] (ImGui keeps where it was);
+    // `draw(origin, width)` draws from its top and returns the y under what
+    // it drew. What is scrolled past fades out.
+    template <typename Draw>
+    void Scrolling(const char *id, ImVec2 mn, ImVec2 mx, Draw draw)
+    {
+      float s = ui::Scale();
+      ImGui::SetCursorScreenPos(mn);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+      ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 5.0f * s);
+      ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.0f);
+      ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ui::Fade(ui::kWhite, 0.0f));
+      ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ui::Fade(ui::kBlood, 0.6f));
+      ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ui::Fade(ui::kBlood, 0.8f));
+      ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ui::kBlood);
+      if (ImGui::BeginChild(id, ImVec2(mx.x - mn.x, mx.y - mn.y), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground))
+      {
+        ImVec2 o = ImGui::GetCursorScreenPos();
+        float w = ImGui::GetContentRegionAvail().x - 14.0f * s;
+        float bottom = draw(o, w);
+        ImGui::SetCursorScreenPos(ImVec2(o.x, bottom));
+        ImGui::Dummy(ImVec2(1.0f, 4.0f * s));
+        const float fade = 28.0f * s;
         ImDrawList *dl = ImGui::GetWindowDrawList();
+        float wx0 = ImGui::GetWindowPos().x - 20.0f * s, wx1 = ImGui::GetWindowPos().x + w + 20.0f * s,
+              wy0 = ImGui::GetWindowPos().y, wy1 = wy0 + ImGui::GetWindowHeight();
+        float above = ui::Clamp01(ImGui::GetScrollY() / fade),
+              below = ui::Clamp01((ImGui::GetScrollMaxY() - ImGui::GetScrollY()) / fade);
+        ImU32 clear = ui::Fade(ui::kInk, 0.0f);
+        if (above > 0.0f)
         {
+          ImU32 top = ui::Fade(ui::kInk, 0.92f * content_alpha * above);
+          dl->AddRectFilledMultiColor(ImVec2(wx0, wy0), ImVec2(wx1, wy0 + fade), top, top, clear, clear);
         }
+        if (below > 0.0f)
+        {
+          ImU32 low = ui::Fade(ui::kInk, 0.92f * content_alpha * below);
+          dl->AddRectFilledMultiColor(ImVec2(wx0, wy1 - fade), ImVec2(wx1, wy1), clear, clear, low, low);
         }
-      }
       }
       ImGui::EndChild();
+      ImGui::PopStyleColor(4);
+      ImGui::PopStyleVar(3);
+    }
 
+    // A child window over [mn, mx] for ImGui's own widgets in the theme's colours.
+    template <typename Draw>
+    void Themed(const char *id, ImVec2 mn, ImVec2 mx, float a, Draw draw)
     {
+      ImGui::SetCursorScreenPos(mn);
+      PushTheme(a);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+      bool shown = ImGui::BeginChild(id, ImVec2(mx.x - mn.x, mx.y - mn.y), ImGuiChildFlags_None,
+                                     ImGuiWindowFlags_NoBackground);
+      ImGui::PopStyleVar();
+      if (shown)
+      {
+        draw();
+      }
+      ImGui::EndChild();
+      PopTheme();
+    }
+
+    // --- Display: the frame rate, the picture's resolution, the decoupled simulation.
+    float DrawDisplay(ImVec2 o, float w, float a, bool live)
+    {
+      StartRows(o, w, a, live);
+      const char *saved = L("SAVED  ·  GRAPHICS.TOML", "СОХРАНЯЕТСЯ  ·  GRAPHICS.TOML");
+      BeginRows(L("FRAME RATE", "ЧАСТОТА КАДРОВ"), saved);
       {
         int mode = ao2::perf::GetMode();
-      bool decouple = REXCVAR_GET(ao2_decouple);
-    {
+        std::string key = REXCVAR_GET(ao2_fps_overlay_key);
+        std::string help = std::string(L("Shows the frame rate in the corner; Detailed adds frame times, GPU, CPU and "
+                                         "memory. The key: ",
+                                         "Показывает частоту кадров в углу; «Подробно» добавляет время кадра, GPU, CPU "
+                                         "и память. Клавиша: ")) +
+                           (key.empty() ? "-" : key);
+        static std::string kept;
+        kept = help;
+        int clicked = ChoiceRow("fps_counter", L("FPS counter", "Счётчик FPS"), kept.c_str(),
+                                {L("Off", "Выкл"), "FPS", L("Detailed", "Подробно")}, mode);
+        if (clicked >= 0 && clicked != mode)
         {
-    }
-      {
+          ao2::perf::SetMode(clicked);
+        }
+      }
+      AO2_TOGGLE_ROW(ao2_fps_unlock, L("Unlocked frame rate", "Без ограничения 30 FPS"),
+                     L("The game runs faster than the console's 30 frames a second, up to the limit below.",
+                       "Игра идёт быстрее консольных 30 кадров в секунду, до предела ниже."),
+                     true);
+      AO2_SLIDER_ROW(ao2_fps_target, L("FPS limit", "Предел FPS"), L("The maximum frame rate.", "Наибольшая частота кадров."),
+                     30.0, 360.0, "%.0f", 1.0, 1.0, REXCVAR_GET(ao2_fps_unlock));
+      AO2_TOGGLE_ROW(ao2_vsync, L("Vertical sync", "Вертикальная синхронизация"),
+                     L("Frames are shown on the display's refresh: no tearing, a little more latency.",
+                       "Кадры выводятся по обновлению экрана: без разрывов, но чуть больше задержка."),
+                     true);
+      EndRows();
+
+      BeginRows(L("RESOLUTION", "РАЗРЕШЕНИЕ"), saved);
+      AO2_SLIDER_ROW(ao2_native_gpu_resolution_scale, L("Render scale", "Масштаб разрешения"),
+                     L("Renders the game's 1280x720 picture this many times larger. Costs GPU time.",
+                       "Картинка игры 1280x720 рендерится во столько раз крупнее. Нагружает видеокарту."),
+                     1.0, 4.0, "x%.2f", 0.25, 1.0, true);
+      EndRows();
+      SaveGraphicsWhenChanged();
+
+      bool decouple = REXCVAR_GET(ao2_decouple);
+      BeginRows(L("SMOOTHNESS", "ПЛАВНОСТЬ"),
+                L("UNTIL THE GAME IS CLOSED  ·  LASTING: THE LAUNCHER", "ДО ЗАКРЫТИЯ ИГРЫ  ·  НАДОЛГО: В ЛАУНЧЕРЕ"));
+      AO2_TOGGLE_ROW(ao2_decouple, L("Render apart from the simulation", "Рендер отдельно от симуляции"),
+                     L("The game's simulation runs at its own rate, the picture at the frame rate.",
+                       "Симуляция игры идёт со своей частотой, а картинка - с частотой кадров."),
+                     true);
+      AO2_SLIDER_ROW(ao2_sim_hz, L("Simulation rate", "Частота симуляции"),
+                     L("Simulation steps per second.", "Шагов симуляции в секунду."), 20.0, 240.0,
+                     L("%.0f Hz", "%.0f Гц"), 1.0, 1.0, decouple);
+      AO2_TOGGLE_ROW(ao2_interp_camera, L("Camera between steps", "Камера между шагами"),
+                     L("The camera moves every frame, between the simulation's steps.",
+                       "Камера движется каждый кадр, между шагами симуляции."),
+                     decouple);
+      AO2_TOGGLE_ROW(ao2_interp_objects, L("Objects and poses between steps", "Объекты и позы между шагами"),
+                     L("Characters and objects move every frame too.", "Персонажи и объекты тоже движутся каждый кадр."),
+                     decouple);
+      AO2_TOGGLE_ROW(ao2_predict_camera, L("Mouse turn prediction", "Предсказание поворота мыши"),
+                     L("The mouse turns the picture at once, ahead of the simulation.",
+                       "Мышь поворачивает картинку сразу, не дожидаясь симуляции."),
+                     decouple);
+      AO2_TOGGLE_ROW(ao2_decouple_world_time, L("The frame's world time", "Время мира кадра"),
+                     L("Effects and materials are timed by the frame, not by the simulation's step.",
+                       "Эффекты и материалы идут по времени кадра, а не шага симуляции."),
+                     decouple);
+      EndRows();
+      return ry;
     }
 
+    // --- Graphics: the picture and the game's effects.
+    float DrawGraphics(ImVec2 o, float w, float a, bool live)
     {
+      StartRows(o, w, a, live);
+      if (TakeReset())
+      {
+        REXCVAR_SET(ao2_anisotropy, 0);
+        REXCVAR_SET(ao2_sharpen, 0.0);
+        REXCVAR_SET(ao2_brightness, 1.0);
+        REXCVAR_SET(ao2_contrast, 1.0);
+        REXCVAR_SET(ao2_saturation, 1.0);
+        REXCVAR_SET(ao2_antialiasing, 1);
+        REXCVAR_SET(ao2_ambient_occlusion, 0);
+        REXCVAR_SET(ao2_depth_of_field, true);
+        REXCVAR_SET(ao2_motion_blur, 1.0);
+        REXCVAR_SET(ao2_fov, 70.0);
+      }
+      const char *saved = L("SAVED  ·  GRAPHICS.TOML", "СОХРАНЯЕТСЯ  ·  GRAPHICS.TOML");
+      BeginRows(L("PICTURE", "КАРТИНКА"), saved);
+      {
+        static const int kAniso[] = {0, 2, 4, 8, 16};
+        int now = REXCVAR_GET(ao2_anisotropy), chosen = 0;
+        for (int i = 0; i < 5; ++i)
+        {
+          chosen = now >= kAniso[i] ? i : chosen;
+        }
+        int clicked = ChoiceRow("ao2_anisotropy", L("Anisotropic filtering", "Анизотропная фильтрация"),
+                                L("Textures stay sharp at a glancing angle (floors, walls far away). Costs little.",
+                                  "Текстуры остаются чёткими под острым углом (пол, дальние стены). Почти бесплатно."),
+                                {L("Game", "Игра"), "x2", "x4", "x8", "x16"}, chosen);
+        if (clicked >= 0 && clicked != chosen)
+        {
+          REXCVAR_SET(ao2_anisotropy, kAniso[clicked]);
+        }
+      }
+      AO2_SLIDER_ROW(ao2_sharpen, L("Sharpening", "Резкость"),
+                     L("Contrast-adaptive sharpening of the picture (0 = off).",
+                       "Адаптивное повышение резкости картинки (0 - выкл)."),
+                     0.0, 1.0, "%.0f%%", 0.05, 100.0, true);
+      AO2_SLIDER_ROW(ao2_brightness, L("Brightness", "Яркость"),
+                     L("1 is the game's picture; higher lifts the shadows.",
+                       "1 - как в игре; больше - светлее тени."),
+                     0.5, 2.0, "%.2f", 0.05, 1.0, true);
+      AO2_SLIDER_ROW(ao2_contrast, L("Contrast", "Контраст"), L("1 is the game's picture.", "1 - как в игре."), 0.5,
+                     1.5, "%.2f", 0.05, 1.0, true);
+      AO2_SLIDER_ROW(ao2_saturation, L("Colour saturation", "Насыщенность"),
+                     L("0 is black and white, 1 the game's colours.", "0 - чёрно-белая, 1 - цвета игры."), 0.0, 2.0,
+                     "%.2f", 0.05, 1.0, true);
+      EndRows();
+
+      BeginRows(L("EFFECTS", "ЭФФЕКТЫ"), saved);
+      {
+        int now = std::clamp(int(REXCVAR_GET(ao2_antialiasing)), 0, 2);
+        int clicked = ChoiceRow("ao2_antialiasing", L("Anti-aliasing", "Сглаживание"),
+                                L("Smooths the stepped edges. Game: the game's own edge blur; FXAA: the port's, "
+                                  "sharper and over the whole scene (not the HUD). Render scale above 1 smooths too.",
+                                  "Сглаживает «лесенку» на краях. Игра: собственное размытие краёв игры; FXAA: "
+                                  "сглаживание порта, чётче и по всей сцене (не по HUD). Масштаб разрешения выше 1 "
+                                  "тоже сглаживает."),
+                                {L("Off", "Выкл"), L("Game", "Игра"), "FXAA"}, now);
+        if (clicked >= 0 && clicked != now)
+        {
+          REXCVAR_SET(ao2_antialiasing, clicked);
+        }
+      }
+      {
+        int now = std::clamp(int(REXCVAR_GET(ao2_ambient_occlusion)), 0, 2);
+        int clicked = ChoiceRow("ao2_ambient_occlusion", L("Ambient occlusion", "Затенение (AO)"),
+                                L("Soft shadows in corners, creases and under objects (the port's, screen-space; "
+                                  "the console game has none). Costs some GPU time.",
+                                  "Мягкие тени в углах, складках и под предметами (своё у порта, экранное; на "
+                                  "консоли его нет). Немного нагружает видеокарту."),
+                                {L("Off", "Выкл"), L("Normal", "Обычное"), L("Strong", "Сильное")}, now);
+        if (clicked >= 0 && clicked != now)
+        {
+          REXCVAR_SET(ao2_ambient_occlusion, clicked);
+        }
+      }
+      AO2_TOGGLE_ROW(ao2_depth_of_field, L("Depth of field", "Глубина резкости"),
+                     L("The game's blur in front of and behind what is in focus: when aiming and in the scenes.",
+                       "Размытие игры перед фокусом и за ним: при прицеливании и в роликах."),
+                     true);
+      AO2_SLIDER_ROW(ao2_motion_blur, L("Motion blur", "Размытие в движении"),
+                     L("The game's blur of fast camera turns and moves. 100% is the game's, 0 is off.",
+                       "Размытие игры при быстрых поворотах и движении камеры. 100% - как в игре, 0 - выкл."),
+                     0.0, 2.0, "%.0f%%", 0.05, 100.0, true);
+      AO2_SLIDER_ROW(ao2_fov, L("Field of view", "Поле зрения (FOV)"),
+                     L("The camera's horizontal angle on foot, 70 is the game's. Aiming widens alike; the scenes "
+                       "keep theirs.",
+                       "Горизонтальный угол камеры пешком, 70 - как в игре. Прицел расширяется так же; ролики не "
+                       "меняются."),
+                     50.0, 120.0, "%.0f", 1.0, 1.0, true);
+      EndRows();
+      SaveGraphicsWhenChanged();
+      return ry;
+    }
+
+    // settings\graphics.toml: the picture settings, written when one of them
+    // changes (read at start with the other settings files, utils.h).
+    void SaveGraphicsWhenChanged()
+    {
+      char text[1024];
+      std::snprintf(text, sizeof(text),
+                    "# Written by the game's F1 menu (Graphics).\n"
+                    "ao2_native_gpu_resolution_scale = %.2f\nao2_aspect_ratio = \"%s\"\nao2_fps_unlock = %s\n"
+                    "ao2_fps_target = %d\nao2_fps_overlay = %d\n"
+                    "ao2_vsync = %s\nao2_anisotropy = %d\nao2_sharpen = %.2f\nao2_brightness = %.2f\n"
+                    "ao2_contrast = %.2f\nao2_saturation = %.2f\nao2_antialiasing = %d\n"
+                    "ao2_ambient_occlusion = %d\nao2_depth_of_field = %s\nao2_motion_blur = %.2f\nao2_fov = %.0f\n",
+                    double(REXCVAR_GET(ao2_native_gpu_resolution_scale)),
+                    std::string(REXCVAR_GET(ao2_aspect_ratio)).c_str(), REXCVAR_GET(ao2_fps_unlock) ? "true" : "false",
+                    int(REXCVAR_GET(ao2_fps_target)), int(REXCVAR_GET(ao2_fps_overlay)),
+                    REXCVAR_GET(ao2_vsync) ? "true" : "false", int(REXCVAR_GET(ao2_anisotropy)),
+                    double(REXCVAR_GET(ao2_sharpen)), double(REXCVAR_GET(ao2_brightness)),
+                    double(REXCVAR_GET(ao2_contrast)), double(REXCVAR_GET(ao2_saturation)),
+                    int(REXCVAR_GET(ao2_antialiasing)), int(REXCVAR_GET(ao2_ambient_occlusion)),
+                    REXCVAR_GET(ao2_depth_of_field) ? "true" : "false", double(REXCVAR_GET(ao2_motion_blur)),
+                    double(REXCVAR_GET(ao2_fov)));
+      static std::string written;
+      if (written.empty())
+      {
+        written = text; // the values the game started with: nothing to write
+        return;
+      }
+      if (written == text)
+      {
+        return;
+      }
+      written = text;
+      std::error_code ec;
+      std::filesystem::path dir = utils::SettingsDir();
+      std::filesystem::create_directories(dir, ec);
+      if (FILE *f = _wfopen((dir / "graphics.toml").c_str(), L"wb"))
+      {
+        std::fputs(text, f);
+        std::fclose(f);
+      }
+    }
+
+    // --- Sound: the game's output (audio_settings.cpp).
+    float DrawSound(ImVec2 o, float w, float a, bool live)
+    {
+      StartRows(o, w, a, live);
+      if (TakeReset())
+      {
+        REXCVAR_SET(ao2_volume, 1.0);
+        REXCVAR_SET(ao2_audio_mute, false);
+        REXCVAR_SET(ao2_volume_speech, 1.0);
+        REXCVAR_SET(ao2_volume_effects, 1.0);
+        REXCVAR_SET(ao2_volume_music, 1.0);
+      }
+      bool muted = REXCVAR_GET(ao2_audio_mute);
+      const char *saved = L("SAVED  ·  AUDIO.TOML", "СОХРАНЯЕТСЯ  ·  AUDIO.TOML");
+      BeginRows(L("VOLUME", "ГРОМКОСТЬ"), saved);
+      AO2_SLIDER_ROW(ao2_volume, L("Volume", "Громкость"),
+                     L("The game's whole sound. Above 100% loud peaks are cut.",
+                       "Весь звук игры. Выше 100% громкие пики срезаются."),
+                     0.0, 1.5, "%.0f%%", 0.01, 100.0, !muted);
+      AO2_TOGGLE_ROW(ao2_audio_mute, L("Mute", "Без звука"), L("No sound at all.", "Звук полностью выключен."), true);
+      AO2_TOGGLE_ROW(ao2_audio_background_mute, L("Mute in the background", "Без звука в фоне"),
+                     L("The sound fades out while the game's window is not in focus (Alt+Tab).",
+                       "Звук затихает, пока окно игры не в фокусе (Alt+Tab)."),
+                     !muted);
+      EndRows();
+
+      BeginRows(L("CHANNELS", "КАНАЛЫ"), saved);
+      AO2_SLIDER_ROW(ao2_volume_speech, L("Speech", "Речь"),
+                     L("Dialogue, the scenes' lines and the radio.", "Диалоги, реплики в сценах и рация."), 0.0, 1.0,
+                     "%.0f%%", 0.01, 100.0, !muted);
+      AO2_SLIDER_ROW(ao2_volume_effects, L("Sound effects", "Звуковые эффекты"),
+                     L("Shots, explosions, steps, the world and the menus' sounds.",
+                       "Выстрелы, взрывы, шаги, окружение и звуки меню."),
+                     0.0, 1.0, "%.0f%%", 0.01, 100.0, !muted);
+      AO2_SLIDER_ROW(ao2_volume_music, L("Music", "Музыка"),
+                     L("The score and the stingers.", "Саундтрек и музыкальные акценты."), 0.0, 1.0, "%.0f%%", 0.01,
+                     100.0, !muted);
+      EndRows();
+      SaveSoundWhenChanged();
+      Note(L("A few of the partner's and the enemies' calls go past the speech slider, only the volume moves them.",
+             "Часть реплик напарника и врагов идёт мимо ползунка речи: их меняет только общая громкость."));
+      return ry;
+    }
+
+    // settings\audio.toml: as graphics.toml.
+    void SaveSoundWhenChanged()
+    {
+      char text[512];
+      std::snprintf(text, sizeof(text),
+                    "# Written by the game's F1 menu (Sound).\n"
+                    "ao2_volume = %.2f\nao2_audio_mute = %s\nao2_audio_background_mute = %s\n"
+                    "ao2_volume_speech = %.2f\nao2_volume_effects = %.2f\nao2_volume_music = %.2f\n"
+                    "ao2_subtitles_scale = %.2f\n",
+                    double(REXCVAR_GET(ao2_volume)), REXCVAR_GET(ao2_audio_mute) ? "true" : "false",
+                    REXCVAR_GET(ao2_audio_background_mute) ? "true" : "false", double(REXCVAR_GET(ao2_volume_speech)),
+                    double(REXCVAR_GET(ao2_volume_effects)), double(REXCVAR_GET(ao2_volume_music)),
+                    double(REXCVAR_GET(ao2_subtitles_scale)));
+      static std::string written;
+      if (written.empty())
+      {
+        written = text;
+        return;
+      }
+      if (written == text)
+      {
+        return;
+      }
+      written = text;
+      std::error_code ec;
+      std::filesystem::path dir = utils::SettingsDir();
+      std::filesystem::create_directories(dir, ec);
+      if (FILE *f = _wfopen((dir / "audio.toml").c_str(), L"wb"))
+      {
+        std::fputs(text, f);
+        std::fclose(f);
+      }
+    }
+
+    // --- Controls: the mouse and the camera.
+    float DrawControls(ImVec2 o, float w, float a, bool live)
+    {
+      StartRows(o, w, a, live);
+      if (TakeReset())
+      {
+        REXCVAR_SET(ao2_mouse_sensitivity, 2.0);
+        REXCVAR_SET(ao2_mouse_zoom_sensitivity, 1.0);
+        REXCVAR_SET(ao2_mouse_stick_sensitivity, 1.0);
+        REXCVAR_SET(ao2_mouse_invert_y, false);
+        REXCVAR_SET(ao2_mouse_dash_smooth, true);
+        REXCVAR_SET(ao2_aim_toggle, false);
+        REXCVAR_SET(ao2_camera_shake, 0.5);
+      }
+      BeginRows(L("MOUSE", "МЫШЬ"));
+      AO2_SLIDER_ROW(ao2_mouse_sensitivity, L("Sensitivity", "Чувствительность"),
+                     L("How fast the mouse turns the camera.", "Как быстро мышь поворачивает камеру."), 0.1, 10.0, "%.2f",
+                     0.01, 1.0, true);
+      AO2_SLIDER_ROW(ao2_mouse_zoom_sensitivity, L("Zoomed sensitivity", "Чувствительность в прицеле"),
+                     L("Mouse speed while aiming, relative to the normal speed.",
+                       "Скорость мыши при прицеливании относительно обычной."),
+                     0.1, 3.0, "%.2f", 0.01, 1.0, true);
+      AO2_SLIDER_ROW(ao2_mouse_stick_sensitivity, L("Mouse in vehicles and turrets", "Мышь в технике и турелях"),
+                     L("Mouse speed where it acts as the right stick.", "Скорость мыши там, где она работает как правый стик."),
+                     0.25, 3.0, "%.2f", 0.01, 1.0, true);
+      AO2_TOGGLE_ROW(ao2_mouse_invert_y, L("Invert Y axis", "Инверсия оси Y"),
+                     L("Moving the mouse up looks down.", "Мышь вверх - взгляд вниз."), true);
+      AO2_TOGGLE_ROW(ao2_mouse_dash_smooth, L("Smooth camera on the run", "Плавная камера на бегу"),
+                     L("The camera turns smoothly while sprinting.", "Камера поворачивается плавно во время бега."), true);
+      AO2_TOGGLE_ROW(ao2_aim_toggle, L("Toggle aim", "Прицел переключателем"),
+                     L("Press the aim button once to start aiming and again to stop.",
+                       "Одно нажатие кнопки прицела включает прицеливание, второе выключает."),
+                     true);
+      EndRows();
+
+      BeginRows(L("CAMERA", "КАМЕРА"));
+      AO2_SLIDER_ROW(ao2_camera_shake, L("Camera shake", "Тряска экрана"),
+                     L("1 is the game's own shake, 0 turns it off. Always 0.5 in online co-op.",
+                       "1 - как в игре, 0 - без тряски. В онлайн-коопе всегда 0.5."),
+                     0.0, 1.0, "%.2f", 0.01, 1.0, true);
+      EndRows();
+
+      return ry;
+    }
+
+    // --- Game: cutscenes, subtitles, the achievement notice.
+    float DrawGame(ImVec2 o, float w, float a, bool live)
+    {
+      StartRows(o, w, a, live);
       bool skip = REXCVAR_GET(ao2_skip_cutscenes);
-        }
+      const char *until = L("UNTIL THE GAME IS CLOSED", "ДО ЗАКРЫТИЯ ИГРЫ");
+      BeginRows(L("CUTSCENES", "РОЛИКИ"), until);
+      AO2_TOGGLE_ROW(ao2_skip_cutscenes, L("Enter / Space skip a cutscene", "Enter / Пробел пропускают ролик"),
+                     L("Enter or Space skips the playing cutscene or movie.",
+                       "Enter или Пробел пропускают идущий ролик."),
+                     true);
+      AO2_TOGGLE_ROW(ao2_skip_unskippable, L("...also the unskippable ones", "...и те, что игра пропускать не даёт"),
+                     L("The cutscenes the game itself does not let you skip.",
+                       "Ролики, которые сама игра пропускать не разрешает."),
+                     skip);
+      AO2_TOGGLE_ROW(ao2_auto_skip_cutscenes, L("Skip every cutscene at once", "Пропускать все ролики сразу"),
+                     L("Every cutscene is skipped without a key.", "Каждый ролик пропускается без клавиши."), true);
+      EndRows();
+
+      bool subs = REXCVAR_GET(ao2_subtitles);
+      BeginRows(L("SUBTITLES", "СУБТИТРЫ"));
+      AO2_TOGGLE_ROW(ao2_subtitles, L("Subtitles", "Субтитры"),
+                     L("Subtitles for the voice lines.", "Субтитры к репликам."), true);
+      {
+        static const char *const kCodes[] = {"auto", "ru", "ru_mat", "en"};
+        std::string language = REXCVAR_GET(ao2_subtitles_language);
+        int chosen = -1;
+        for (int i = 0; i < int(std::size(kCodes)); ++i)
         {
-        {
-        {
+          chosen = language == kCodes[i] ? i : chosen;
         }
+        int clicked = ChoiceRow("subs_language", L("Subtitle language", "Язык субтитров"),
+                                L("Auto follows Windows' language.", "«Авто» - как в Windows."),
+                                {L("Auto", "Авто"), L("Russian", "Русские"), L("Russian, uncensored", "Русские с матом"),
+                                 L("English", "Английские")},
+                                chosen, subs);
+        if (clicked >= 0 && clicked != chosen)
+        {
+          REXCVAR_SET(ao2_subtitles_language, std::string(kCodes[clicked]));
         }
+      }
+      {
+        // Small, medium, large (ao2_subtitles_scale; saved in settings\audio.toml).
+        static constexpr double kSizes[] = {0.8, 1.0, 1.3};
+        double scale = REXCVAR_GET(ao2_subtitles_scale);
+        int chosen = 0;
+        for (int i = 1; i < 3; ++i)
+        {
+          if (std::fabs(kSizes[i] - scale) < std::fabs(kSizes[chosen] - scale))
+          {
+            chosen = i;
+          }
+        }
+        int clicked = ChoiceRow("subs_size", L("Subtitle size", "Размер субтитров"),
+                                L("The subtitles' text size.", "Размер текста субтитров."),
+                                {L("Small", "Маленькие"), L("Medium", "Средние"), L("Large", "Большие")}, chosen, subs);
+        if (clicked >= 0 && clicked != chosen)
+        {
+          REXCVAR_SET(ao2_subtitles_scale, kSizes[clicked]);
+        }
+      }
+      EndRows();
+
+      bool notices = REXCVAR_GET(ao2_achievement_notices);
+      BeginRows(L("ACHIEVEMENTS", "ДОСТИЖЕНИЯ"), until);
+      AO2_TOGGLE_ROW(ao2_achievement_notices, L("Unlock notice", "Уведомление об открытии"),
+                     L("The notice at the bottom of the screen when an achievement unlocks. Off: they still unlock, "
+                       "silently.",
+                       "Уведомление внизу экрана, когда открывается достижение. Выкл: открываются молча."),
+                     true);
+      AO2_SLIDER_ROW(ao2_achievement_sound, L("Notice sound", "Звук уведомления"),
+                     L("Volume of the unlock sound. 0 turns it off.", "Громкость звука открытия. 0 - без звука."), 0.0,
+                     1.0, "%.0f%%", 0.01, 100.0, notices);
+      if (ActionRow("ach_test", L("Test notice", "Пробное уведомление"),
+                    L("Plays the unlock notice with a sample achievement. Nothing is unlocked.",
+                      "Проигрывает уведомление на примере. Ничего не открывается."),
+                    L("Show", "Показать"), notices))
+      {
+        ao2::ach::TestNotice();
+        BeginClose();
+      }
+      EndRows();
+      return ry;
+    }
+
+    // --- Debug: the cheats and what the game thread reads.
+    float DrawCheats(ImVec2 o, float w, float a, bool live, const uint8_t *base, bool network)
+    {
+      StartRows(o, w, a, live);
+      const char *single = L("Single player only: in online co-op it is off.",
+                             "Только в одиночной игре: в онлайн-коопе выключено.");
+      BeginRows(L("CHEATS", "ЧИТЫ"), L("UNTIL THE GAME IS CLOSED", "ДО ЗАКРЫТИЯ ИГРЫ"));
+      AO2_TOGGLE_ROW(ao2_god_mode, L("God mode", "Бессмертие"), single, !network);
+      AO2_TOGGLE_ROW(ao2_god_partner, L("The partner takes no damage", "Бессмертие напарника"), single, !network);
+      AO2_TOGGLE_ROW(ao2_infinite_ammo, L("Infinite ammo", "Бесконечные патроны"), single, !network);
+      {
+        static const double kSpeeds[] = {0.1, 0.25, 0.5, 1.0, 2.0, 4.0};
+        double speed = REXCVAR_GET(ao2_game_speed);
+        int chosen = -1;
+        for (int i = 0; i < int(std::size(kSpeeds)); ++i)
+        {
+          chosen = std::fabs(speed - kSpeeds[i]) < 0.001 ? i : chosen;
+        }
+        int clicked = ChoiceRow("game_speed", L("Game speed", "Скорость игры"),
+                                L("WorldInfo.TimeDilation, as UE3's slomo. Single player only.",
+                                  "WorldInfo.TimeDilation, как slomo в UE3. Только в одиночной игре."),
+                                {"x0.1", "x0.25", "x0.5", "x1", "x2", "x4"}, chosen, !network);
+        if (clicked >= 0)
+        {
+          REXCVAR_SET(ao2_game_speed, kSpeeds[clicked]);
+        }
+      }
+      EndRows();
 
       Snapshot snap;
       {
@@ -457,32 +1820,63 @@ namespace
       }
       if (!snap.valid)
       {
+        return ry;
       }
       char text[128];
+      BeginRows(L("STATE", "СОСТОЯНИЕ"));
+      ValueRow("level", L("Level", "Уровень"), snap.level.empty() ? "-" : snap.level);
       if (snap.has_pawn)
       {
         std::snprintf(text, sizeof(text), "%d / %d", snap.health, snap.health_max);
+        ValueRow("health", L("Health", "Здоровье"), text);
         std::snprintf(text, sizeof(text), "%.0f  %.0f  %.0f", snap.x, snap.y, snap.z);
+        ValueRow("position", L("Position", "Позиция"), text);
       }
       else
       {
+        ValueRow("pawn", L("Character", "Персонаж"), L("none (menu, loading or cutscene)", "нет (меню, загрузка или ролик)"));
       }
       std::snprintf(text, sizeof(text), "x%.2f", snap.time_dilation);
+      ValueRow("dilation", "TimeDilation", text);
+      std::snprintf(text, sizeof(text), "%u", base ? ao2::coop::SyncFrame(base) : 0);
+      ValueRow("lockstep", L("Lockstep frame", "Кадр lockstep"), text);
+      if (snap.has_pawn && ActionRow("copy_position", L("The position", "Позиция"),
+                                     L("Copies the character's position (x y z) to the clipboard.",
+                                       "Копирует позицию персонажа (x y z) в буфер обмена."),
+                                     L("Copy", "Скопировать")))
       {
         std::snprintf(text, sizeof(text), "%.1f %.1f %.1f", snap.x, snap.y, snap.z);
         ImGui::SetClipboardText(text);
       }
+      EndRows();
+      return ry;
     }
 
+    // --- Debug: every checkpoint by chapter.
     void Missions(bool network)
     {
+      float s = ui::Scale();
+      if (network)
       {
         ImGui::PushStyleColor(ImGuiCol_Text, ui::kRed);
+        ImGui::TextWrapped("%s", L("Online co-op is on: a load on one machine desyncs the game. To start co-op from "
+                                   "a checkpoint, see the Co-op section.",
+                                   "Идёт онлайн-кооп: загрузка на одной машине рассинхронизирует игру. "
+                                   "Начать кооп с нужного чекпоинта - раздел «Кооп»."));
+        ImGui::PopStyleColor();
       }
+      ImGui::SetNextItemWidth(320.0f * s);
+      ImGui::InputTextWithHint("##filter", L("Search: 05_02, mall, hospital...", "Поиск: 05_02, mall, hospital..."),
+                               filter, sizeof(filter));
       ImGui::SameLine();
+      if (ImGui::Button(L("Refresh the list", "Обновить список")))
       {
+        scanned = false;
       }
+      if (!recent.empty())
       {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", L("Recent:", "Недавние:"));
         for (const std::string &id : recent)
         {
           ImGui::SameLine();
@@ -490,6 +1884,8 @@ namespace
           ImGui::BeginDisabled(network);
           if (ImGui::SmallButton(id.c_str()))
           {
+            Load(id);
+            BeginClose();
           }
           ImGui::EndDisabled();
           ImGui::PopID();
@@ -498,10 +1894,15 @@ namespace
 
       std::string needle = filter;
       std::transform(needle.begin(), needle.end(), needle.begin(), [](char c) { return char(std::tolower(uint8_t(c))); });
+      float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() + 6.0f * s;
+      bool load = false;
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * s, 12.0f * s));
       if (ImGui::BeginChild("checkpoints", ImVec2(0.0f, -footer), ImGuiChildFlags_Borders))
       {
         if (chapters.empty())
         {
+          ImGui::TextDisabled("%s %s", L("No files in", "Нет файлов в"),
+                              rex::path_to_utf8(g_data_root / "AO3Game" / "Checkpoints").c_str());
         }
         for (const Chapter &chapter : chapters)
         {
@@ -510,7 +1911,9 @@ namespace
           {
             shown += Matches(cp, needle);
           }
+          if (!shown)
           {
+            continue;
           }
           std::string header = ChapterTitle(chapter) + "##" + chapter.prefix;
           if (!needle.empty())
@@ -519,27 +1922,49 @@ namespace
           }
           if (!ImGui::CollapsingHeader(header.c_str()))
           {
+            continue;
           }
           for (const Checkpoint &cp : chapter.checkpoints)
           {
             if (!Matches(cp, needle))
             {
+              continue;
             }
             ImGui::PushID(cp.id.c_str());
             bool minor = cp.title.empty();
             if (minor)
+            {
               ImGui::PushStyleColor(ImGuiCol_Text, ui::kMuted);
+            }
+            ImGui::Indent(12.0f * s);
             if (ImGui::Selectable(Label(cp).c_str(), selected == cp.id, ImGuiSelectableFlags_AllowDoubleClick))
+            {
               selected = cp.id;
               load = ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
             }
+            ImGui::Unindent(12.0f * s);
+            if (minor)
+            {
+              ImGui::PopStyleColor();
+            }
+            ImGui::PopID();
+          }
+        }
+      }
+      ImGui::EndChild();
+      ImGui::PopStyleVar();
+
       ImGui::BeginDisabled(selected.empty() || network);
+      std::string label = std::string(L("Load", "Загрузить")) + (selected.empty() ? "" : " " + selected);
+      load |= ImGui::Button(label.c_str(), ImVec2(260.0f * s, 0.0f));
       ImGui::EndDisabled();
       ImGui::SameLine();
       if (const Checkpoint *cp = selected.empty() ? nullptr : Find(selected))
       {
         ImGui::TextDisabled("%s", Label(*cp).c_str());
       }
+      Hint(L("A double click loads too. When the game saves, the checkpoint becomes the profile's current one.",
+             "Двойной щелчок тоже загружает. Сохранение игры запишет чекпоинт в профиль как текущий."));
       if (load && !selected.empty() && !network)
       {
         Load(selected);
@@ -547,27 +1972,43 @@ namespace
       }
     }
 
+    // --- Co-op: the session as the port sees it.
     void Coop(const uint8_t *base, bool network)
     {
+      float s = ui::Scale();
+      FlowSection(L("SESSION", "СЕССИЯ"));
       uint32_t players = base ? ao2::coop::SessionPlayers(base) : 0;
+      const char *state = players >= 2   ? L("online co-op, the partner is connected", "онлайн-кооп, напарник подключён")
+                          : players == 1 ? L("lobby: you host the game and wait for the partner",
+                                             "лобби: вы ведёте игру, ждёте напарника")
+                                         : L("not in an online game", "не в онлайн-игре");
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(network ? ui::kGreen : ui::kMuted), "%s", state);
+      ImGui::TextDisabled(L("Players in the session: %u   ·   lockstep frame: %u",
+                            "Игроков в сессии: %u   ·   кадр lockstep: %u"),
+                          players, base ? ao2::coop::SyncFrame(base) : 0);
       std::string players_key = REXCVAR_GET(ao2_players_key);
+      std::string open_label =
+          std::string(L("Players window", "Окно игроков")) + (players_key.empty() ? "" : "  (" + players_key + ")");
       if (ImGui::Button(open_label.c_str()))
       {
         BeginClose();
         ao2::invite::ShowPlayers();
       }
       ImGui::SameLine();
+      if (ImGui::Button(L("Invite everyone found", "Пригласить всех найденных")))
       {
         ao2::invite::InviteAll();
       }
 
+      FlowSection(L("TELEPORT", "ТЕЛЕПОРТ"));
       ImGui::BeginDisabled(!network);
+      if (ImGui::Button(L("The partner to me", "Напарника ко мне")))
       {
         ao2::coop::RequestTeleport();
         BeginClose();
       }
       ImGui::SameLine();
+      if (ImGui::Button(L("Break the sync (test)", "Сбить синхрон (тест)")))
       {
         ao2::coop::RequestTestDesync(0);
         BeginClose();
@@ -584,18 +2025,26 @@ namespace
         ImGui::SameLine();
         ImGui::TextDisabled("%s", teleport.c_str());
       }
+      Hint(L("The partner's character is put next to yours in about 0.75 s - on both machines on the same lockstep "
+             "frame, so the game stays in sync. Online co-op only.",
+             "Персонаж напарника встаёт рядом с вашим примерно через 0.75 с - на обеих машинах на одном кадре "
+             "lockstep, так что игра не расходится. Только в онлайн-коопе."));
 
+      FlowSection(L("CO-OP FROM A CHECKPOINT", "СТАРТ КООПА С ЧЕКПОИНТА"));
       std::string current = REXCVAR_GET(ao2_coop_start_checkpoint);
       if (!ImGui::IsAnyItemActive() || coop_checkpoint[0] == 0)
       {
         std::snprintf(coop_checkpoint, sizeof(coop_checkpoint), "%s", current.c_str());
       }
+      ImGui::SetNextItemWidth(140.0f * s);
       if (ImGui::InputTextWithHint("##coopcp", "05_00", coop_checkpoint, sizeof(coop_checkpoint)))
       {
         REXCVAR_SET(ao2_coop_start_checkpoint, std::string(coop_checkpoint));
       }
       ImGui::SameLine();
       ImGui::BeginDisabled(selected.empty());
+      std::string use = selected.empty() ? std::string(L("The one picked in Debug", "Выбранный в «Отладке»"))
+                                         : std::string(L("Take ", "Взять ")) + selected;
       if (ImGui::Button(use.c_str()))
       {
         REXCVAR_SET(ao2_coop_start_checkpoint, selected);
@@ -603,14 +2052,21 @@ namespace
       }
       ImGui::EndDisabled();
       ImGui::SameLine();
+      if (ImGui::Button(L("Clear", "Сбросить")))
       {
         REXCVAR_SET(ao2_coop_start_checkpoint, std::string());
         coop_checkpoint[0] = 0;
       }
+      Hint(L("Both players set the same checkpoint before the host presses Start Game: the first co-op game from "
+             "the lobby starts from it, not from the save's checkpoint.",
+             "Оба игрока ставят один и тот же чекпоинт до того, как хост нажмёт Start Game: первая "
+             "кооп-игра из лобби начнётся с него, а не с чекпоинта сохранения."));
 
+      FlowSection(L("LAST TRAVELS", "ПОСЛЕДНИЕ ПЕРЕХОДЫ"));
       std::vector<std::string> travels = ao2::console::Travels();
       if (travels.empty())
       {
+        ImGui::TextDisabled("%s", L("None yet.", "Пока ни одного."));
       }
       for (auto it = travels.rbegin(); it != travels.rend() && it - travels.rbegin() < 5; ++it)
       {
@@ -618,13 +2074,23 @@ namespace
       }
     }
 
+    // --- Debug: UE3's console.
     void Console(bool network)
     {
+      float s = ui::Scale();
       std::vector<ao2::console::Entry> history = ao2::console::History();
+      float footer = ImGui::GetFrameHeightWithSpacing() + (network ? ImGui::GetTextLineHeightWithSpacing() : 0.0f) +
+                     4.0f * s;
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f * s, 12.0f * s));
       if (ImGui::BeginChild("history", ImVec2(0.0f, -footer), ImGuiChildFlags_Borders))
       {
         if (history.empty())
         {
+          ImGui::TextDisabled("%s", L("UE3 console commands go to the player's controller (ConsoleCommand),",
+                                      "Команды консоли UE3 уходят контроллеру игрока (ConsoleCommand),"));
+          ImGui::TextDisabled("%s", L("the engine's answer comes here and to console_cmd.log. The port's own: "
+                                      "checkpoint <name>, travel <url>.",
+                                      "ответ движка - сюда и в console_cmd.log. Свои: checkpoint <имя>, travel <url>."));
         }
         for (const ao2::console::Entry &e : history)
         {
@@ -644,77 +2110,543 @@ namespace
         }
       }
       ImGui::EndChild();
+      ImGui::PopStyleVar();
       ImGui::BeginDisabled(network);
+      ImGui::SetNextItemWidth(-170.0f * s);
+      if (console_focus)
+      {
+        console_focus = false;
+        ImGui::SetKeyboardFocusHere();
+      }
+      bool enter = ImGui::InputTextWithHint("##command", L("command", "команда"), command, sizeof(command),
                                             ImGuiInputTextFlags_EnterReturnsTrue);
       ImGui::SameLine();
+      bool run = ImGui::Button(L("Run", "Выполнить"), ImVec2(-1.0f, 0.0f));
       ImGui::EndDisabled();
       if ((enter || run) && command[0] && !network)
       {
         ao2::console::Queue(command);
         command[0] = 0;
+        console_focus = true; // the field again
       }
       if (network)
       {
+        Hint(L("The console is off in online co-op (a command on one machine desyncs the game).",
+               "В онлайн-коопе консоль выключена (команда на одной машине рассинхронизирует игру)."));
       }
     }
 
+    // The keys: arrows / D-pad pick the row and change it, Enter / A does it, Tab, Q / E and LB / RB the sections,
+    // 1-9 and 0 a section, Y the section's standard settings, B closes. A gamepad's button shows its buttons in the
+    // hints; a key or the mouse hides them again.
+    void Keys(double now)
     {
+      ImGuiIO &io = ImGui::GetIO();
+      if (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f)
       {
+        pad_input = false;
+      }
+      if (io.WantTextInput)
+      {
+        return;
+      }
+      bool pad = false, keys = false;
+      auto key = [&](ImGuiKey k, bool repeat = true) {
+        bool p = ImGui::IsKeyPressed(k, repeat);
+        keys |= p;
+        return p;
+      };
+      auto button = [&](ImGuiKey k, bool repeat = true) {
+        bool p = ImGui::IsKeyPressed(k, repeat);
+        pad |= p;
+        return p;
+      };
+      int n = std::max(rows_last, 1);
+      if (key(ImGuiKey_DownArrow) | button(ImGuiKey_GamepadDpadDown) | button(ImGuiKey_GamepadLStickDown))
+      {
+        sel = (sel + 1) % n;
+        keys_moved = true;
+      }
+      if (key(ImGuiKey_UpArrow) | button(ImGuiKey_GamepadDpadUp) | button(ImGuiKey_GamepadLStickUp))
+      {
+        sel = (sel - 1 + n) % n;
+        keys_moved = true;
+      }
+      if (key(ImGuiKey_LeftArrow) | button(ImGuiKey_GamepadDpadLeft) | button(ImGuiKey_GamepadLStickLeft))
+      {
+        step = -1;
+      }
+      if (key(ImGuiKey_RightArrow) | button(ImGuiKey_GamepadDpadRight) | button(ImGuiKey_GamepadLStickRight))
+      {
+        step = 1;
+      }
+      if (key(ImGuiKey_Enter, false) | key(ImGuiKey_KeypadEnter, false) | button(ImGuiKey_GamepadFaceDown, false))
+      {
+        activate = true;
+      }
+      if (key(ImGuiKey_Y, false) | button(ImGuiKey_GamepadFaceUp, false))
+      {
+        reset_now = true;
+      }
+      if (button(ImGuiKey_GamepadFaceRight, false))
+      {
+        BeginClose();
+      }
+      bool back = ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift);
+      if (key(ImGuiKey_Tab, false))
+      {
+        SetTab(tab + (back ? -1 : 1), now);
+      }
+      if (key(ImGuiKey_Q, false) | button(ImGuiKey_GamepadL1, false))
+      {
+        SetTab(tab - 1, now);
+      }
+      if (key(ImGuiKey_E, false) | button(ImGuiKey_GamepadR1, false))
+      {
+        SetTab(tab + 1, now);
+      }
+      for (int i = 0; i < kTabCount; ++i)
+      {
+        int digit = (i + 1) % 10; // 1-9, then 0
+        if (key(ImGuiKey(ImGuiKey_0 + digit), false) || key(ImGuiKey(ImGuiKey_Keypad0 + digit), false))
+        {
+          SetTab(i, now);
+        }
+      }
+      if (pad)
+      {
+        pad_input = true;
+      }
+      else if (keys)
+      {
+        pad_input = false;
+      }
+    }
+
+    // The hints at the bottom right, right to left from `right`: the gamepad's buttons after the gamepad was used,
+    // otherwise the keys. Clicking one does it.
+    void Hints(ImDrawList *dl, float right, float cy, float a, bool live, double now)
+    {
+      float s = ui::Scale();
+      struct Hint
+      {
+        const char *pad[2];
+        const char *key;
+        const char *label;
+        int act; // 0 close, 1 next section, 2 reset, 3 select
+      };
+      std::vector<Hint> hints;
+      hints.push_back({{"B", nullptr}, "ESC", L("BACK", "НАЗАД"), 0});
+      if (can_reset)
+      {
+        hints.push_back({{"Y", nullptr}, "Y", L("STANDARD", "СТАНДАРТНЫЕ"), 2});
+      }
+      if (pad_input && RowsPage(tab))
+      {
+        hints.push_back({{"A", nullptr}, nullptr, L("SELECT", "ВЫБРАТЬ"), 3});
+      }
+      hints.push_back({{"LB", "RB"}, "TAB", L("SECTION", "РАЗДЕЛ"), 1});
+      float x = right;
+      for (const Hint &h : hints)
+      {
+        if (!pad_input && !h.key)
+        {
+          continue;
+        }
+        ImVec2 ls = ui::SpacedSize(FontKind::kDisplaySmall, h.label, 0.08f);
+        float gap = 9.0f * s;
+        // Width first: the glyphs or the key, then the label (the game's order: button, then what it does).
+        float lead = 0.0f;
+        if (pad_input)
+        {
+          for (const char *g : h.pad)
+          {
+            if (g)
+            {
+              lead += (g[1] ? std::max(46.0f * s, ui::TextSize(FontKind::kDisplaySmall, g).x + 18.0f * s) : 26.0f * s) +
+                      6.0f * s;
+            }
           }
         }
+        float key_w = 0.0f;
+        if (!pad_input)
+        {
+          key_w = ui::SpacedSize(FontKind::kDisplaySmall, h.key, 0.05f).x + 14.0f * s;
+        }
+        float w = pad_input ? lead + gap + ls.x : ls.x + gap + key_w;
+        float x0 = x - w;
+        ImGui::PushID(h.act);
+        ImGui::SetCursorScreenPos(ImVec2(x0, cy - 16.0f * s));
+        bool click = ImGui::InvisibleButton("##hint", ImVec2(w, 32.0f * s)) && live;
+        bool hovered = live && ImGui::IsItemHovered();
+        ImGui::PopID();
+        if (hovered)
+        {
+          ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        }
+        ImU32 col = ui::Fade(hovered ? ui::kWhite : ui::kPaper, a);
+        if (pad_input)
+        {
+          float gx = x0;
+          for (const char *g : h.pad)
+          {
+            if (g)
+            {
+              gx += PadGlyph(dl, gx, cy, g, a) + 6.0f * s;
+            }
+          }
+          ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(x0 + lead + gap - 6.0f * s, cy - ls.y * 0.5f), col, h.label,
+                     0.08f);
+        }
+        else
+        {
+          ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(x0, cy - ls.y * 0.5f), col, h.label, 0.08f);
+          KeyFrame(dl, x0 + ls.x + gap, cy, h.key, a);
+        }
+        if (click)
+        {
+          switch (h.act)
+          {
+          case 0:
+            BeginClose();
+            break;
+          case 1:
+            SetTab(tab + 1, now);
+            break;
+          case 2:
+            reset_now = true;
+            break;
+          default:
+            activate = true;
+            break;
+          }
+        }
+        x = x0 - 30.0f * s;
+      }
+    }
 
     // UI thread, inside an ImGui frame; false once closed.
     bool Draw()
     {
+      ImGuiIO &io = ImGui::GetIO();
       double now = ImGui::GetTime();
       if (opened < 0.0)
       {
         opened = now;
+        tab_changed = now;
+        fresh = true;
+        if (ao2::invite::HasPendingInvite())
+        {
+          tab = kTabOnline; // its notice says the menu lists it
+        }
       }
       if (!scanned)
       {
         chapters = ScanCheckpoints();
         scanned = true;
       }
+      float a = ui::EaseOutCubic(float(now - opened) / kOpenTime);
       if (closing >= 0.0)
       {
+        float c = float(now - closing) / kCloseTime;
         if (c >= 1.0f)
         {
           return false;
         }
         a *= 1.0f - ui::EaseOutCubic(c);
       }
+      bool live = closing < 0.0;
+      float s = ui::Scale();
       const uint8_t *base = GuestBase();
       bool network = base && ao2::coop::InNetworkGame(base);
 
       const ImGuiViewport *vp = ImGui::GetMainViewport();
+      ImGui::SetNextWindowPos(vp->Pos);
+      ImGui::SetNextWindowSize(vp->Size);
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+      ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+      ImGui::PushStyleColor(ImGuiCol_NavCursor, IM_COL32(0, 0, 0, 0));
       ImGui::Begin("##debug_menu", nullptr,
+                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove |
+                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse);
+      ImGui::PopStyleVar(2);
+      if (live && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || g_close_requested.exchange(false)))
       {
         BeginClose();
       }
       ImDrawList *dl = ImGui::GetWindowDrawList();
-      {
-        }
 
+      // The runtime passes Ctrl and Shift as keys but not as modifiers, so
+      // text fields saw no Ctrl+V / Ctrl+C / Shift+arrows: given here (they
+      // count from the next frame).
       {
-      {
-      }
-      {
-      }
-      {
-          }
+        bool ctrl = ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl);
+        bool shift = ImGui::IsKeyDown(ImGuiKey_LeftShift) || ImGui::IsKeyDown(ImGuiKey_RightShift);
+        if (ctrl != ImGui::IsKeyDown(ImGuiMod_Ctrl))
+        {
+          io.AddKeyEvent(ImGuiMod_Ctrl, ctrl);
         }
+        if (shift != ImGui::IsKeyDown(ImGuiMod_Shift))
+        {
+          io.AddKeyEvent(ImGuiMod_Shift, shift);
+        }
+      }
+      if (live)
+      {
+        Keys(now);
+      }
 
-        auto key = [&](const std::string &k, const char *text) {
+      const ImVec2 p0 = vp->Pos;
+      const float W = vp->Size.x, H = vp->Size.y;
+
+      // --- The game, darkened toward the left (the menu's side), ink in the corners ---
+      {
+        ImU32 c0 = ui::Fade(ui::kInk, 0.94f * a), c1 = ui::Fade(ui::kInk, 0.86f * a), c2 = ui::Fade(ui::kInk, 0.6f * a),
+              c3 = ui::Fade(ui::kInk, 0.42f * a);
+        float xa = p0.x + W * 0.46f, xb = p0.x + W * 0.72f, y1 = p0.y + H;
+        dl->AddRectFilledMultiColor(p0, ImVec2(xa, y1), c0, c1, c1, c0);
+        dl->AddRectFilledMultiColor(ImVec2(xa, p0.y), ImVec2(xb, y1), c1, c2, c2, c1);
+        dl->AddRectFilledMultiColor(ImVec2(xb, p0.y), ImVec2(p0.x + W, y1), c2, c3, c3, c2);
+        ImU32 none = ui::Fade(ui::kInk, 0.0f), low = ui::Fade(ui::kInk, 0.55f * a);
+        dl->AddRectFilledMultiColor(ImVec2(p0.x, y1 - H * 0.24f), ImVec2(p0.x + W, y1), none, none, low, low);
+        InkSplatter(dl, p0, vp->Size, a, 1337);
+      }
+
+      // Badges: the achievements unlocked, an invite waiting, the cheats on.
+      if (now >= badges_time)
+      {
+        badges_time = now + 1.0;
+        ao2::ach::Progress(ach_got, ach_total);
+      }
+      int cheats_on = 0;
+      for (bool on : {bool(REXCVAR_GET(ao2_god_mode)), bool(REXCVAR_GET(ao2_god_partner)),
+                      bool(REXCVAR_GET(ao2_infinite_ammo)), std::fabs(REXCVAR_GET(ao2_game_speed) - 1.0) > 0.001})
+      {
+        cheats_on += on ? 1 : 0;
+      }
+
+      const float left = p0.x + std::min(100.0f * s, W * 0.052f);
+      const float list_w = 365.0f * s;
+
+      // --- The stamp: the section's name, landing when it changes; under it what is in it ---
+      {
+        const char *name = L(kTabNames[tab].english, kTabNames[tab].russian);
+        float pop = 1.0f - ui::Clamp01(float(now - tab_changed) / 0.22f);
+        float sh = Stamp(dl, ImVec2(left, p0.y + 64.0f * s), name, -4.0f, a, pop * pop);
+        std::string sub;
+        if (tab == kTabAchievements)
+        {
+          if (ach_total > 0)
           {
+            char text[64];
+            std::snprintf(text, sizeof(text), L("%d OF %d UNLOCKED", "ОТКРЫТО %d ИЗ %d"), ach_got, ach_total);
+            sub = text;
           }
+        }
+        else
+        {
+          sub = L(kTabNames[tab].english_sub, kTabNames[tab].russian_sub);
+        }
+        ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(left + 4.0f * s, p0.y + 64.0f * s + sh + 22.0f * s),
+                   ui::Fade(ui::kDust, a), sub.c_str(), 0.12f);
+      }
+
+      // --- The sections: the game's slanted list ---
+      {
+        float y = p0.y + 232.0f * s;
+        const float item_h = 50.0f * s;
+        float flick = 1.0f;
+        {
+          float t = std::fmod(float(now), 2.6f) / 2.6f;
+          flick = t > 0.92f && t < 0.94f ? 0.82f : (t > 0.96f && t < 0.98f ? 0.9f : 1.0f);
+        }
+        for (int i = 0; i < kTabCount; ++i)
+        {
+          if (BreakBefore(i))
+          {
+            y += 7.0f * s;
+            dl->AddRectFilled(ImVec2(left + 30.0f * s, y), ImVec2(left + list_w, y + 1.0f * s),
+                              ui::Fade(ui::kPaper, 0.14f * a));
+            y += 8.0f * s;
+          }
+          float in = ui::EaseOutCubic(ui::Clamp01(float(now - opened - 0.04 * i) / 0.4f));
+          float ia = a * in, ox = -(1.0f - in) * 58.0f * s;
+          ImVec2 mn(left + ox, y), mx(left + ox + list_w, y + item_h);
+          ImGui::PushID(1000 + i);
+          ImGui::SetCursorScreenPos(mn);
+          if (ImGui::InvisibleButton("##section", ImVec2(list_w, item_h)) && live)
+          {
+            SetTab(i, now);
+          }
+          bool hovered = live && ImGui::IsItemHovered();
+          ImGui::PopID();
+          if (hovered)
+          {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+          }
+          bool on = i == tab;
+          std::string hid = "section_on" + std::to_string(i);
+          float h = Eased(hid.c_str(), on, 16.0f);
+          float shift = 11.0f * s * h, cy = y + item_h * 0.5f;
+          if (h > 0.01f)
+          {
+            float split = mn.x + shift + list_w * 0.7f;
+            ImVec2 pm(mn.x + shift + 8.0f * s, mn.y + 4.0f * s), px(mx.x + shift, mx.y - 4.0f * s);
+            SkewQuad(dl, pm, ImVec2(split, px.y), ui::Fade(ui::kBlood, 0.9f * h * ia * flick),
+                     ui::Fade(ui::kBlood, 0.55f * h * ia * flick));
+            SkewQuad(dl, ImVec2(split, pm.y), px, ui::Fade(ui::kBlood, 0.55f * h * ia * flick),
+                     ui::Fade(ui::kBlood, 0.0f));
+            ImVec2 dc(mn.x + shift + 30.0f * s, cy);
+            dl->AddCircleFilled(dc, 9.0f * s, ui::Fade(ui::kWhite, 0.18f * h * ia), 16);
+            dl->AddCircleFilled(dc, 4.5f * s, ui::Fade(ui::kWhite, h * ia), 16);
+          }
+          const char *name = L(kTabNames[i].english, kTabNames[i].russian);
+          ImVec2 ts = ui::SpacedSize(FontKind::kDisplay, name, 0.07f);
+          ImU32 col = on ? ui::kWhite : (hovered ? ui::kPaper : ui::kDust);
+          ui::Spaced(dl, FontKind::kDisplay, ImVec2(mn.x + shift + 48.0f * s, cy - ts.y * 0.5f), ui::Fade(col, ia), name,
+                     0.07f);
+          // Its badge at the right.
+          std::string badge;
+          ImU32 badge_col = kBadgeGold;
+          if (i == kTabCheats && cheats_on > 0)
+          {
+            badge = std::to_string(cheats_on);
+            badge_col = ui::kGreen;
+          }
+          else if (i == kTabAchievements && ach_total > 0)
+          {
+            badge = std::to_string(ach_got) + "/" + std::to_string(ach_total);
+          }
+          if (!badge.empty())
+          {
+            ImVec2 bs = ui::TextSize(FontKind::kDisplaySmall, badge.c_str());
+            ui::Text(dl, FontKind::kDisplaySmall, ImVec2(mx.x - 16.0f * s - bs.x, cy - bs.y * 0.5f),
+                     ui::Fade(on ? ui::kWhite : badge_col, ia), badge.c_str());
+          }
+          if (i == kTabOnline && ao2::invite::HasPendingInvite())
+          {
+            float pulse = 0.5f + 0.5f * std::sin(float(now) * 4.0f);
+            ImVec2 dc(mx.x - 20.0f * s, cy);
+            ImU32 dcol = on ? ui::kWhite : ui::kGreen;
+            dl->AddCircleFilled(dc, 4.0f * s, ui::Fade(dcol, ia));
+            dl->AddCircle(dc, (4.0f + 5.0f * pulse) * s, ui::Fade(dcol, (1.0f - pulse) * ia), 16, 1.0f * s);
+          }
+          y += item_h + 4.0f * s;
+        }
+      }
+
+      // --- At the bottom: where the game is (left), the hints (right) ---
+      const float foot_cy = p0.y + H - 58.0f * s;
+      {
+        const char *status = network ? L("ONLINE CO-OP", "ОНЛАЙН-КООП") : L("SINGLE PLAYER", "ОДИНОЧНАЯ ИГРА");
+        ImVec2 ss = ui::SpacedSize(FontKind::kDisplaySmall, status, 0.2f);
+        dl->AddCircleFilled(ImVec2(left + 4.0f * s, foot_cy), 4.0f * s,
+                            ui::Fade(network ? ui::kGreen : ui::kEmber, a));
+        ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(left + 18.0f * s, foot_cy - ss.y * 0.5f),
+                   ui::Fade(ui::kPaper, 0.55f * a), status, 0.2f);
+        float fx = left + 18.0f * s + ss.x + 34.0f * s;
+        auto key = [&](const std::string &k, const char *text) {
+          if (k.empty())
+          {
+            return;
+          }
+          fx += KeyFrame(dl, fx, foot_cy, k.c_str(), a) + 8.0f * s;
+          ImVec2 ts = ui::SpacedSize(FontKind::kDisplaySmall, text, 0.12f);
+          ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(fx, foot_cy - ts.y * 0.5f), ui::Fade(ui::kDust, a), text,
+                     0.12f);
+          fx += ts.x + 26.0f * s;
         };
         key(REXCVAR_GET(ao2_fps_overlay_key), "FPS");
+        key(REXCVAR_GET(ao2_players_key), L("PLAYERS", "ИГРОКИ"));
+        key(REXCVAR_GET(ao2_invite_accept_key), L("ACCEPT", "ПРИНЯТЬ"));
+      }
+
+      // --- The sheet: the section's rows (or its list), sliding in from the side it was picked on; the selected
+      // row's note at the right ---
+      float t = ui::EaseOutCubic(float(now - tab_changed) / 0.3f);
+      float ca = a * ui::Clamp01(float(now - tab_changed) / 0.18f);
+      content_alpha = ca;
+      float shift = (1.0f - t) * 24.0f * s * float(tab_dir);
+      const float right = p0.x + W - 69.0f * s;
+      const float sheet_x = left + 428.0f * s;
+      const float sheet_y0 = p0.y + 112.0f * s, sheet_y1 = p0.y + H - 112.0f * s;
+      float note_w = 403.0f * s, sheet_w = right - sheet_x;
+      bool rows = RowsPage(tab);
+      if (rows)
+      {
+        const float gap = 44.0f * s;
+        if (sheet_w < 883.0f * s + gap + note_w)
+        {
+          note_w = std::max(300.0f * s, sheet_w * 0.32f);
+        }
+        sheet_w = std::min(883.0f * s, sheet_w - gap - note_w);
+      }
+      ImVec2 cmn(sheet_x + shift, sheet_y0), cmx(sheet_x + sheet_w + shift, sheet_y1);
+      dl->PushClipRect(ImVec2(sheet_x - 24.0f * s, sheet_y0 - 4.0f * s), ImVec2(cmx.x + 24.0f * s, sheet_y1 + 4.0f * s),
+                       true);
+      rows_seen = 0;
+      can_reset = false;
+      note_title = note_body = note_meta = nullptr;
+      switch (tab)
+      {
+      case kTabDisplay:
+        Scrolling("display", cmn, cmx, [&](ImVec2 o, float w) { return DrawDisplay(o, w, ca, live); });
+        break;
+      case kTabGraphics:
+        Scrolling("graphics", cmn, cmx, [&](ImVec2 o, float w) { return DrawGraphics(o, w, ca, live); });
+        break;
+      case kTabSound:
+        Scrolling("sound", cmn, cmx, [&](ImVec2 o, float w) { return DrawSound(o, w, ca, live); });
+        break;
+      case kTabControls:
+        Scrolling("controls", cmn, cmx, [&](ImVec2 o, float w) { return DrawControls(o, w, ca, live); });
+        break;
+      case kTabGame:
+        Scrolling("game", cmn, cmx, [&](ImVec2 o, float w) { return DrawGame(o, w, ca, live); });
+        break;
+      case kTabOnline:
+        Themed("online", cmn, cmx, ca, [&] { Coop(base, network); });
+        break;
+      case kTabCheckpoints:
+        Themed("checkpoints_page", cmn, cmx, ca, [&] { Missions(network); });
+        break;
+      case kTabCheats:
+        Scrolling("cheats_page", cmn, cmx, [&](ImVec2 o, float w) { return DrawCheats(o, w, ca, live, base, network); });
+        break;
+      case kTabConsole:
+        Themed("console_page", cmn, cmx, ca, [&] { Console(network); });
+        break;
+      default:
+        ao2::ach::DrawTab(cmn, cmx, fresh);
+        break;
+      }
+      dl->PopClipRect();
+      rows_last = rows_seen;
+      if (rows_last > 0 && sel >= rows_last)
+      {
+        sel = rows_last - 1;
+      }
+      reset_now = false; // Y on a page without standard settings does nothing
+      step = 0;          // the keys' asks were the rows' (a click on a hint below asks for the next frame)
+      activate = false;
+      keys_moved = false;
+      fresh = false;
+
+      if (rows && note_title)
+      {
+        FieldNote(dl, ImVec2(right - note_w + shift * 0.5f, p0.y + 232.0f * s), note_w, note_title, note_body,
+                  note_meta, ca);
+      }
+      Hints(dl, right, foot_cy, a, live, now);
 
       ImGui::End();
+      ImGui::PopStyleColor();
       return true;
     }
   };
+
+#undef AO2_TOGGLE_ROW
+#undef AO2_SLIDER_ROW
 
   Menu g_menu; // UI thread (the window's draw); kept between openings
 } // namespace

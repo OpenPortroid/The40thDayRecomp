@@ -12,10 +12,14 @@ build.log
 *.bin
 *.pkl
 *.png
+!/launcher/res/*.png
 __pycache__/
 *.pyc
 /CLAUDE.md
+/pgo/
 /sdk/
 /steamworks/
 *.hdr
 *.xexp
+/game/
+/tools_dl/

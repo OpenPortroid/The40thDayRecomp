@@ -13,6 +13,12 @@ namespace AO40Launcher
     // milliseconds: solid fills over one cached bitmap.
     sealed partial class LauncherForm
     {
+        static readonly Color InkDeep = Color.FromArgb(12, 7, 6);
+        static readonly Color InkPanel = Color.FromArgb(22, 13, 11);
+        static readonly Color InkRaise = Color.FromArgb(60, 24, 20);
+        static readonly Color Paper = Color.FromArgb(236, 226, 214);
+        static readonly Color PaperHi = Color.FromArgb(255, 250, 244);
+        static readonly Color Accent = Color.FromArgb(224, 16, 16);
         static readonly Color Hairline = Color.FromArgb(38, 255, 255, 255);
         static readonly Color Crimson = Color.FromArgb(232, 104, 96);
 
@@ -141,8 +147,10 @@ namespace AO40Launcher
             return string.Join(" ", words);
         }
 
+        // Captions are the game's: capitals, letter-spaced as asked.
         void CapsStyle(ref string text, Font font, ref float spacing)
         {
+            text = text.ToUpper(System.Globalization.CultureInfo.CurrentCulture);
         }
 
         GraphicsPath CapsPath(Graphics g, string text, Font font, float spacing)
@@ -208,18 +216,31 @@ namespace AO40Launcher
         // Primary: a white block with dark lettering. Others: faint glass, brighter and ringed when focused.
         void FlatButton(Graphics g, RectangleF r, string text, Font font, bool primary, bool active, bool disabled)
         {
+            // A slanted plate, as the game's menu items. Primary: red with white capitals; others: dark,
+            // red when focused.
             bool down = pressed != null && hover != null && pressed == hover.Id && hover.R == r;
+            Color tc;
             if (disabled)
             {
+                FillSkew(g, Color.FromArgb(18, 255, 255, 255), r);
                 tc = Color.FromArgb(150, 130, 122);
             }
             else if (primary)
             {
+                FillSkew(g, down ? Color.FromArgb(180, 12, 12) : active ? Color.FromArgb(255, 36, 28) : Blood, r);
+                tc = Color.White;
             }
+            else if (active)
             {
+                HighlightBar(g, r, false);
+                tc = Color.White;
             }
+            else
             {
+                FillSkew(g, down ? Color.FromArgb(62, 255, 255, 255) : Color.FromArgb(26, 255, 255, 255), r);
+                tc = PaperHi;
             }
+            Caps(g, text, font, tc, r, 1.2f);
         }
 
         // ------------------------------------------------------------------
@@ -228,6 +249,7 @@ namespace AO40Launcher
         // Nothing behind it: the art or the backdrop goes up to the window's edge.
         void DrawTitleBar(Graphics g, string caption, bool withBack, bool backEnabled)
         {
+            withBack = withBack && screen == UiScreen.Install; // the settings have the stamp and the hints
             if (withBack)
             {
                 var back = new RectangleF(12, 7, 92, 30);
@@ -246,6 +268,7 @@ namespace AO40Launcher
                 }
             }
 
+            // The install screen's stamp carries the caption.
             DrawWindowButtons(g);
         }
 
@@ -296,18 +319,30 @@ namespace AO40Launcher
         // A dark panel with a hairline frame (the settings and install screens' column).
         void Panel(Graphics g, RectangleF r, bool modal = false)
         {
+            if (modal)
+            {
+                Fill(g, Color.FromArgb(120, 0, 0, 0), new RectangleF(r.X + 6, r.Y + 10, r.Width, r.Height));
+            }
+            Fill(g, modal ? InkPanel : Color.FromArgb(224, InkPanel), r);
+            Outline(g, modal ? Color.FromArgb(56, 255, 255, 255) : Hairline, r);
         }
 
+        // The current row: the red highlight.
         void SelectionBar(Graphics g, RectangleF rr)
         {
+            HighlightBar(g, rr, false);
         }
 
+        // A screen's title: the red stamp, turned a little.
         void SectionHeader(Graphics g, string text, float x, float y, float w)
         {
+            Stamp(g, text, fHeadMid, x, y - 34, -3f, 14, 7, 1.5f);
         }
 
+        // Progress as the options meter.
         void Progress(Graphics g, RectangleF r, float t)
         {
+            Meter(g, new RectangleF(r.X, r.Y - 5, r.Width, Math.Max(12, r.Height + 8)), t, PaperHi, Color.FromArgb(70, 255, 255, 255));
         }
 
         // A small rounded label ending at right, centred on cy: a hairline outline and capitals. Returns its width.

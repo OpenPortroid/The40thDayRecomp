@@ -30,6 +30,12 @@ namespace ao2::gpu
   volatile uint32_t &OcclusionResultGeneration();
   // Counts written to guest memory outside the renderer (pm4.cpp).
   void RendererNotifyOcclusion();
+  // Changes the resolution scale (ao2_native_gpu_resolution_scale, in steps
+  // of a quarter) from the next frame on. Any thread; false when the native
+  // renderer is not presenting (another GPU backend, not started yet).
+  bool RendererSetResolutionScale(double scale);
+  // The scale in use (or asked for and not taken yet).
+  double RendererResolutionScale();
   // Display gamma ramp for the following presents (Pm4Consumer::gamma_table/pwl).
   void RendererSetGammaRamp(const uint32_t table[256], const uint32_t pwl[128][3], uint32_t luta_control);
 

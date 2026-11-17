@@ -27,7 +27,14 @@
 // above and below than 16:9, and wider than 16:9 sees less (no Hor+ here: the
 // first game's hook was on FPerspectiveMatrix, which is inlined in this one).
 //
+// Menus: their 3D scenes (the Shell level) are laid out by the menu's
+// Scaleform movie, made for 1280 x 720, and were seen through a view 1280
+// wide over the 1152-wide picture at 16:10. The scene was squeezed sideways
+// and UE3's ScreenPositionScaleBias (view size over buffer size) put
+// screen-space reads of the scene depth 10% off, so the deferred shadow
+// projection shadowed the wrong pixels (hard, angular shadows across the
 // characters). See sub_82E38CB0 below.
+//
 // The size is decided once, when the game creates its device: "auto" follows
 // the window's client area at that time (the monitor in fullscreen). The
 // native renderer presents whatever size the game resolves, letterboxed only
@@ -237,8 +244,27 @@ extern "C" REX_FUNC(sub_82EB0838)
   ApplyAspect(ctx, base);
   __imp__sub_82EB0838(ctx, base);
 }
+
+// A number from a Scaleform movie by its path (r3 = the movie's owner, r4 =
+// the path, f1 = the number). The menus' 3D scenes are laid out by the movie:
+// the view is (_root.screen.mRenderTargetSizeX + 0.5) / the frame's width
 // times as wide as the frame (sub_82E40958 and three more), and the movies
+// say 1280 x 720 at every size: at 16:10 a view 1280 wide over the 1152-wide
+// picture. The size is the movie's stage scaled to the frame, as the movie
+// itself is.
 extern "C" REX_FUNC(__imp__sub_82E38CB0);
 extern "C" REX_FUNC(sub_82E38CB0)
+{
   constexpr uint32_t kRenderTargetSizeX = 0x8203CDC4, kRenderTargetSizeY = 0x8203CDA4;
+  uint32_t path = ctx.r4.u32;
   __imp__sub_82E38CB0(ctx, base);
+  uint32_t width = g_width, height = g_height;
+  if (path == kRenderTargetSizeX && width != kOriginalWidth)
+  {
+    ctx.f1.f64 = float(ctx.f1.f64 * width / kOriginalWidth);
+  }
+  else if (path == kRenderTargetSizeY && height != kOriginalHeight)
+  {
+    ctx.f1.f64 = float(ctx.f1.f64 * height / kOriginalHeight);
+  }
+}

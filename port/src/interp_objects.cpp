@@ -83,8 +83,89 @@ namespace
   constexpr int32_t kMaxBones = 512;
   // Farther than this between two updates: a jump, not a move.
   constexpr float kMaxMove = 1500.0f; // world units
+  // ... or farther than this a step (18000 units/s at 60 Hz): a teleport the
+  // in-between frame would drag the object across half the scene for (a
+  // character moved into cover, a pooled object reused, a ragdoll's bones).
+  constexpr float kMaxStepMove = 300.0f;
+  // An axis turned more than this (cos 45°) between two updates: the
+  // componentwise in-between matrix would no longer be a rotation - it
+  // shrinks the object towards its origin, and a big mesh far from its
+  // origin (a level piece, a ragdoll limb) swept through the camera: a frame
+  // of the view filled by a wall or a character, occlusion queries of
+  // everything behind at 0, the sun's shadows gone for that frame.
+  constexpr float kMinAxisCos = 0.7071f;
   // Updates further apart than this many steps are not one movement.
   constexpr uint32_t kMaxGap = 4;
+
+  // Two updates of a 4x4 (row vectors: axes in rows 0-2, origin in row 3)
+  // are one movement to be drawn between: the origin moved less than
+  // max_move, no axis turned past kMinAxisCos or scaled past 2x. An axis
+  // scaled to (near) 0 on either update - a hidden bone, a part shown or
+  // hidden - has no direction to compare: growing or shrinking in between is
+  // harmless. Returns 0 for a movement, else why not (ChangeKind). NaN fails.
+  constexpr float kMinBoneAxisCos = 0.0f; // 90°
+
+  // A bone matrix (4x4, row vectors) as the engine computes it: the last
+  // column 0 0 0 1, finite axes of a sane scale, a finite origin.
+  bool LooksLikeBone(const float *m)
+  {
+    if (!(std::fabs(m[3]) < 1e-3f && std::fabs(m[7]) < 1e-3f && std::fabs(m[11]) < 1e-3f &&
+          std::fabs(m[15] - 1.0f) < 1e-3f))
+    {
+      return false;
+    }
+    for (int r = 0; r < 3; r++)
+    {
+      const float *x = m + 4 * r;
+      float xx = x[0] * x[0] + x[1] * x[1] + x[2] * x[2];
+      if (!(xx <= 1e4f))
+      {
+        return false;
+      }
+    }
+    return std::fabs(m[12]) < 1e6f && std::fabs(m[13]) < 1e6f && std::fabs(m[14]) < 1e6f;
+  }
+
+  enum ChangeKind
+  {
+    kChangeSmall,
+    kChangeMove,
+    kChangeScale,
+    kChangeTurn,
+    kChangeKinds
+  };
+  int SmallChange(const float *a, const float *b, float max_move, float min_cos = kMinAxisCos)
+  {
+    float dx = a[12] - b[12], dy = a[13] - b[13], dz = a[14] - b[14];
+    if (!(dx * dx + dy * dy + dz * dz <= max_move * max_move))
+    {
+      return kChangeMove;
+    }
+    for (int r = 0; r < 3; r++)
+    {
+      const float *x = a + 4 * r, *y = b + 4 * r;
+      float xx = x[0] * x[0] + x[1] * x[1] + x[2] * x[2];
+      float yy = y[0] * y[0] + y[1] * y[1] + y[2] * y[2];
+      float xy = x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+      if (!(xx >= 0.0f && yy >= 0.0f && xy == xy))
+      {
+        return kChangeTurn; // NaN
+      }
+      if (xx < 1e-6f || yy < 1e-6f)
+      {
+        continue;
+      }
+      if (!(xx <= 4.0f * yy && yy <= 4.0f * xx))
+      {
+        return kChangeScale;
+      }
+      if (!(xy >= min_cos * std::sqrt(xx * yy)))
+      {
+        return kChangeTurn;
+      }
+    }
+    return kChangeSmall;
+  }
 
   float LoadF32(const uint8_t *base, uint32_t addr)
   {
@@ -109,34 +190,54 @@ namespace
     std::memcpy(base + addr, &v, 4);
   }
 
+  // Floats are kept twice: as host floats to interpolate, and as the guest's
+  // bytes, which are compared (memcmp) and written (memcpy) as they are -
+  // element by element with a byte swap each, the checks of every frame
+  // took ~2% of the rendering thread. The conversions are plain loops the
+  // compiler vectorizes.
+  void ToHost(const uint32_t *__restrict raw, size_t count, float *__restrict out)
   {
     for (size_t i = 0; i < count; i++)
     {
+      out[i] = std::bit_cast<float>(std::byteswap(raw[i]));
     }
   }
+  void ToGuest(const float *__restrict v, size_t count, uint32_t *__restrict raw)
   {
     for (size_t i = 0; i < count; i++)
     {
+      raw[i] = std::byteswap(std::bit_cast<uint32_t>(v[i]));
     }
   }
+  bool GuestIs(const uint8_t *base, uint32_t addr, size_t count, const uint32_t *raw)
   {
+    return std::memcmp(base + addr, raw, count * 4) == 0;
   }
 
   struct Place
   {
     float m[kFloats];
     float det;
+    uint32_t raw[kFloats]; // m in guest byte order (Read, Encode)
 
     void Read(const uint8_t *base, uint32_t proxy)
     {
+      std::memcpy(raw, base + proxy + kProxyMatrix, sizeof(raw));
+      ToHost(raw, kFloats, m);
       det = LoadF32(base, proxy + kProxyDet);
+    }
+    void Encode()
+    {
+      ToGuest(m, kFloats, raw);
     }
     void Write(uint8_t *base, uint32_t proxy) const
     {
+      std::memcpy(base + proxy + kProxyMatrix, raw, sizeof(raw));
       StoreF32(base, proxy + kProxyDet, det);
     }
     bool Is(const uint8_t *base, uint32_t proxy) const
     {
+      return GuestIs(base, proxy + kProxyMatrix, kFloats, raw);
     }
     float Distance(const Place &o) const
     {
@@ -169,6 +270,8 @@ namespace
     uint32_t data = 0, bones = 0;
     int32_t count = 0;
     std::vector<float> prev, cur;
+    std::vector<uint32_t> cur_raw;   // cur in guest byte order
+    std::vector<uint32_t> drawn_raw; // the in-between pose written for the scene being drawn
   };
   std::unordered_map<uint32_t, Skin> g_skins; // by mesh object
   std::vector<uint32_t> g_written_skins;
@@ -261,6 +364,8 @@ namespace
   {
     double window_start = 0;
     uint32_t draws = 0, empty_queue = 0, dropped = 0, updates = 0, same_step = 0, jumps = 0, placed = 0, stale = 0,
+             max_tracks = 0, skin_updates = 0, skins_posed = 0, skin_stale = 0, skin_jumps = 0, max_skins = 0;
+    uint32_t obj_why[kChangeKinds] = {}, skin_why[kChangeKinds] = {}; // SmallChange's answers
   } g_stats;
 
   void Log(const char *fmt, ...)
@@ -302,9 +407,15 @@ namespace
       return;
     }
     Log("draws %u (no entry %u, dropped %u) | updates %u (same step %u, jumps %u) | placed %u (%.1f/draw), stale %u | "
+        "tracked %u | skins: updates %u, posed %u (%.1f/draw), stale %u, jumps %u, tracked %u",
         g_stats.draws, g_stats.empty_queue, g_stats.dropped, g_stats.updates, g_stats.same_step, g_stats.jumps,
         g_stats.placed, g_stats.draws ? double(g_stats.placed) / g_stats.draws : 0.0, g_stats.stale,
         g_stats.max_tracks, g_stats.skin_updates, g_stats.skins_posed,
+        g_stats.draws ? double(g_stats.skins_posed) / g_stats.draws : 0.0, g_stats.skin_stale, g_stats.skin_jumps,
+        g_stats.max_skins);
+    Log("    not drawn between (move/scale/turn): objects %u/%u/%u, skins %u/%u/%u", g_stats.obj_why[kChangeMove],
+        g_stats.obj_why[kChangeScale], g_stats.obj_why[kChangeTurn], g_stats.skin_why[kChangeMove],
+        g_stats.skin_why[kChangeScale], g_stats.skin_why[kChangeTurn]);
     g_stats = Stats{};
     g_stats.window_start = now;
   }
@@ -318,11 +429,20 @@ namespace
     ctx = saved;
   }
 
+  // Takes the step's bones (s.bones, s.cur sized to them).
+  void ReadSkin(const uint8_t *base, Skin &s)
+  {
+    s.cur_raw.resize(s.cur.size());
+    std::memcpy(s.cur_raw.data(), base + s.bones, s.cur_raw.size() * 4);
+    ToHost(s.cur_raw.data(), s.cur_raw.size(), s.cur.data());
+  }
+
   // A skin's bones are still the ones it recorded on its step.
   bool SkinCurrent(const uint8_t *base, uint32_t mesh, const Skin &s)
   {
     return LoadU32(base, mesh + kMeshData) == s.data && LoadU32(base, s.data + kDataBones) == s.bones &&
            int32_t(LoadU32(base, s.data + kDataBones + 4)) == s.count &&
+           GuestIs(base, s.bones, s.cur_raw.size(), s.cur_raw.data());
   }
 
   // Puts back the step's own place of the objects drawn in between - only
@@ -341,9 +461,11 @@ namespace
       }
       const Skin &s = it->second;
       if (LoadU32(base, mesh + kMeshData) != s.data || LoadU32(base, s.data + kDataBones) != s.bones ||
+          !GuestIs(base, s.bones, s.drawn_raw.size(), s.drawn_raw.data()))
       {
         continue;
       }
+      std::memcpy(base + s.bones, s.cur_raw.data(), s.cur_raw.size() * 4);
       StoreU32(base, mesh + kMeshBonesDirty, 1);
     }
     g_written_skins.clear();
@@ -457,6 +579,7 @@ namespace
         p.m[i] = t.prev.m[i] + (t.cur.m[i] - t.prev.m[i]) * a;
       }
       p.det = t.prev.det + (t.cur.det - t.prev.det) * a;
+      p.Encode();
       p.Write(base, proxy);
       t.drawn = p;
       OnTransformChanged(ctx, base, proxy);
@@ -476,8 +599,15 @@ namespace
         s.has_prev = false;
         continue;
       }
+      s.drawn_raw.resize(s.cur.size());
+      const float *__restrict prev = s.prev.data();
+      const float *__restrict cur = s.cur.data();
+      uint32_t *__restrict drawn = s.drawn_raw.data();
+      for (size_t i = 0, n = s.drawn_raw.size(); i < n; i++)
       {
+        drawn[i] = std::byteswap(std::bit_cast<uint32_t>(prev[i] + (cur[i] - prev[i]) * a));
       }
+      std::memcpy(base + s.bones, s.drawn_raw.data(), s.drawn_raw.size() * 4);
       StoreU32(base, mesh + kMeshBonesDirty, 1);
       g_written_skins.push_back(mesh);
       g_stats.skins_posed++;
@@ -533,6 +663,9 @@ extern "C" REX_FUNC(sub_82862128)
   }
   bool continues = !added && t.info == info && step - t.step <= kMaxGap;
   t.gap = continues ? step - t.step : 1;
+  int change = continues ? SmallChange(t.cur.m, now.m, std::min(kMaxMove, kMaxStepMove * float(t.gap))) : kChangeSmall;
+  t.has_prev = continues && change == kChangeSmall;
+  g_stats.obj_why[change]++;
   if (continues && !t.has_prev)
   {
     g_stats.jumps++;
@@ -586,6 +719,7 @@ extern "C" REX_FUNC(sub_82ABC4C8)
   {
     s.data = data;
     s.bones = bones;
+    ReadSkin(base, s);
     return;
   }
   bool continues = same_layout && step - s.step <= kMaxGap;
@@ -594,8 +728,47 @@ extern "C" REX_FUNC(sub_82ABC4C8)
   s.cur.resize(size_t(count) * 16);
   s.data = data;
   s.bones = bones;
+  ReadSkin(base, s);
   s.count = count;
   s.has_prev = continues && s.prev.size() == s.cur.size();
+  // A bone that jumped or flipped (a ragdoll taking over, a pose snapped):
+  // the whole pose is drawn as the step's.
+  if (s.has_prev)
+  {
+    float max_move = std::min(kMaxMove, kMaxStepMove * float(s.gap));
+    for (size_t b = 0, n = s.cur.size(); b < n; b += 16)
+    {
+      // Bones the mesh's LOD does not use are not computed: they hold what
+      // the new allocation held (NaN, 1e38, zeros), different every step.
+      // Nothing draws them - only real transforms on both steps are judged.
+      if (!LooksLikeBone(s.prev.data() + b) || !LooksLikeBone(s.cur.data() + b))
+      {
+        continue;
+      }
+      // A bone turns faster than an object (a hand, a weapon: ~60° a step
+      // in a fast animation); only a flip or a jump is not drawn between.
+      if (int change = SmallChange(s.prev.data() + b, s.cur.data() + b, max_move, kMinBoneAxisCos))
+      {
+        s.has_prev = false;
+        g_stats.skin_jumps++;
+        g_stats.skin_why[change]++;
+        static int dumped = 0;
+        if (REXCVAR_GET(ao2_interp_objects_debug) && dumped < 24)
+        {
+          dumped++;
+          const float *p = s.prev.data() + b, *c = s.cur.data() + b;
+          Log("skin jump: mesh %08X bone %zu of %d, why %d, gap %u", mesh, b / 16, count, change, s.gap);
+          for (const float *m : {p, c})
+          {
+            Log("    %s %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f",
+                m == p ? "prev" : "cur ", m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11],
+                m[12], m[13], m[14], m[15]);
+          }
+        }
+        break;
+      }
+    }
+  }
   s.step = step;
 }
 

@@ -25,6 +25,11 @@ What the changes cover:
   host file under the game's name (populate, create, delete, rename) and copy a file left under that name over once,
   and `virtual_file_system.cpp` checks an entry's own host path before dropping it as gone
 - **Performance**: `timer_queue.cpp` waits on a high-resolution timer instead of spinning
+- **Log**: `xboxkrnl_io.cpp` logs a missing `.xxx` (Unreal Engine 3 asks for one before every `.bnk` / `.bik`) as a
+  trace, not a warning, and the stub `IoDismountVolumeByFileHandle` as debug; `virtual_file_system.cpp` no longer
+  warns about `ShaderDumpxe:\CompareBackEnds`; `xex_module.cpp` gives the export table's base and count when an
+  ordinal is out of bounds
+- **Achievements**: `achievement_manager.cpp` reads the unlock save through a stream (a non-ASCII folder broke it)
 - **Codegen** (`rexglue.exe`, not `rexruntime.dll`): `codegen/builders/context.cpp` emits a conditional tail call
   like an unconditional one (see the first game's notes). `port\rexglue\win-amd64\bin\rexglue.exe` is built from it.
 
