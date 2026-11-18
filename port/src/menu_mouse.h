@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include <rex/ppc.h>
 
@@ -44,6 +46,13 @@ namespace ao2::menumouse
   // 1's last pad poll on the game thread; *polled: GetTickCount64 of that poll
   // (old while the game thread loads a level).
   bool ScreenUp(uint64_t *polled);
+
+  // Any thread: the movie name of the menu screen on top at player 1's last
+  // pad poll ("AO3Screens.F03_Options"; "" when none).
+  std::string TopScreen();
+
+  // Game thread: the GFxMovieViews of the movies playing (menus, HUD).
+  std::vector<uint32_t> MovieViews(const uint8_t *base);
 
   // The pad button a wheel notch taps on the screen up now instead of the
   // menus' (the shop's parts: left / right), 0 for the menus'. Game thread.

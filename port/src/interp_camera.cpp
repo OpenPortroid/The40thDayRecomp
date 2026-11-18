@@ -47,6 +47,7 @@
 #include <rex/cvar.h>
 #include <rex/ppc.h>
 
+#include "aspect_ratio.h"
 #include "decouple.h"
 #include "log_files.h"
 #include "mouse_aim.h"
@@ -382,11 +383,13 @@ namespace
   {
     double want = std::clamp(REXCVAR_GET(ao2_fov), 50.0, 120.0);
     bool cinematic = controller && (LoadU32(base, controller + kCinematicFlags) & kCinematicMode);
-    if (want != kGameFov && !cinematic && fov > 1.0 && fov < 170.0)
+    const double wide = std::max(1.0, double(ao2::aspect::GuestWidth()) * 9.0 /
+                                         (double(ao2::aspect::GuestHeight()) * 16.0));
+    if ((want != kGameFov || wide > 1.0) && !cinematic && fov > 1.0 && fov < 170.0)
     {
       constexpr double kHalfDegree = 3.14159265358979323846 / 360.0;
       double k = std::tan(want * kHalfDegree) / std::tan(kGameFov * kHalfDegree);
-      fov = std::min(std::atan(std::tan(fov * kHalfDegree) * k) / kHalfDegree, 170.0);
+      fov = std::min(std::atan(std::tan(fov * kHalfDegree) * k * wide) / kHalfDegree, 170.0);
     }
     g_scene_fov.store(float(fov), std::memory_order_relaxed);
     return fov;

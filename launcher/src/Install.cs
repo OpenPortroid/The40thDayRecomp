@@ -89,9 +89,56 @@ namespace AO40Launcher
             return gameDir;
         }
 
+        // The folder the player chose for the game's files (the launcher's game_data_root; the game gets it as
+        // --game_data_root); empty: assets\ next to the game.
+        public static string AssetsOverride = "";
+
         public static string AssetsDir(string gameDir)
         {
+            if (!string.IsNullOrEmpty(AssetsOverride))
+            {
+                try
+                {
+                    return Path.GetFullPath(AssetsOverride).TrimEnd(Path.DirectorySeparatorChar, '/');
+                }
+                catch
+                {
+                }
+            }
             return Path.Combine(DataRoot(gameDir), "assets");
+        }
+
+        // The game's own folder name, made inside a folder the player picks (unless it is already the game's).
+        public const string FolderName = "Army of Two The 40th Day";
+
+        public static string InstallFolderFor(string picked)
+        {
+            string full = Path.GetFullPath(picked);
+            if (full.Length > Path.GetPathRoot(full).Length)
+            {
+                full = full.TrimEnd(Path.DirectorySeparatorChar, '/'); // not "D:\" itself
+            }
+            string name = Path.GetFileName(full);
+            if (string.Equals(name, FolderName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "assets", StringComparison.OrdinalIgnoreCase) ||
+                File.Exists(Path.Combine(full, "default.xex")) || Directory.Exists(Path.Combine(full, "AO3Game")))
+            {
+                return full;
+            }
+            return Path.Combine(full, FolderName);
+        }
+
+        // Free space on the drive of a folder (that may not exist yet); -1 when unknown.
+        public static long FreeSpace(string dir)
+        {
+            try
+            {
+                return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dir))).AvailableFreeSpace;
+            }
+            catch
+            {
+                return -1;
+            }
         }
 
         static string Sha1(string file)
@@ -540,7 +587,7 @@ namespace AO40Launcher
             {
                 if (game != null)
                 {
-                    CheckSpace(gameDir, game.Bytes);
+                    CheckSpace(assets, game.Bytes);
                     DeleteDir(temp);
                     Directory.CreateDirectory(temp);
                     report(L.T("Checking the game version"), 0);

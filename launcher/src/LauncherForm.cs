@@ -127,6 +127,8 @@ namespace AO40Launcher
 
         float scale = 1;
         Bitmap bgMainSrc, bgDimSrc, logo;
+        bool ClassicStyle { get { return S.Bool("classic_style"); } }
+        Font fReading;
         Bitmap bgMain, bgDim;
         FontFamily famCond, famReg;
         Font fLabel, fValue, fDesc, fSmall, fHint, fPlay, fInstall, fBtn, fTab;
@@ -136,13 +138,14 @@ namespace AO40Launcher
 
         // The settings' sections in the order of the side list; the achievements are a screen of their own (the main
         // menu's item), not in the list. A hairline in the list after the ones in TabBreaks.
-        string[] tabNames = { "DISPLAY", "GAME", "CONTROLS", "KEYBOARD", "GAMEPAD", "SPLIT-SCREEN", "NETWORK", "VERSION AND FILES", "ADVANCED", "ACHIEVEMENTS" };
+        string[] tabNames = { "DISPLAY", "GAMEPLAY", "MOUSE", "KEYBOARD", "GAMEPAD", "SPLIT-SCREEN", "NETWORK", "VERSION AND FILES", "ADVANCED", "ACHIEVEMENTS" };
         const int AchievementsTab = 9;
-        static readonly int[] TabBreaks = { 1, 5, 6 };
+        static readonly int[] TabBreaks = { 1, 4, 6 };
         List<Row>[] tabs;
         UiScreen screen = UiScreen.Main;
         int mainSel; // 0 = play, 1 = settings
         int tab;
+        int settingsTab; // the last settings section (tab is AchievementsTab while they are shown)
         int sel;
         bool searching;
         string searchLabel = "LOOKING FOR A HOST…"; // the Play button meanwhile
@@ -182,15 +185,16 @@ namespace AO40Launcher
                 scale = g.DpiX / 96f;
             }
             Rectangle wa = Screen.PrimaryScreen.WorkingArea;
-            scale = Math.Min(scale, Math.Min(wa.Width * 0.96f / W, wa.Height * 0.96f / H));
+            scale = StartScale(scale, wa);
             ClientSize = new Size((int)Math.Round(W * scale), (int)Math.Round(H * scale));
             Location = new Point(wa.X + (wa.Width - Width) / 2, wa.Y + (wa.Height - Height) / 2);
 
             L.Set(S["language"]);
             LoadResources();
             BuildRows();
-            tab = Math.Max(0, Math.Min(AchievementsTab - 1, S.Int("tab")));
+            tab = settingsTab = Math.Max(0, Math.Min(AchievementsTab - 1, S.Int("tab")));
             sel = FirstSelectable();
+            Installer.AssetsOverride = S["game_data_root"];
             gameExe = Game.Find(S);
             Game.ImportGameSettings(S, gameExe);
             // The launcher always opens on the main screen; without the game files its button reads
@@ -966,7 +970,6 @@ namespace AO40Launcher
             screen = scr;
             sel = s;
             instSel = s;
-            RefreshPads();
             if (scr == UiScreen.Settings && tabNames[tab] == "NETWORK")
             {
                 NatCheck.Wait(15000); // the connection check's result, not "Checking…"
@@ -1055,7 +1058,7 @@ namespace AO40Launcher
             }
             cancelInstall = true;
             cancelUpdate = true;
-            S["tab"] = tab.ToString(CultureInfo.InvariantCulture);
+            S["tab"] = settingsTab.ToString(CultureInfo.InvariantCulture);
             S.Save();
             base.OnFormClosing(e);
         }
@@ -1113,6 +1116,7 @@ namespace AO40Launcher
             famReg = Family("Segoe UI", "Arial");
             famLcd = famReg;
             fLabel = new Font(famCond, 18f, FontStyle.Regular, GraphicsUnit.Pixel);
+            fReading = new Font(Family("Bahnschrift", "Segoe UI", "Arial"), 16f, FontStyle.Regular, GraphicsUnit.Pixel);
             fValue = new Font(famCaps, 16f, FontStyle.Regular, GraphicsUnit.Pixel);
             fHead = new Font(famCaps, 34f, FontStyle.Regular, GraphicsUnit.Pixel);
             fHero = new Font(famCaps, 28f, FontStyle.Regular, GraphicsUnit.Pixel);
@@ -1265,20 +1269,11 @@ namespace AO40Launcher
                     Desc = "Multiplier while aiming (right button, scopes). Turning already accounts for zoom; 1.0 feels the same as unaimed."
                 },
                 Toggle("Invert Y axis", "invert_y", "Mouse up looks down (on top of the inversion setting in the game itself)."),
-                Toggle("Keyboard button prompts", "keyboard_prompts",
-                    "The game shows the keys bound to its buttons instead of the gamepad's (tutorials, hints, menus). " +
-                    "While a gamepad is in use its buttons come back."),
                 new Row
                 {
                     Kind = RowKind.Slider, Label = "Mouse in vehicles and turrets", Key = "stick_sens", Min = 0.25, Max = 3, Step = 0.05,
                     Format = times,
                     Desc = "Where the camera cannot be turned directly (turrets, vehicles, menus, online co-op) the mouse acts as the right stick; this is its sensitivity."
-                },
-                new Row
-                {
-                    Kind = RowKind.Info,
-                    Text = () => L.T("Keys and mouse buttons: the Keyboard tab. Gamepad buttons and sticks: the Gamepad tab. " +
-                                     "Two players on one PC: the Split-Screen tab.")
                 },
             };
 
@@ -1374,8 +1369,6 @@ namespace AO40Launcher
                     Desc = "Allow incoming connections to the game on every network type (Windows treats Radmin as public). " +
                            "Needs administrator rights: Windows will ask to confirm. Done once on both PCs."
                 },
-                Toggle("Co-op log", "coop_debug",
-                    "Writes coop_debug.log in the game folder: the online co-op lobby, for investigating connection problems."),
                 new Row
                 {
                     Kind = RowKind.Info,
@@ -1530,6 +1523,10 @@ namespace AO40Launcher
             // The launcher itself.
             var advanced = new List<Row>
             {
+                Toggle("Enable logging", "enable_logging", "Write game logs to files."),
+                Toggle("Co-op log", "coop_debug",
+                    "Writes coop_debug.log in the game folder: the online co-op lobby, for investigating connection problems."),
+                Toggle("Classic appearance", "classic_style", "Restore the previous launcher appearance.", "NO", "YES"),
                 Toggle("Close the launcher", "close_on_launch", "Close this window once the game has started.", "NO", "YES"),
                 new Row
                 {
@@ -1576,7 +1573,7 @@ namespace AO40Launcher
                     BorderStyle = BorderStyle.None,
                     BackColor = TextBoxBack,
                     ForeColor = TextLight,
-                    Font = new Font(famReg, 15f * scale, FontStyle.Regular, GraphicsUnit.Pixel),
+                    Font = new Font(famCond, 17f * scale, FontStyle.Regular, GraphicsUnit.Pixel),
                     MaxLength = row.MaxLen,
                     Text = S[row.Key],
                     Visible = false,
@@ -1670,6 +1667,9 @@ namespace AO40Launcher
             return Rectangle.Round(new RectangleF(r.X * scale, r.Y * scale, r.Width * scale, r.Height * scale));
         }
 
+        // The real text box's left inside its field plate (after the red notch).
+        const float TextBoxInset = 20;
+
         float ValueX
         {
             get { return ColX + ColW - 18 - ValueW; }
@@ -1748,8 +1748,8 @@ namespace AO40Launcher
                 }
                 if (show)
                 {
-                    float boxH = 22;
-                    r.Box.Bounds = ToDevice(new RectangleF(ValueX + 6, r.Y + (RowH - boxH) / 2 + 1, ValueW - 12, boxH));
+                    float boxH = 20;
+                    r.Box.Bounds = ToDevice(new RectangleF(ValueX + TextBoxInset, r.Y + (RowH - boxH) / 2 + 1, ValueW - TextBoxInset - 12, boxH));
                     r.Box.Enabled = r.Enabled();
                 }
                 if (r.Box.Visible != show)
@@ -1777,13 +1777,16 @@ namespace AO40Launcher
             hover = null;
             if (s == UiScreen.Settings)
             {
+                // The achievements are a screen of their own on the same tabs: SETTINGS opens the last section,
+                // not them (OpenAchievements switches to them after this).
+                tab = settingsTab;
                 sel = FirstSelectable();
             }
             else if (s == UiScreen.Install)
             {
                 RefreshInstalled();
                 instError = null;
-                instSel = !gameOk && srcGame == null ? 0 : !updateOk && srcUpdate == null ? 1 : 2;
+                instSel = !gameOk && srcGame == null ? 1 : !updateOk && srcUpdate == null ? 2 : 3;
             }
             else
             {
@@ -1802,6 +1805,7 @@ namespace AO40Launcher
                     return;
                 }
                 t = (t + AchievementsTab) % AchievementsTab;
+                settingsTab = t;
             }
             if (t == tab)
             {
@@ -1813,7 +1817,6 @@ namespace AO40Launcher
             tab = t;
             sel = FirstSelectable();
             scroll = 0;
-            padsAt = DateTime.MinValue;
             LayoutRows();
         }
 
@@ -2038,12 +2041,6 @@ namespace AO40Launcher
                 ShowToast(L.T("The game is already running"), true);
                 return;
             }
-            if (S.Bool("split_screen"))
-            {
-                // Two players here: nobody to look for on the network.
-                StartGame(null);
-                return;
-            }
             string manual = S["host_ip"].Trim();
             if (S["net_mode"] == "openportroid")
             {
@@ -2120,7 +2117,7 @@ namespace AO40Launcher
             }
             searching = false;
             Game.ImportGameSettings(S, gameExe); // changed in the game since the launcher opened
-            S["tab"] = tab.ToString(CultureInfo.InvariantCulture);
+            S["tab"] = settingsTab.ToString(CultureInfo.InvariantCulture);
             S.Save();
             try
             {
@@ -2131,8 +2128,7 @@ namespace AO40Launcher
                 ShowToast(L.F("Could not start the game: {0}", ex.Message), true);
                 return;
             }
-            ShowToast(S.Bool("split_screen") ? L.T("Starting split-screen")
-                : host != null ? L.F("Host found: {0} - joining", host) : L.T("No host found - hosting a game"), false);
+            ShowToast(host != null ? L.F("Host found: {0} - joining", host) : L.T("No host found - hosting a game"), false);
             if (S.Bool("close_on_launch"))
             {
                 Close();
@@ -2608,15 +2604,11 @@ namespace AO40Launcher
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (bgMain != null)
+            ApplyScale();
+            // While an edge is dragged the old backdrops are stretched (built again on release).
+            if (!liveSizing)
             {
-                bgMain.Dispose();
-                bgMain = null;
-            }
-            if (bgDim != null)
-            {
-                bgDim.Dispose();
-                bgDim = null;
+                DropBackdrops();
             }
             Invalidate();
         }
@@ -2733,9 +2725,14 @@ namespace AO40Launcher
             }
             Bitmap bg = screen == UiScreen.Main ? bgMain : bgDim;
             g.CompositingMode = CompositingMode.SourceCopy;
-            if (bg != null)
+            if (bg != null && bg.Size == ClientSize)
             {
                 g.DrawImageUnscaled(bg, 0, 0);
+            }
+            else if (bg != null)
+            {
+                g.InterpolationMode = InterpolationMode.Bilinear;
+                g.DrawImage(bg, new Rectangle(Point.Empty, ClientSize));
             }
             g.CompositingMode = CompositingMode.SourceOver;
 
@@ -2762,7 +2759,7 @@ namespace AO40Launcher
             else if (screen == UiScreen.Install)
             {
                 DrawInstall(g);
-                DrawTitleBar(g, "Installation", true, !installing);
+                DrawTitleBar(g, "Installation", false, false);
             }
             else
             {
@@ -2803,7 +2800,7 @@ namespace AO40Launcher
             bool install = gameExe != null && !Installed;
 
             // Bottom left, as the game's main menu: PLAY large, then SETTINGS, ACHIEVEMENTS (with the count), EXIT;
-            // the lit item on the red slanted bar with a white dot.
+            // the lit item on the red slanted bar.
             const float mx = 46;
             string playText = L.T(searching ? searchLabel : install ? "INSTALL" : "PLAY");
             var items = new[]
@@ -2813,6 +2810,19 @@ namespace AO40Launcher
                 new { Id = "achievements", Sel = 3, Text = L.T("ACHIEVEMENTS"), Font = fMenu, H = 36f, Side = achTotal > 0 ? achGot + " / " + achTotal : "" },
                 new { Id = "exit", Sel = 2, Text = L.T("EXIT"), Font = fMenu, H = 36f, Side = "" },
             };
+            if (!ClassicStyle)
+            {
+                using (var path = new GraphicsPath())
+                {
+                    path.AddEllipse(-240, 335, 710, 300);
+                    using (var shade = new PathGradientBrush(path))
+                    {
+                        shade.CenterColor = Color.FromArgb(140, InkDeep);
+                        shade.SurroundColors = new[] { Color.Transparent };
+                        g.FillPath(shade, path);
+                    }
+                }
+            }
             float y = 382;
             foreach (var it in items)
             {
@@ -2824,21 +2834,16 @@ namespace AO40Launcher
                 {
                     HighlightBar(g, bar, true);
                 }
-                float dot = it.Sel == 0 ? 9 : 7;
-                if (lit)
-                {
-                    using (var glow = new SolidBrush(Color.FromArgb(90, 255, 255, 255)))
-                    using (var white = new SolidBrush(Color.White))
-                    {
-                        g.FillEllipse(glow, bar.X + 18 - dot, y + it.H / 2 - dot, dot * 2, dot * 2);
-                        g.FillEllipse(white, bar.X + 18 - dot / 2, y + it.H / 2 - dot / 2, dot, dot);
-                    }
-                }
                 Color tc = lit ? Color.White : searching && it.Sel == 0 ? TextDim : Color.FromArgb(205, Paper);
                 Caps(g, it.Text, it.Font, tc, new RectangleF(bar.X + 34, y, w - 40, it.H), it.Sel == 0 ? 2.4f : 1.6f, StringAlignment.Near);
                 if (it.Side.Length > 0)
                 {
-                    Caps(g, it.Side, fSection, lit ? Color.White : TextDim, new RectangleF(bar.X, y, w - 20, it.H), 1.2f, StringAlignment.Far);
+                    // The count right after the item, on a small slanted tag (dark; white on the lit bar).
+                    float tx = bar.X + 34 + CapsWidth(g, it.Text, it.Font, 1.6f) + 12;
+                    float sw = CapsWidth(g, it.Side, fSection, 1.2f) + 18;
+                    var tag = new RectangleF(tx, y + it.H / 2 - 10, sw, 20);
+                    FillSkew(g, lit ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(170, 0, 0, 0), tag);
+                    Caps(g, it.Side, fSection, lit ? BloodInk : Ember, tag, 1.2f);
                 }
                 string id = it.Id;
                 int selIndex = it.Sel;
@@ -2859,11 +2864,9 @@ namespace AO40Launcher
             DrawVersionTag(g);
 
             // Bottom right: the project's links on red plates; before them, the gamepad's hints while it is in use.
-            const float plateW = 50, plateH = 38, linkCy = 614;
-            float px = W - 40 - plateW;
-            LinkPlate(g, new RectangleF(px, linkCy - plateH / 2, plateW, plateH), GitHubMarkPath, 16, Updates.ProjectPage, "GitHub");
-            px -= plateW + 10;
-            LinkPlate(g, new RectangleF(px, linkCy - plateH / 2, plateW, plateH), DiscordMarkPath, 24, DiscordInvite, "Discord");
+            const float linkCy = 612;
+            float px = LinkPlate(g, W - 40, linkCy, GitHubMarkPath, 16, Updates.ProjectPage, "GITHUB", L.T("SOURCE CODE"));
+            px = LinkPlate(g, px - 12, linkCy, DiscordMarkPath, 24, DiscordInvite, "DISCORD", L.T("COMMUNITY"));
             if (padInput)
             {
                 PadHints(g, px - 30, linkCy, new[] { new[] { "A" }, new[] { "Y" }, new[] { "B" } },
@@ -2925,27 +2928,50 @@ namespace AO40Launcher
             }
         }
 
-        // A link as the menu's red slanted plate with the site's mark in white; lifted under the mouse.
-        void LinkPlate(Graphics g, RectangleF r, string svg, float box, string url, string name)
+        // A link as a slanted dog tag: the site's mark in white on a red block, its name and what it is beside it on
+        // the dark; under the mouse the whole tag goes red and lifts. Ends at `right`; returns its left.
+        float LinkPlate(Graphics g, float right, float cy, string svg, float box, string url, string name, string sub)
         {
             string id = "link " + url;
             bool hv = IsHover(id);
+            const float h = 44, iconW = 50, padL = 12, padR = 22;
+            float tw = Math.Max(CapsWidth(g, name, fTag, 2.2f), CapsWidth(g, sub, fBack, 1.4f));
+            var r = new RectangleF(right - (iconW + padL + tw + padR), cy - h / 2, iconW + padL + tw + padR, h);
             if (hv)
             {
-                r.Offset(0, -3);
+                r.Offset(0, -2);
             }
+            float d = h * Slant;
             FillSkew(g, Color.FromArgb(150, 0, 0, 0), new RectangleF(r.X + 3, r.Y + 4, r.Width, r.Height));
-            FillSkew(g, hv ? Color.FromArgb(255, 40, 30) : Blood, r);
-            const float icon = 19;
+            if (hv)
+            {
+                FillBrush(g, r, false, true);
+            }
+            else
+            {
+                FillSkew(g, Color.FromArgb(215, InkDeep), r);
+                using (GraphicsPath p = SkewPath(r))
+                using (var pen = new Pen(Color.FromArgb(60, Paper), 1f))
+                {
+                    g.DrawPath(pen, p);
+                }
+            }
+            // The mark's block: the tag's left end.
+            var block = new RectangleF(r.X, r.Y, iconW + d, r.Height);
+            FillSkew(g, hv ? Color.FromArgb(120, 6, 6) : ClassicStyle ? Blood : Color.FromArgb(59, 50, 46), block);
+            const float icon = 21;
             GraphicsState state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TranslateTransform(r.X + (r.Width - icon) / 2, r.Y + (r.Height - icon) / 2);
+            g.TranslateTransform(block.X + (block.Width - icon) / 2, r.Y + (r.Height - icon) / 2);
             g.ScaleTransform(icon / box, icon / box);
             using (var b = new SolidBrush(Color.White))
             {
                 g.FillPath(b, Mark(svg));
             }
             g.Restore(state);
+            float tx = block.Right + padL - d / 2;
+            Caps(g, name, fTag, hv ? Color.White : PaperHi, new RectangleF(tx, r.Y + 7, tw, 16), 2.2f, StringAlignment.Near);
+            Caps(g, sub, fBack, hv ? Color.FromArgb(255, 220, 210) : TextDim, new RectangleF(tx - 3, r.Y + 25, tw, 12), 1.4f, StringAlignment.Near);
             AddHot(r, id, () =>
             {
                 try
@@ -2957,6 +2983,7 @@ namespace AO40Launcher
                     ShowToast(e.Message, true);
                 }
             });
+            return r.X;
         }
 
         // The network mode, bottom right over the art, above the Discord / GitHub links: two segments, the
@@ -3225,7 +3252,11 @@ namespace AO40Launcher
                 bool on = i == tab;
                 bool hv = IsHover("tab" + i);
                 var bar = new RectangleF(r.X + (on ? 6 : 0), r.Y + 2, r.Width, r.Height - 4);
-                if (on)
+                if (on && !ClassicStyle)
+                {
+                    FillSkew(g, Blood, new RectangleF(bar.X + 8, r.Y + 10, 11, 12));
+                }
+                else if (on)
                 {
                     HighlightBar(g, bar, true);
                     using (var white = new SolidBrush(Color.White))
@@ -3272,7 +3303,7 @@ namespace AO40Launcher
                 }
                 else if (cur.Desc != null)
                 {
-                    Note(g, aside, cur.Caption, L.T(cur.Desc), RowMeta(cur), aside.Height);
+                    Note(g, aside, ClassicStyle ? cur.Caption : null, L.T(cur.Desc), RowMeta(cur), aside.Height);
                 }
             }
             DrawHints(g);
@@ -3351,13 +3382,28 @@ namespace AO40Launcher
             {
                 case RowKind.Choice:
                 {
+                    if (r.Key == "enable_logging")
+                    {
+                        var check = new RectangleF(vr.X + (vr.Width - 16) / 2, vr.Y + (vr.Height - 16) / 2, 16, 16);
+                        using (var pen = new Pen(valColor, 1.5f))
+                        {
+                            g.DrawRectangle(pen, check.X, check.Y, check.Width, check.Height);
+                            if (S.Bool(r.Key))
+                                g.DrawLines(pen, new[] { new PointF(check.X + 3, check.Y + 8), new PointF(check.X + 7, check.Y + 12), new PointF(check.X + 13, check.Y + 4) });
+                        }
+                        AddHot(rr, id, () => Change(r, 1), index);
+                        break;
+                    }
                     int i = Array.IndexOf(r.Values, S[r.Key]);
                     string text = Sentence(i >= 0 ? r.ChoiceName(i) : S[r.Key]);
                     // As the game's options: "◂ VALUE ▸" in capitals (on / off too); a list's ▾ instead of ▸.
                     AddHot(rr, id, () => Change(r, r.Drop ? 0 : 1), index);
                     var tr = new RectangleF(vx + 18, r.Y, ValueW - 36, r.H);
-                    float tw = CapsWidth(g, text, fValue, 1.2f);
-                    if (tw > tr.Width)
+                    if (!ClassicStyle)
+                    {
+                        DrawText(g, text, fReading, valColor, tr, CenterFmt());
+                    }
+                    else if (CapsWidth(g, text, fValue, 1.2f) > tr.Width)
                     {
                         DrawText(g, text.ToUpper(), fValue, valColor, tr, CenterFmt());
                     }
@@ -3393,7 +3439,15 @@ namespace AO40Launcher
                     Color on = !enabled ? TextOff : selected ? Color.White : Paper;
                     Color off = selected ? Color.FromArgb(110, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255);
                     Meter(g, track, t, on, off);
-                    Caps(g, r.Format(v), fValue, valColor, new RectangleF(track.Right + 8, r.Y, vr.Right - track.Right - 8, r.H), 0.6f, StringAlignment.Far);
+                    var number = new RectangleF(track.Right + 8, r.Y, vr.Right - track.Right - 8, r.H);
+                    if (ClassicStyle)
+                        Caps(g, r.Format(v), fValue, valColor, number, 0.6f, StringAlignment.Far);
+                    else
+                        using (var fmt = CenterFmt())
+                        {
+                            fmt.Alignment = StringAlignment.Far;
+                            DrawText(g, r.Format(v), fReading, valColor, number, fmt);
+                        }
                     AddHot(rr, id, null, index);
                     if (enabled)
                     {
@@ -3409,11 +3463,10 @@ namespace AO40Launcher
                 }
                 case RowKind.Text:
                 {
-                    // A field: a line under the text (the box itself is the real text box, over it).
+                    // A field: the slanted plate (the box itself is the real text box, over it).
                     var box = new RectangleF(vx, r.Y + 5, ValueW, r.H - 10);
                     bool focused = r.Box != null && r.Box.Focused;
-                    Fill(g, TextBoxBack, box);
-                    Line(g, focused || selected ? Color.White : Color.FromArgb(110, Paper), box.X, box.Bottom - 1, box.Right, box.Bottom - 1, focused ? 2f : 1.4f);
+                    FieldPlate(g, box, selected, focused);
                     if (snapshotting)
                     {
                         // DrawToBitmap leaves the real text boxes out: paint the text.
@@ -3423,7 +3476,7 @@ namespace AO40Launcher
                         {
                             t = r.Placeholder();
                         }
-                        DrawText(g, t, fSmall, empty ? TextOff : TextLight, new RectangleF(box.X + 6, box.Y, box.Width - 12, box.Height),
+                        DrawText(g, t, fSmall, empty ? TextOff : TextLight, new RectangleF(box.X + TextBoxInset, box.Y, box.Width - TextBoxInset - 10, box.Height),
                             new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
                     }
                     AddHot(rr, id, () => Change(r, 0), index);

@@ -181,12 +181,52 @@ namespace AO40Launcher
             a("GRAPHICS", "ГРАФИКА", "GRAPHISMES", "GRAFIK", "GRÁFICOS", "GRAFICA");
             a("CONTROLS", "УПРАВЛЕНИЕ", "COMMANDES", "STEUERUNG", "CONTROLES", "COMANDI");
             a("NETWORK", "СЕТЬ", "RÉSEAU", "NETZWERK", "RED", "RETE");
+            a("MOUSE", "МЫШЬ", "SOURIS", "MAUS", "RATÓN", "MOUSE");
+            a("GAMEPLAY", "ИГРОВОЙ ПРОЦЕСС", "JOUABILITÉ", "SPIELABLAUF", "JUGABILIDAD", "GIOCABILITÀ");
+            a("Enable logging", "Записывать логи", "Activer les journaux", "Protokollierung aktivieren", "Activar los registros", "Attiva i registri");
+            a("Write game logs to files.", "Сохранять логи игры в файлы.", "Enregistrer les journaux du jeu dans des fichiers.", "Spielprotokolle in Dateien speichern.", "Guarda los registros del juego en archivos.", "Salva i registri di gioco su file.");
             a("ADVANCED", "ДОПОЛНИТЕЛЬНО", "AVANCÉ", "ERWEITERT", "AVANZADO", "AVANZATE");
             a("Tabs", "Вкладки", "Onglets", "Tabs", "Pestañas", "Schede");
             a("DISPLAY", "ЭКРАН", "AFFICHAGE", "ANZEIGE", "PANTALLA", "SCHERMO");
             a("GAME", "ИГРА", "JEU", "SPIEL", "JUEGO", "GIOCO");
             a("VERSION AND FILES", "ВЕРСИЯ И ФАЙЛЫ", "VERSION ET FICHIERS", "VERSION UND DATEIEN", "VERSIÓN Y ARCHIVOS", "VERSIONE E FILE");
             a("VERSION {0}", "ВЕРСИЯ {0}", "VERSION {0}", "VERSION {0}", "VERSIÓN {0}", "VERSIONE {0}");
+            a("Game folder", "Папка игры", "Dossier du jeu", "Spielordner", "Carpeta del juego", "Cartella del gioco");
+            a("{0} · {1} free", "{0} · свободно {1}", "{0} · {1} libres", "{0} · {1} frei", "{0} · {1} libres", "{0} · {1} liberi");
+            a("next to the game program (not found yet)", "рядом с программой игры (пока не найдена)",
+              "à côté du programme du jeu (pas encore trouvé)", "neben dem Spielprogramm (noch nicht gefunden)",
+              "junto al programa del juego (aún no encontrado)", "accanto al programma del gioco (non ancora trovato)");
+            a("Choose a folder for the game", "Выберите папку для игры", "Choisissez un dossier pour le jeu", "Ordner für das Spiel wählen",
+              "Elige una carpeta para el juego", "Scegli una cartella per il gioco");
+            a("The game is already installed in this folder", "В этой папке игра уже установлена", "Le jeu est déjà installé dans ce dossier",
+              "Das Spiel ist in diesem Ordner bereits installiert", "El juego ya está instalado en esta carpeta", "Il gioco è già installato in questa cartella");
+            a("YOUR OWN COPY OF THE GAME", "ИЗ ВАШЕЙ КОПИИ ИГРЫ", "DEPUIS VOTRE COPIE DU JEU", "AUS DEINER EIGENEN KOPIE",
+              "DESDE TU COPIA DEL JUEGO", "DALLA TUA COPIA DEL GIOCO");
+            a("DROP FILES HERE", "ПЕРЕТАЩИТЕ ФАЙЛЫ СЮДА", "DÉPOSEZ LES FICHIERS ICI", "DATEIEN HIERHER ZIEHEN", "SUELTA LOS ARCHIVOS AQUÍ",
+              "TRASCINA I FILE QUI");
+            a(".iso, a game folder, packages", ".iso, папка игры, пакеты", ".iso, dossier du jeu, paquets", ".iso, Spielordner, Pakete",
+              ".iso, carpeta del juego, paquetes", ".iso, cartella del gioco, pacchetti");
+            a("OPTIONAL", "НЕОБЯЗАТЕЛЬНО", "FACULTATIF", "OPTIONAL", "OPCIONAL", "FACOLTATIVO");
+            a("INSTALLING", "УСТАНОВКА", "INSTALLATION", "INSTALLATION", "INSTALANDO", "INSTALLAZIONE");
+            a("{0} needed · {1} free on {2}", "Нужно {0} · свободно {1} на {2}", "{0} nécessaires · {1} libres sur {2}",
+              "{0} benötigt · {1} frei auf {2}", "Se necesitan {0} · {1} libres en {2}", "Servono {0} · {1} liberi su {2}");
+            a("Choose the game and Title Update 3 to install", "Выберите игру и Title Update 3, чтобы установить",
+              "Choisissez le jeu et la Title Update 3 pour installer", "Wähle das Spiel und Title Update 3 zum Installieren",
+              "Elige el juego y la Title Update 3 para instalar", "Scegli il gioco e la Title Update 3 per installare");
+            a("Where the game's files go (about 8 GB): by default the assets folder next to the launcher, or any folder on any drive. " +
+              "A folder with the game already installed can be chosen too. Once the game is installed there, OPEN shows it.",
+              "Куда положить файлы игры (около 8 ГБ): по умолчанию папка assets рядом с лаунчером, либо любая папка на любом диске. " +
+              "Можно выбрать и папку, где игра уже установлена. Когда игра установлена, ОТКРЫТЬ покажет папку.",
+              "Où vont les fichiers du jeu (environ 8 Go) : par défaut le dossier assets à côté du lanceur, ou n'importe quel dossier sur n'importe quel disque. " +
+              "Un dossier où le jeu est déjà installé convient aussi. Une fois le jeu installé, OUVRIR l'affiche.",
+              "Wohin die Spieldateien kommen (etwa 8 GB): standardmäßig der Ordner assets neben dem Launcher, oder ein beliebiger Ordner auf einem beliebigen Laufwerk. " +
+              "Auch ein Ordner mit bereits installiertem Spiel geht. Ist das Spiel dort installiert, zeigt ÖFFNEN ihn.",
+              "Dónde van los archivos del juego (unos 8 GB): por defecto la carpeta assets junto al lanzador, o cualquier carpeta en cualquier disco. " +
+              "También vale una carpeta con el juego ya instalado. Una vez instalado, ABRIR la muestra.",
+              "Dove vanno i file del gioco (circa 8 GB): di default la cartella assets accanto al launcher, o qualsiasi cartella su qualsiasi disco. " +
+              "Va bene anche una cartella con il gioco già installato. Una volta installato, APRI la mostra.");
+            a("COMMUNITY", "СООБЩЕСТВО", "COMMUNAUTÉ", "COMMUNITY", "COMUNIDAD", "COMMUNITY");
+            a("SOURCE CODE", "ИСХОДНИКИ", "CODE SOURCE", "QUELLCODE", "CÓDIGO FUENTE", "CODICE SORGENTE");
             a("Version", "Версия", "Version", "Version", "Versión", "Versione");
             a("Default: {0}", "Стандартно: {0}", "Par défaut : {0}", "Standard: {0}", "Predeterminado: {0}", "Predefinito: {0}");
             a("BACK", "НАЗАД", "RETOUR", "ZURÜCK", "ATRÁS", "INDIETRO");
@@ -957,6 +997,8 @@ namespace AO40Launcher
               "Permette di saltare anche i filmati che il gioco originale non lascia saltare.");
             a("God mode (cheat)", "Бессмертие (чит)", "Mode dieu (triche)", "Gottmodus (Cheat)", "Modo dios (truco)",
               "Modalità dio (trucco)");
+            a("Classic appearance", "Прежнее оформление", "Apparence classique", "Klassisches Design", "Aspecto clásico", "Aspetto classico");
+            a("Restore the previous launcher appearance.", "Вернуть прежний вид лаунчера.", "Rétablir l’apparence précédente du lanceur.", "Das vorherige Launcher-Design verwenden.", "Recupera el aspecto anterior del lanzador.", "Ripristina l’aspetto precedente del launcher.");
             a("Close the launcher", "Закрывать лаунчер", "Fermer le lanceur", "Launcher schließen", "Cerrar el lanzador",
               "Chiudi il launcher");
             a("Close this window once the game has started.", "Закрывать это окно после запуска игры.",

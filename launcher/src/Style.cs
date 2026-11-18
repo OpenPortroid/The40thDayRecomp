@@ -50,21 +50,175 @@ namespace AO40Launcher
             }
         }
 
-        // The lit item: red fading to the right (strong: a menu item, fading out; else a row, fading to a tint).
-        static void HighlightBar(Graphics g, RectangleF r, bool fadeOut)
+        // The lit item: a slanted stroke of red paint (strong: a menu item, its end dry and streaky; else a row,
+        // fading to a tint).
+        void HighlightBar(Graphics g, RectangleF r, bool fadeOut)
         {
-            using (var b = new LinearGradientBrush(new RectangleF(r.X - 1, r.Y, r.Width + 2, r.Height), Color.FromArgb(230, Blood),
-                       Color.FromArgb(fadeOut ? 0 : 90, Blood), LinearGradientMode.Horizontal))
+            FillBrush(g, r, fadeOut, false);
+        }
+
+        // Paint strokes, built per size in device pixels (they are drawn many times a frame, the same few sizes).
+        readonly Dictionary<string, Bitmap> strokes = new Dictionary<string, Bitmap>();
+
+        void ClearStrokes()
+        {
+            foreach (Bitmap b in strokes.Values)
             {
-                if (fadeOut)
+                b.Dispose();
+            }
+            strokes.Clear();
+        }
+
+        // A stroke over the parallelogram in r: lit at the top edge, darker below, bristle streaks along it and a
+        // worn outline. fadeOut: the right end runs dry in streaks; solid: opaque across; else it fades to a tint.
+        void FillBrush(Graphics g, RectangleF r, bool fadeOut, bool solid)
+        {
+            int pw = Math.Max(4, (int)Math.Ceiling(r.Width * scale)), ph = Math.Max(4, (int)Math.Ceiling(r.Height * scale));
+            string key = pw + "x" + ph + (fadeOut ? "f" : solid ? "s" : "t");
+            Bitmap bmp;
+            if (!strokes.TryGetValue(key, out bmp))
+            {
+                if (strokes.Count > 96)
                 {
-                    b.InterpolationColors = new ColorBlend
-                    {
-                        Colors = new[] { Color.FromArgb(230, Blood), Color.FromArgb(140, Blood), Color.FromArgb(0, Blood) },
-                        Positions = new[] { 0f, 0.7f, 1f },
-                    };
+                    ClearStrokes();
                 }
-                FillSkew(g, b, r);
+                bmp = MakeStroke(pw, ph, r.Height * Slant * scale, fadeOut, solid, scale);
+                strokes[key] = bmp;
+            }
+            GraphicsState st = g.Save();
+            g.InterpolationMode = InterpolationMode.Bilinear;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.DrawImage(bmp, new RectangleF(r.X, r.Y, pw / scale, ph / scale));
+            g.Restore(st);
+        }
+
+        static float Smooth01(float e0, float e1, float x)
+        {
+            float t = Math.Max(0, Math.Min(1, (x - e0) / (e1 - e0)));
+            return t * t * (3 - 2 * t);
+        }
+
+        // Value noise along n samples: random steps every `step` samples, eased between (-1..1).
+        static float[] Noise1(Random rnd, int n, float step)
+        {
+            int k = (int)Math.Ceiling(n / Math.Max(1f, step)) + 2;
+            var knots = new float[k];
+            for (int i = 0; i < k; i++)
+            {
+                knots[i] = (float)(rnd.NextDouble() * 2 - 1);
+            }
+            var v = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float p = i / Math.Max(1f, step);
+                int a = (int)p;
+                float t = p - a;
+                t = t * t * (3 - 2 * t);
+                v[i] = knots[a] + (knots[a + 1] - knots[a]) * t;
+            }
+            return v;
+        }
+
+        static Bitmap MakeStroke(int pw, int ph, float d, bool fadeOut, bool solid, float k)
+        {
+            var rnd = new Random(pw * 7919 + ph * 31 + (fadeOut ? 1 : solid ? 2 : 3));
+            // Bristles: streaks along the stroke (a row each, ~1.5 px apart), a coarser wobble of the edges.
+            float[] bristle = Noise1(rnd, ph, 1.4f * k);
+            float[] bristle2 = Noise1(rnd, ph, 4f * k);
+            float[] edgeL = Noise1(rnd, ph, 3f * k);
+            float[] edgeR = Noise1(rnd, ph, 2.5f * k);
+            float[] edgeT = Noise1(rnd, pw, 6f * k);
+            float[] edgeB = Noise1(rnd, pw, 5f * k);
+            float[] grainCol = Noise1(rnd, pw, 9f * k);
+            var bmp = new Bitmap(pw, ph, PixelFormat.Format32bppArgb);
+            BitmapData bd = bmp.LockBits(new Rectangle(0, 0, pw, ph), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            var px = new byte[bd.Stride * ph];
+            float jit = 0.9f * k;
+            for (int y = 0; y < ph; y++)
+            {
+                float v = (y + 0.5f) / ph;
+                float xl = d * (1 - v) + edgeL[y] * jit + jit;
+                float xr = pw - d * v - jit - Math.Abs(edgeR[y]) * jit * 2.5f;
+                float streak = 0.5f + 0.5f * (0.65f * bristle[y] + 0.35f * bristle2[y]); // 0..1
+                // The row's own end when it runs dry.
+                float dryEnd = 0.6f + 0.4f * streak;
+                // Lit at the top, deeper below.
+                float lift = Smooth01(0.28f, 0f, v) * 0.55f;
+                float sink = Smooth01(0.55f, 1f, v) * 0.45f;
+                float rowTone = 1 + 0.10f * bristle[y] + 0.05f * bristle2[y];
+                for (int x = 0; x < pw; x++)
+                {
+                    float u = (x + 0.5f) / pw;
+                    float cov = Math.Max(0, Math.Min(1, x + 0.5f - xl + 0.5f)) * Math.Max(0, Math.Min(1, xr - (x + 0.5f) + 0.5f));
+                    float top = 0.6f * k + edgeT[x] * 0.7f * k, bottom = ph - 0.6f * k - Math.Abs(edgeB[x]) * 0.9f * k;
+                    cov *= Math.Max(0, Math.Min(1, y + 1 - top)) * Math.Max(0, Math.Min(1, bottom - y));
+                    if (cov <= 0)
+                    {
+                        continue;
+                    }
+                    float a;
+                    if (solid)
+                    {
+                        a = 1f;
+                    }
+                    else if (fadeOut)
+                    {
+                        a = u < 0.55f ? 0.92f - 0.2f * u : 0.81f * (1 - Smooth01(0.55f, 1f, u) * 0.55f);
+                        a *= 1 - Smooth01(dryEnd - 0.22f, dryEnd, u);
+                    }
+                    else
+                    {
+                        a = 0.9f - 0.55f * Smooth01(0f, 1f, u);
+                        a *= 0.93f + 0.07f * streak;
+                    }
+                    float grain = (float)(rnd.NextDouble() - 0.5) * 0.07f + grainCol[x] * 0.03f;
+                    float tone = rowTone + grain;
+                    float cr = (224 + (255 - 224) * lift - 224 * 0.4f * sink) * tone;
+                    float cg = (16 + 60 * lift) * tone;
+                    float cb = (16 + 46 * lift) * tone;
+                    // A brighter worn rim along the top edge.
+                    if (y < top + 1.4f * k)
+                    {
+                        cr = Math.Min(255, cr + 20);
+                        cg += 34;
+                        cb += 26;
+                    }
+                    int i = y * bd.Stride + x * 4;
+                    px[i] = (byte)Math.Max(0, Math.Min(255, cb));
+                    px[i + 1] = (byte)Math.Max(0, Math.Min(255, cg));
+                    px[i + 2] = (byte)Math.Max(0, Math.Min(255, cr));
+                    px[i + 3] = (byte)Math.Max(0, Math.Min(255, a * cov * 255));
+                }
+            }
+            System.Runtime.InteropServices.Marshal.Copy(px, 0, bd.Scan0, px.Length);
+            bmp.UnlockBits(bd);
+            return bmp;
+        }
+
+        // A field to type into or to press a key for: a dark slanted plate sunk into the screen (a shadow at its top
+        // left), a hairline rim, a red notch at its left end; selected: a brighter rim; active (typing, waiting
+        // for a key): a red rim and a red line under it.
+        void FieldPlate(Graphics g, RectangleF r, bool selected, bool active)
+        {
+            FillSkew(g, Color.FromArgb(150, 0, 0, 0), new RectangleF(r.X - 1.5f, r.Y - 1.5f, r.Width, r.Height));
+            FillSkew(g, TextBoxBack, r);
+            float d = r.Height * Slant;
+            // Inner shade along the top: the plate is cut into the screen.
+            using (var b = new LinearGradientBrush(new RectangleF(r.X, r.Y, r.Width, r.Height * 0.5f + 1), Color.FromArgb(90, 0, 0, 0),
+                       Color.FromArgb(0, 0, 0, 0), LinearGradientMode.Vertical))
+            {
+                FillSkew(g, b, new RectangleF(r.X + d * 0.5f, r.Y, r.Width - d * 0.5f, r.Height * 0.5f));
+            }
+            using (GraphicsPath p = SkewPath(r))
+            using (var pen = new Pen(active ? Blood : selected ? Color.FromArgb(170, Paper) : Color.FromArgb(52, 255, 255, 255), active ? 1.6f : 1f))
+            {
+                g.DrawPath(pen, p);
+            }
+            // The notch: a short red slash at the left end.
+            FillSkew(g, active || selected ? Blood : Color.FromArgb(150, Blood), new RectangleF(r.X + 3, r.Y + 3, 5 + d * (r.Height - 6) / r.Height, r.Height - 6));
+            if (active)
+            {
+                Line(g, Blood, r.X + 2, r.Bottom + 3, r.Right - d - 2, r.Bottom + 3, 2f);
             }
         }
 
@@ -187,10 +341,10 @@ namespace AO40Launcher
             const float pad = 18;
             float w = area.Width;
             var tf = new StringFormat();
-            SizeF ts = g.MeasureString(title.ToUpperInvariant(), fNoteTitle, (int)(w - pad * 2), tf);
+            SizeF ts = title == null ? SizeF.Empty : g.MeasureString(title.ToUpperInvariant(), fNoteTitle, (int)(w - pad * 2), tf);
             SizeF bs = string.IsNullOrEmpty(body) ? SizeF.Empty : g.MeasureString(body, fDesc, (int)(w - pad * 2), tf);
             float metaH = string.IsNullOrEmpty(meta) ? 0 : 30;
-            float h = Math.Min(maxH, pad + ts.Height + (bs.Height > 0 ? 8 + bs.Height : 0) + metaH + pad);
+            float h = Math.Min(maxH, pad + ts.Height + (bs.Height > 0 ? (title == null ? 0 : 8) + bs.Height : 0) + metaH + pad);
             var paper = new RectangleF(0, 0, w, h);
             GraphicsState st = g.Save();
             g.TranslateTransform(area.X, area.Y);
@@ -205,13 +359,16 @@ namespace AO40Launcher
                 }
                 g.FillPolygon(shadow, sh);
             }
-            using (var b = new SolidBrush(NotePaper))
+            using (var b = new SolidBrush(title == null ? Color.FromArgb(205, 194, 174) : NotePaper))
             {
                 g.FillPolygon(b, edge);
             }
             float y = pad;
-            DrawText(g, title.ToUpperInvariant(), fNoteTitle, NoteInk, new RectangleF(pad, y, w - pad * 2, ts.Height + 2), tf);
-            y += ts.Height + 8;
+            if (title != null)
+            {
+                DrawText(g, title.ToUpperInvariant(), fNoteTitle, NoteInk, new RectangleF(pad, y, w - pad * 2, ts.Height + 2), tf);
+                y += ts.Height + 8;
+            }
             if (bs.Height > 0)
             {
                 DrawText(g, body, fDesc, NoteInk, new RectangleF(pad, y, w - pad * 2, Math.Max(0, h - y - metaH - pad / 2)), tf);

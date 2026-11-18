@@ -259,6 +259,11 @@ namespace AO40Launcher
                 }
             }
             // The game's language is the launcher's ("auto": Windows' language).
+            if (s["game_data_root"].Length > 0)
+            {
+                // The game's files where the player installed them (not assets\ next to the game).
+                a.Add("--game_data_root=" + s["game_data_root"]);
+            }
             a.Add("--ao2_game_language=" + (string.IsNullOrEmpty(s["language"]) ? "auto" : s["language"]));
             a.Add("--ao2_aspect_ratio=" + s["aspect_ratio"]);
             a.Add("--ao2_native_gpu_resolution_scale=" + Num(Math.Max(1.0, Math.Min(4.0, s.Double("render_scale")))));
@@ -310,25 +315,14 @@ namespace AO40Launcher
                 a.Add("--net_gamertag=" + tag);
             }
 
-            // Split-screen: the players' devices and the second one's name. Off, every device is player 1's
-            // and nobody else signs in.
-            if (s.Bool("split_screen"))
-            {
-                a.Add("--max_local_users=2");
-                a.Add("--input_player1=" + s["p1_input"]);
-                a.Add("--input_player2=" + s["p2_input"]);
-                string tag2 = s["gamertag2"].Trim();
-                if (tag2.Length > 0)
-                {
-                    a.Add("--user_gamertag_2=" + tag2);
-                }
-            }
-            else
-            {
-                a.Add("--max_local_users=1");
-                a.Add("--input_player1=keyboard,pads");
-                a.Add("--input_player2=none");
-            }
+            // Campaign assigns the devices when both players join in the game.
+            a.Add("--input_player1=keyboard,pads");
+            a.Add("--input_player2=none");
+            string tag2 = s["gamertag2"].Trim();
+            if (tag2.Length > 0)
+                a.Add("--user_gamertag_2=" + tag2);
+            if (s.Bool("enable_logging"))
+                a.Add("--log_to_files=true");
 
             // Bindings: all of them, so the launcher's page is what the game uses. A flag needs a value:
             // "none" binds nothing.

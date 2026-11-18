@@ -5,6 +5,7 @@
 // may call into the game (console commands, travel, cheats, the debug menu).
 #include <rex/ppc.h>
 
+#include "aspect_ratio.h"
 #include "audio_settings.h"
 #include "autopilot.h"
 #include "cheats.h"
@@ -18,6 +19,7 @@
 extern "C" REX_FUNC(__imp__sub_8276EB90);
 extern "C" REX_FUNC(sub_8276EB90)
 {
+  ao2::aspect::Tick(ctx, base);
   ao2::menumouse::GameThreadTick();
   ao2::skip::GameThreadTick(ctx, base);
   ao2::masks::CinematicTick(ctx, base);

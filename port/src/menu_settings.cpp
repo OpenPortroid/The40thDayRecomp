@@ -105,6 +105,7 @@ REXCVAR_DECLARE(bool, ao2_audio_background_mute);
 REXCVAR_DECLARE(double, ao2_volume_speech);
 REXCVAR_DECLARE(double, ao2_volume_effects);
 REXCVAR_DECLARE(double, ao2_volume_music);
+REXCVAR_DECLARE(double, ao2_subtitles_scale);
 REXCVAR_DECLARE(double, ao2_mouse_sensitivity);
 REXCVAR_DECLARE(double, ao2_mouse_zoom_sensitivity);
 REXCVAR_DECLARE(double, ao2_mouse_stick_sensitivity);
@@ -322,8 +323,8 @@ namespace
                   AO2_SET(ao2_saturation), 0.0, 2.0, 0.05)}};
       Row aspect = Choice(
           "ASPECT RATIO", "СООТНОШЕНИЕ СТОРОН",
-          "Shape of the picture; Auto follows the window. Takes effect when the game is started again.",
-          "Форма картинки; «Авто» - по окну. Применяется после перезапуска игры.",
+          "Shape of the picture; Auto follows the window.",
+          "Форма картинки; «Авто» - по окну.",
           [] {
             const std::string &now = REXCVAR_GET(ao2_aspect_ratio);
             for (int i = 0; i < kAspectCount; ++i)
@@ -408,7 +409,10 @@ namespace
            Toggle("MUTE IN THE BACKGROUND", "БЕЗ ЗВУКА В ФОНЕ",
                   "The sound fades out while the game's window is not in focus (Alt+Tab).",
                   "Звук затихает, пока окно игры не в фокусе (Alt+Tab).", AO2_GET_BOOL(ao2_audio_background_mute),
-                  AO2_SET_BOOL(ao2_audio_background_mute))}};
+                  AO2_SET_BOOL(ao2_audio_background_mute)),
+           Choice("SUBTITLE SIZE", "РАЗМЕР СУБТИТРОВ", "The size of the voice lines' subtitles.",
+                  "Размер текста субтитров к репликам.", AO2_GET(ao2_subtitles_scale), AO2_SET(ao2_subtitles_scale),
+                  {0.8, 1.0, 1.3}, {{"SMALL", "МАЛЕНЬКИЕ"}, {"MEDIUM", "СРЕДНИЕ"}, {"LARGE", "БОЛЬШИЕ"}})}};
       p[kMouse] = Page{
           "MOUSE", "МЫШЬ", "MOUSE SETTINGS", "НАСТРОЙКИ МЫШИ",
           {Slider("SENSITIVITY", "ЧУВСТВИТЕЛЬНОСТЬ", "How fast the mouse turns the camera.",
@@ -623,7 +627,8 @@ namespace
                                {"ao2_audio_background_mute", Bool(REXCVAR_GET(ao2_audio_background_mute))},
                                {"ao2_volume_speech", Num(REXCVAR_GET(ao2_volume_speech))},
                                {"ao2_volume_effects", Num(REXCVAR_GET(ao2_volume_effects))},
-                               {"ao2_volume_music", Num(REXCVAR_GET(ao2_volume_music))}});
+                               {"ao2_volume_music", Num(REXCVAR_GET(ao2_volume_music))},
+                               {"ao2_subtitles_scale", Num(REXCVAR_GET(ao2_subtitles_scale))}});
       break;
     case kMouse:
       WriteKeys("mapping.toml", {{"ao2_mouse_sensitivity", Num(REXCVAR_GET(ao2_mouse_sensitivity))},
@@ -1344,6 +1349,93 @@ namespace
   std::string g_name;
   bool g_b_held = false;
   uint16_t g_strip_held = 0; // presses kept from the screen until released
+
+  // The main menu's options items (F03) under the cursor, by their text. An
+  // item (mMenuItemN_mc) is turned ~20° and scaled 1.15; its label sprite (on
+  // its first depth, 15 down) holds a left-aligned field 650-735 wide and 73
+  // high (52 px font), and its highlight is a band of scan lines far wider
+  // still: the items' shapes reach over their neighbours and far past their
+  // words. An item is the text's own width (and a margin), and across the
+  // list the band halfway to the next item's text (in the label's turned
+  // space, where the items lie one under another). The game's item index, or
+  // kPortItemBase + the port's, or -1.
+  constexpr int kPortItemBase = 1000;
+  constexpr double kTextLeftMargin = 10.0, kTextRightMargin = 16.0; // label units (~1.15 px)
+  int MainOptionsItemAt(PPCContext &ctx, uint8_t *base, uint32_t view)
+  {
+    struct Label
+    {
+      int id;
+      double mx, my;   // the cursor in the label's space
+      double width;    // its text's
+      double center;   // its text's middle, down
+    };
+    Label labels[16 + kItemCount];
+    int count = 0;
+    auto add = [&](int id, const std::string &item) {
+      Value inst = Invoke(ctx, base, view, item + ".getInstanceAtDepth", {-16383});
+      if (inst.type != kTypeString || count >= int(std::size(labels)))
+      {
+        return;
+      }
+      Value w = GetVariable(ctx, base, view, inst.s + ".text_txt.textWidth");
+      Value h = GetVariable(ctx, base, view, inst.s + ".text_txt.textHeight");
+      Value fy = GetVariable(ctx, base, view, inst.s + ".text_txt._y");
+      Value mx = GetVariable(ctx, base, view, inst.s + "._xmouse");
+      Value my = GetVariable(ctx, base, view, inst.s + "._ymouse");
+      if (w.type != kTypeNumber || h.type != kTypeNumber || mx.type != kTypeNumber || my.type != kTypeNumber ||
+          w.n <= 0.0)
+      {
+        return;
+      }
+      // The field's gutter is 2 on each side.
+      labels[count++] = {id, mx.n, my.n, w.n, (fy.type == kTypeNumber ? fy.n : 2.0) + 2.0 + h.n / 2.0};
+    };
+    int n = std::clamp(int(Number(ctx, base, view, kGroup + ".mControls.length", 0.0)), 0, 16);
+    for (int i = 0; i < n; ++i)
+    {
+      if (!IsTrue(Invoke(ctx, base, view, Control(i) + ".isVisible", {})) ||
+          !IsTrue(Invoke(ctx, base, view, Control(i) + ".isEnabled", {})))
+      {
+        continue;
+      }
+      Value t = GetVariable(ctx, base, view, Control(i) + ".mView.mClip._target");
+      if (t.type == kTypeString)
+      {
+        add(i, LevelPath(t.s));
+      }
+    }
+    for (int k = 0; k < kItemCount; ++k)
+    {
+      add(kPortItemBase + k, g_items.clips[k]);
+    }
+    if (count == 0)
+    {
+      return -1;
+    }
+    // The step from one item to the next in the label's space: the same
+    // cursor is that much higher in the next item's.
+    double step = 0.0;
+    for (int i = 0; i + 1 < count; ++i)
+    {
+      double d = std::fabs(labels[i].my - labels[i + 1].my);
+      step = step == 0.0 || (d > 1.0 && d < step) ? d : step;
+    }
+    int best = -1;
+    double best_off = 1e9;
+    for (int i = 0; i < count; ++i)
+    {
+      const Label &l = labels[i];
+      double half = step > 1.0 ? step / 2.0 : 30.0;
+      double off = std::fabs(l.my - l.center);
+      if (l.mx >= 2.0 - kTextLeftMargin && l.mx <= 4.0 + l.width + kTextRightMargin && off <= half && off < best_off)
+      {
+        best = l.id;
+        best_off = off;
+      }
+    }
+    return best;
+  }
 } // namespace
 
 namespace ao2::menusettings
@@ -1375,15 +1467,45 @@ namespace ao2::menusettings
     }
   }
 
+  int OptionsItemAt(PPCContext &ctx, uint8_t *base, uint32_t view, const std::string &group, int32_t x, int32_t y)
+  {
+    if (!g_object || view != g_view || g_pause || !IsOptions(g_name) || g_items.source.empty() || group != kGroup)
+    {
+      return kNotOptionsItems;
+    }
+    return MainOptionsItemAt(ctx, base, view);
+  }
+
   bool Mouse(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y, bool click)
   {
     if (!g_object || view != g_view)
     {
       return false;
     }
+    // The main menu's items: by their text (MainOptionsItemAt), the game's
+    // as well (menu_mouse.cpp asks OptionsItemAt).
+    if (IsOptions(g_name) && !g_items.source.empty() && !g_pause)
+    {
+      int at = MainOptionsItemAt(ctx, base, view);
+      int k = at - kPortItemBase;
+      if (k < 0 || k >= kItemCount)
+      {
+        return false;
+      }
+      if (g_items.highlighted != k)
+      {
+        PlaySound(ctx, base, view, SoundItem());
+      }
+      ItemHighlight(ctx, base, view, k);
+      if (click)
+      {
+        ItemOpen(ctx, base, view, ItemPage(k), k);
+      }
+      return true;
+    }
     // Where two items' (or rows') shapes overlap, the lower one wins, as
     // for the game's items (menu_mouse.cpp GroupItemAt): looked at from the
-    // bottom up. The main menu's items reach well above their text.
+    // bottom up.
     if (IsOptions(g_name) && !g_items.source.empty())
     {
       for (int k = kItemCount - 1; k >= 0; --k)

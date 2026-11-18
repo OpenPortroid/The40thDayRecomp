@@ -1,7 +1,17 @@
 # Written by the game's F1 menu (Graphics).
+ao2_native_gpu_resolution_scale = 2.00
+ao2_aspect_ratio = "21:9"
+ao2_fps_unlock = true
+ao2_fps_target = 144
+ao2_fps_overlay = 1
 ao2_vsync = false
 ao2_anisotropy = 16
 ao2_sharpen = 0.00
 ao2_brightness = 1.00
 ao2_contrast = 1.00
 ao2_saturation = 1.00
+ao2_antialiasing = 2
+ao2_ambient_occlusion = 1
+ao2_depth_of_field = true
+ao2_motion_blur = 1.00
+ao2_fov = 90

@@ -11,6 +11,8 @@
 //   checkpoint the way the game's own loads do (sub_824DDAD8): the URL
 //   Checkpoint?LocalPlayers=1?AutoSpawnPAI=1?LoadSaveGame?CheckpointToLoad=<name>
 //   goes to the travel event sub_824A79E0 of [[[GWorld +80] +140]];
+//   "set <cvar> <value>" sets one of the port's cvars (tests: the aspect
+//   ratio while the game runs);
 //   "travel <url>" sends any URL that way; "teleport X Y Z" puts the
 //   player's pawn there.
 // - Queue(): the same lines from the app.
@@ -22,6 +24,12 @@
 //   hook at the end). Both machines rewrite their own travel alike, so the
 //   lockstep stays in step; once per run, so a restart after dying reloads
 //   the checkpoint reached.
+//
+// A checkpoint is loaded from the front end's main menu (or the title
+// screen): from a screen past it (Options, Campaign...) the level change
+// left that screen's movie up over the level (F01 and F00 are closed by it,
+// F03_Options is not). So the screen is backed out of first (B, as the
+// player would) and the travel waits for the main menu.
 //
 // Every URL the game travels to goes to console_cmd.log (the travel event).
 //
@@ -38,6 +46,7 @@
 #include "guest_call.h"
 #include "input_script.h"
 #include "log_files.h"
+#include "menu_mouse.h"
 #include "ue3_reflect.h"
 
 #include <algorithm>
@@ -71,6 +80,21 @@ namespace
   constexpr uint32_t kTitleScreenShown = 0x824D5BF0; // (): AO3Screens.F00_TitleScreen is among the shown screens
   constexpr auto kMenuSettle = std::chrono::seconds(2);
   constexpr auto kLoadLimit = std::chrono::minutes(3);
+  constexpr auto kBackStep = std::chrono::milliseconds(1200); // between the B presses
+  constexpr auto kBackLimit = std::chrono::seconds(10);       // then the load goes ahead anyway
+
+  // A checkpoint waiting for the front end to be backed out to its main menu.
+  std::string g_pending_checkpoint;
+  clock::time_point g_pending_since{}, g_pending_press{};
+
+  // A front-end screen past the main menu is on top (its movie is not closed
+  // by the level change).
+  bool DeepFrontEnd()
+  {
+    std::string top = ao2::menumouse::TopScreen();
+    return top.rfind("AO3Screens.F", 0) == 0 && top != "AO3Screens.F00_TitleScreen" &&
+           top != "AO3Screens.F01_MainMenu";
+  }
 
   std::mutex g_queue_mutex;
   // steady_clock ticks of the last checkpoint load by the port (0: none).
@@ -180,8 +204,25 @@ namespace
     char name[64];
     if (std::sscanf(line.c_str(), "checkpoint %63s", name) == 1)
     {
+      if (DeepFrontEnd())
+      {
+        g_pending_checkpoint = name;
+        g_pending_since = clock::now();
+        g_pending_press = {};
+        Logf("checkpoint %s: backing out of %s to the main menu first\n", name, ao2::menumouse::TopScreen().c_str());
+        Remember(line, "back to the main menu first", true);
+        return true;
+      }
       bool ok = ao2::console::LoadCheckpoint(ctx, base, name);
       Remember(line, ok ? "" : "no travel target", ok);
+      return ok;
+    }
+    char cvar[64], value[192];
+    if (std::sscanf(line.c_str(), "set %63s %191[^\n]", cvar, value) == 2)
+    {
+      bool ok = rex::cvar::SetFlagByName(cvar, value);
+      Logf("set %s %s%s\n", cvar, value, ok ? "" : " (no such cvar)");
+      Remember(line, ok ? "" : "no such cvar", ok);
       return ok;
     }
     if (line.rfind("travel ", 0) == 0)
@@ -319,6 +360,27 @@ namespace ao2::console
     }
 
     StartCheckpoint(ctx, base);
+
+    if (!g_pending_checkpoint.empty())
+    {
+      auto now = clock::now();
+      if (DeepFrontEnd() && now - g_pending_since < kBackLimit)
+      {
+        if (now - g_pending_press >= kBackStep)
+        {
+          g_pending_press = now;
+          ao2::input::Run("b");
+        }
+      }
+      else if (now - g_pending_press >= kBackStep || now - g_pending_since >= kBackLimit)
+      {
+        // On the main menu, and its intro under way: the travel after a step.
+        std::string name = std::move(g_pending_checkpoint);
+        g_pending_checkpoint.clear();
+        bool ok = ao2::console::LoadCheckpoint(ctx, base, name);
+        Logf("checkpoint %s: from %s%s\n", name.c_str(), ao2::menumouse::TopScreen().c_str(), ok ? "" : " (no travel target)");
+      }
+    }
 
     std::vector<std::string> queued;
     {

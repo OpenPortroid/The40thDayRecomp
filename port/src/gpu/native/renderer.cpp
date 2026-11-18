@@ -9795,6 +9795,11 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       source = it->second.get();
     }
 
+    // The live aspect ratio (aspect_ratio.cpp): the game draws the top left
+    // GuestWidth x GuestHeight of a 1280x720 back buffer.
+    width = std::min(width, ao2::aspect::GuestWidth());
+    height = std::min(height, ao2::aspect::GuestHeight());
+
     // The previous frame's present (present thread) must be issued before the
     // back buffer index is read or the swap chain resized.
     HRESULT present_hr = g_presenter.Wait();

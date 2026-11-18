@@ -43,20 +43,21 @@ namespace AO40Launcher
             { "op_key", "" },
             { "host_ip", "" },
             { "gamertag", "" },
-            { "split_screen", "0" },
             { "gamertag2", "" },
-            { "p1_input", "keyboard" },
-            { "p2_input", "pads" },
             { "pad_left_stick", "LS" },
             { "pad_right_stick", "RS" },
             { "pad_invert_left_y", "0" },
             { "pad_invert_right_y", "0" },
+            { "enable_logging", "0" },
             { "coop_debug", "0" },
             { "extra_args", "" },
             { "close_on_launch", "1" },
             { "desktop_shortcut", "1" },
             { "game_path", "" },
             { "tab", "0" },
+            { "classic_style", "0" },
+            { "launcher_width", "0" },
+            { "game_data_root", "" },
             { "binds_version", BindsVersion },
         };
 
@@ -221,7 +222,7 @@ namespace AO40Launcher
         // Everything but the game's path and the OpenPortroid key (the player's name).
         public void Reset()
         {
-            string game = this["game_path"], seen = this["seen_version"], key = this["op_key"];
+            string game = this["game_path"], seen = this["seen_version"], key = this["op_key"], data = this["game_data_root"];
             values.Clear();
             foreach (var kv in Defaults)
             {
@@ -230,6 +231,7 @@ namespace AO40Launcher
             values["game_path"] = game;
             values["seen_version"] = seen;
             values["op_key"] = key;
+            values["game_data_root"] = data; // where the game is installed, not a preference
         }
     }
 }

@@ -51,6 +51,7 @@
 #include <cstring>
 #include <functional>
 #include <initializer_list>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -390,6 +391,13 @@ namespace
     {
       return kNoItems;
     }
+    // The main menu's options items: by their text (their shapes reach over
+    // their neighbours).
+    int options = ao2::menusettings::OptionsItemAt(ctx, base, view, group, x, y);
+    if (options != ao2::menusettings::kNotOptionsItems)
+    {
+      return options >= 0 && options < 1000 ? options : -1;
+    }
     int hit = -1;
     int n = std::clamp(int(count.n), 0, 64);
     for (int i = 0; i < n; ++i)
@@ -470,10 +478,10 @@ namespace
   // click closes the game window.
   constexpr int kPortId = 2100; // an item or row of the port's settings (menu_settings.cpp)
   constexpr int kExitId = 2000; // apart from every screen's ids: 700 was the shop's first part category, a click on it closed the game
-  // "Выход": the game's Russian text is CP1251 on the Latin-1 code points, so
-  // each CP1251 byte (FB F5 EE E4) goes in as the UTF-8 of U+00xx. The font
-  // draws the Cyrillic Ve from the Latin B slot (look-alikes reuse Latin).
-  constexpr char kExitText[] = "B\xC3\xBB\xC3\xB5\xC3\xAE\xC3\xA4";
+  // "Выход" in the game's Russian encoding (CP1251 on the Latin-1 code points,
+  // ao2::lang::GameText); "EXIT" in the other languages, whose fonts would
+  // draw those bytes as accented Latin ("BÛÕÎÄ").
+  std::string ExitText() { return ao2::lang::Russian() ? ao2::lang::GameText("Выход") : std::string("EXIT"); }
   constexpr char kExitClip[] = "resizableExit";
   const std::string kMainMenu = "AO3Screens.F01_MainMenu";
   const std::string kCampaignMenu = "AO3Screens.F02_Campaign";
@@ -501,6 +509,8 @@ namespace
   std::atomic<bool> g_campaign_top{false};  // Campaign Mode is the top screen (player 1's last poll)
   std::atomic<bool> g_screen_up{false};     // a menu screen is up (player 1's last poll)
   std::atomic<uint64_t> g_screen_polled{0}; // GetTickCount64 of that poll
+  std::mutex g_top_mutex;
+  std::string g_top_name; // g_top_mutex: the top menu screen's movie at that poll ("" none)
   // An A taken by the port (Versus, the exit item), kept from the game until
   // let go: the popup opened for it must not take it as its own press.
   bool g_a_held = false;
@@ -603,7 +613,7 @@ namespace
       if (inst.type == kTypeString &&
           GetVariable(ctx, base, m.view, inst.s + ".text_txt.text").type == kTypeString)
       {
-        labelled = SetString(ctx, base, m.view, inst.s + ".text_txt.text", kExitText);
+        labelled = SetString(ctx, base, m.view, inst.s + ".text_txt.text", ExitText());
       }
     }
     g_exit.object = m.object;
@@ -1973,6 +1983,22 @@ namespace ao2::menumouse
 
   bool CampaignOnTop() { return g_campaign_top.load(std::memory_order_relaxed); }
 
+  std::vector<uint32_t> MovieViews(const uint8_t *base)
+  {
+    std::vector<uint32_t> views;
+    for (const Movie &m : Movies(base))
+    {
+      views.push_back(m.view);
+    }
+    return views;
+  }
+
+  std::string TopScreen()
+  {
+    std::lock_guard lock(g_top_mutex);
+    return g_top_name;
+  }
+
   bool ScreenUp(uint64_t *polled)
   {
     *polled = g_screen_polled.load(std::memory_order_relaxed);
@@ -1995,6 +2021,10 @@ namespace ao2::menumouse
     g_campaign_top.store(campaign, std::memory_order_relaxed);
     g_screen_up.store(top != nullptr, std::memory_order_relaxed);
     g_screen_polled.store(GetTickCount64(), std::memory_order_relaxed);
+    {
+      std::lock_guard lock(g_top_mutex);
+      g_top_name = top ? top->name : std::string();
+    }
     ao2::split::OnTopScreen(top && (top->name == kMainMenu || top->name == kCampaignMenu));
     // Both players have their devices and player 2 is signed in: what
     // F02_Campaign's AssignP2ControllerInputHandler does on player 2's A

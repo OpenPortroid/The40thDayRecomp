@@ -32,6 +32,17 @@ namespace AO40Launcher
             "STORY", "COMBAT", "CO-OP", "CHOICES", "COLLECTION", "VERSUS", "CHAPTERS OF DECEIT"
         };
 
+        // The last section: the Chapters of Deceit package's.
+        public static string DlcSection
+        {
+            get { return Sections[Sections.Length - 1]; }
+        }
+
+        public static bool IsDlc(Entry e)
+        {
+            return e.Section == Sections.Length - 1;
+        }
+
         static string Dir
         {
             get { return Path.Combine(UserData.Root, "cache", "achievements"); }
@@ -212,9 +223,9 @@ namespace AO40Launcher
                 }
                 e.Icon = IconOf(e.Image);
             }
-            // Section by section; within one, the catalog's order (the game's).
+            // Section by section (story first, the downloadable content's last); within one, the catalog's order.
             return list.Select((e, i) => new { e, i })
-                .OrderBy(x => x.e.Section < 0 ? int.MaxValue : x.e.Section).ThenBy(x => x.i)
+                .OrderBy(x => x.e.Section < 0 ? int.MaxValue - 1 : x.e.Section).ThenBy(x => x.i)
                 .Select(x => x.e).ToList();
         }
 
@@ -295,19 +306,22 @@ namespace AO40Launcher
                 Click = ResetAchievements, Enabled = () => got > 0,
                 Desc = "Lock every achievement again. Saves and game progress stay as they are; the old list is kept as a copy next to it."
             });
-            foreach (var section in all.GroupBy(e => e.Section))
+            // One list for the game's own achievements; only the downloadable content's get a heading of their own.
+            foreach (var part in all.GroupBy(e => Achievements.IsDlc(e)))
             {
-                string name = section.Key >= 0 && section.Key < Achievements.Sections.Length ? Achievements.Sections[section.Key] : "OTHER";
-                int sGot = section.Count(e => e.Unlocked != null);
-                int sCount = section.Count();
-                achievementRows.Add(new Row
+                if (part.Key)
                 {
-                    Kind = RowKind.Info,
-                    Text = () => L.T(name),
-                    Frac = () => sCount > 0 ? (float)sGot / sCount : 0,
-                    Count = () => sGot + " / " + sCount
-                });
-                foreach (Achievements.Entry e in section)
+                    int sGot = part.Count(e => e.Unlocked != null);
+                    int sCount = part.Count();
+                    achievementRows.Add(new Row
+                    {
+                        Kind = RowKind.Info,
+                        Text = () => L.T(Achievements.DlcSection),
+                        Frac = () => sCount > 0 ? (float)sGot / sCount : 0,
+                        Count = () => sGot + " / " + sCount
+                    });
+                }
+                foreach (Achievements.Entry e in part)
                 {
                     // The description is drawn by DrawAchievementDesc (a hidden one opens on a click).
                     achievementRows.Add(new Row { Kind = RowKind.Achievement, Label = e.Label, Ach = e });

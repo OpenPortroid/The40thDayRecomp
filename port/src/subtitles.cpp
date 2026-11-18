@@ -27,7 +27,10 @@
 // time is inside it.
 //
 // Drawn by the frame rate overlay's ImGui layer (perf_host.cpp), centred
-// near the bottom of the picture, white on a dark band.
+// in the lower part of the picture, above the HUD's prompts and the menus'
+// help bar. No band behind the text: the face is Bahnschrift, the one closest
+// to the game's own type (ue3_fonts.cpp draws its Cyrillic in it), warm white
+// with a dark outline and a soft drop shadow, as the HUD's text has.
 #include "subtitles.h"
 
 #include "ui_theme.h"
@@ -43,6 +46,7 @@
 #include <bit>
 #include <cctype>
 #include <cfloat>
+#include <cmath>
 #include <chrono>
 #include <cstring>
 #include <deque>
@@ -63,7 +67,7 @@ REXCVAR_DEFINE_BOOL(ao2_subtitles, true, "Gameplay", "Subtitles for the voice li
 REXCVAR_DEFINE_STRING(ao2_subtitles_language, "auto", "Gameplay",
                       "Subtitles' language: auto (Russian when Windows is in Russian), en, ru, "
                       "ru_mat (Russian with the swearing kept)");
-REXCVAR_DEFINE_DOUBLE(ao2_subtitles_scale, 1.0, "Gameplay", "Subtitles' text size (1 = 32 px at 1080 lines)");
+REXCVAR_DEFINE_DOUBLE(ao2_subtitles_scale, 1.0, "Gameplay", "Subtitles' text size (1 = 34 px at 1080 lines)");
 REXCVAR_DEFINE_BOOL(ao2_subtitles_log, false, "Debug",
                     "Log every voice source the sound engine starts, with its key (tools\\subs)");
 
@@ -73,7 +77,8 @@ namespace
 
   constexpr uint32_t kKeyBytes = 4096;
   constexpr size_t kShown = 3;
-  constexpr float kBaseSize = 32.0f;
+  constexpr float kBaseSize = 34.0f;
+  constexpr float kBottom = 0.86f; // the newest line's bottom, of the picture's height
   constexpr float kFade = 0.15f;  // s
   constexpr float kLinger = 0.6f; // s after the line
 
@@ -383,15 +388,17 @@ namespace ao2::subs
     float screen = std::clamp(float(GetSystemMetrics(SM_CYSCREEN)) / 1080.0f, 1.0f, 2.5f);
     float size = kBaseSize * screen * float(std::clamp(REXCVAR_GET(ao2_subtitles_scale), 0.5, 2.0));
     g_font = nullptr;
-    for (const char *path : {"C:\\Windows\\Fonts\\seguisb.ttf", "C:\\Windows\\Fonts\\segoeui.ttf",
-                             "C:\\Windows\\Fonts\\arialbd.ttf"})
+    // Bahnschrift (Windows 10 and later): its default instance is the
+    // regular weight (Draw emboldens it a little).
+    for (const char *path : {"C:\\Windows\\Fonts\\bahnschrift.ttf", "C:\\Windows\\Fonts\\seguisb.ttf",
+                             "C:\\Windows\\Fonts\\segoeui.ttf", "C:\\Windows\\Fonts\\arialbd.ttf"})
     {
       if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
       {
         continue;
       }
       ImFontConfig config;
-      config.OversampleH = 2;
+      config.OversampleH = 3;
       config.OversampleV = 1;
       if ((g_font = atlas->AddFontFromFileTTF(path, size, &config, kRanges)))
       {
@@ -470,11 +477,18 @@ namespace ao2::subs
     float scale = std::clamp(vp->Size.y / 1080.0f, 0.5f, 2.5f);
     float size = kBaseSize * scale * float(std::clamp(REXCVAR_GET(ao2_subtitles_scale), 0.5, 2.0));
     float wrap = std::min(vp->Size.x * 0.7f, size * 34.0f);
-    float pad_x = size * 0.45f, pad_y = size * 0.12f, gap = size * 0.18f;
+    float gap = size * 0.3f;
     ImDrawList *dl = ImGui::GetForegroundDrawList();
+    // The outline and the shadow: copies of the text around it (8 directions)
+    // and below right, wider and fainter for the shadow's soft edge.
+    static const ImVec2 kRing[] = {{1, 0}, {0.707f, 0.707f}, {0, 1}, {-0.707f, 0.707f},
+                                   {-1, 0}, {-0.707f, -0.707f}, {0, -1}, {0.707f, -0.707f}};
+    float px = std::max(1.0f, size / 34.0f); // a pixel of the text at its size
+    float outline = 1.6f * px, bold = 0.6f * px;
+    ImVec2 drop(1.5f * px, 2.5f * px);
 
     // Bottom up: the newest line lowest.
-    float bottom = vp->Pos.y + vp->Size.y * 0.92f;
+    float bottom = vp->Pos.y + vp->Size.y * kBottom;
     for (auto item = items.rbegin(); item != items.rend(); ++item)
     {
       // Wrapped into rows, each centred.
@@ -499,23 +513,40 @@ namespace ao2::subs
           ++p;
         }
       }
-      float row_h = size * 1.12f;
+      float row_h = size * 1.08f;
       float top = bottom - rows.size() * row_h;
       for (size_t r = 0; r < rows.size(); ++r)
       {
         ImVec2 sz = font->CalcTextSizeA(size, FLT_MAX, 0.0f, rows[r].first, rows[r].second);
         float x = vp->Pos.x + (vp->Size.x - sz.x) * 0.5f;
         float y = top + r * row_h;
-        // The rows' bands touch without overlapping.
-        float band_top = r == 0 ? y - pad_y : y, band_bottom = r + 1 == rows.size() ? y + row_h + pad_y : y + row_h;
-        dl->AddRectFilled(ImVec2(x - pad_x, band_top), ImVec2(x + sz.x + pad_x, band_bottom),
-                          ao2::ui::Fade(IM_COL32(0, 0, 0, 150), item->alpha), size * 0.12f);
-        ImU32 shadow = ao2::ui::Fade(IM_COL32(0, 0, 0, 220), item->alpha);
-        dl->AddText(font, size, ImVec2(x + scale * 1.5f, y + scale * 1.5f), shadow, rows[r].first, rows[r].second);
-        dl->AddText(font, size, ImVec2(x, y), ao2::ui::Fade(IM_COL32(255, 255, 255, 255), item->alpha),
-                    rows[r].first, rows[r].second);
+        x = std::floor(x);
+        y = std::floor(y);
+        const char *a = rows[r].first, *b = rows[r].second;
+        // The soft shadow: a wide faint ring below right, then a tighter one.
+        ImU32 haze = ao2::ui::Fade(IM_COL32(0, 0, 0, 34), item->alpha);
+        ImU32 shadow = ao2::ui::Fade(IM_COL32(0, 0, 0, 70), item->alpha);
+        for (const ImVec2 &d : kRing)
+        {
+          dl->AddText(font, size, ImVec2(x + drop.x + d.x * 3.5f * px, y + drop.y + d.y * 3.5f * px), haze, a, b);
+        }
+        for (const ImVec2 &d : kRing)
+        {
+          dl->AddText(font, size, ImVec2(x + drop.x + d.x * 1.5f * px, y + drop.y + d.y * 1.5f * px), shadow, a, b);
+        }
+        // The outline, close and dark.
+        ImU32 edge = ao2::ui::Fade(IM_COL32(8, 8, 6, 200), item->alpha);
+        for (const ImVec2 &d : kRing)
+        {
+          dl->AddText(font, size, ImVec2(x + d.x * outline, y + d.y * outline), edge, a, b);
+          dl->AddText(font, size, ImVec2(x + bold + d.x * outline, y + d.y * outline), edge, a, b);
+        }
+        // The text: warm white, drawn twice a fraction apart for a heavier stem.
+        ImU32 ink = ao2::ui::Fade(IM_COL32(242, 236, 220, 255), item->alpha);
+        dl->AddText(font, size, ImVec2(x, y), ink, a, b);
+        dl->AddText(font, size, ImVec2(x + bold, y), ink, a, b);
       }
-      bottom = top - gap - pad_y * 2.0f;
+      bottom = top - gap;
     }
   }
 } // namespace ao2::subs
