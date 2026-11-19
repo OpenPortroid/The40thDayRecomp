@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
+<title>Mask Creator</title>
+<style>
+:root {
+  color-scheme: dark;
+  --ink: #141414;
+  --panel: #1d1c1b;
+  --field: #151515;
+  --control: #292826;
+  --line: #383633;
+  --edge: #514d47;
+  --paper: #f3efe8;
+  --muted: #bcb4a9;
+  --blood: #e74b40;
+  --ember: #e7b36d;
+  --ok: #acd082;
+  --error: #ff9184;
+  --body: Bahnschrift, "Segoe UI", system-ui, sans-serif;
+  --display: Impact, "Arial Narrow", var(--body);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  min-height: 100dvh;
+  margin: 0;
+  background: var(--ink);
+  color: var(--paper);
+  font: 14px/1.35 var(--body);
+}
+html, aside, .stage, .tabpane, .layers-panel { scrollbar-width: thin; scrollbar-color: #68615a transparent; }
+button, input, select, textarea { font: inherit; }
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 14px 22px;
+  background: #21201f;
+  border-bottom: 1px solid var(--edge);
+}
+h1 {
+  flex: none;
+  margin: 0;
+  padding: 2px 0 3px 13px;
+  border-left: 4px solid var(--blood);
+  color: var(--paper);
+  font: 28px/1.1 var(--display);
+  letter-spacing: .075em;
+  text-transform: uppercase;
+}
+.project-actions { display: flex; gap: 5px; flex-wrap: wrap; margin-left: auto; }
+.project-actions button { background: transparent; border-color: transparent; }
+.project-actions button:hover:not(:disabled) { background: var(--control); border-color: var(--edge); }
+.target { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 4px; background: var(--field); }
+.target button { min-height: 30px; padding-inline: 11px; border-color: transparent; background: transparent; }
+.target button.on { color: #fff5f1; border-color: #8c3933; background: #4b2522; }
+button.primary { color: #fff8f5; border-color: #c7473a; background: #a13229; font-weight: 600; }
+button.primary:hover:not(:disabled) { color: #fff; border-color: #f07868; background: #b93d32; }
+
+main {
+  display: grid;
+  grid-template-columns: minmax(218px, 248px) minmax(0, 1fr) minmax(270px, 304px);
+  grid-template-areas: "tools stage inspector";
+  min-height: 0;
+}
+aside { min-width: 0; min-height: 0; background: var(--panel); }
+.tools { grid-area: tools; border-right: 1px solid var(--line); }
+.right { grid-area: inspector; border-left: 1px solid var(--line); }
+section { min-width: 0; border-bottom: 1px solid var(--line); }
+h2 {
+  margin: 0;
+  padding: 10px 13px 9px;
+  color: var(--paper);
+  background: #242220;
+  border-bottom: 1px solid var(--line);
+  font: 600 12px/1.2 var(--body);
+  letter-spacing: .13em;
+  text-transform: uppercase;
+}
+.pad { padding: 9px 12px; }
+
+button, select, textarea, input[type=text], input[type=number] {
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  color: var(--paper);
+  background: var(--control);
+}
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: #a29384; color: #fff; }
+button:disabled { opacity: .46; cursor: default; }
+textarea, select, input[type=text], input[type=number] { background: var(--field); }
+textarea { width: 100%; resize: vertical; }
+select { max-width: 100%; text-overflow: ellipsis; }
+select option { color: var(--paper); background: var(--panel); }
+:focus-visible { outline: 2px solid var(--ember); outline-offset: 2px; }
+
+.tabs { display: flex; padding: 0 9px; background: #211f1e; border-bottom: 1px solid var(--line); }
+.tabs button {
+  flex: 1;
+  min-height: 36px;
+  padding-inline: 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.tabs button.on { color: var(--paper); border-bottom-color: var(--blood); }
+.tabs button:focus-visible { outline-offset: -3px; }
+.tabpane { display: none; }
+.tabpane.on { display: block; }
+.lib { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; padding: 9px 10px; }
+.lib button { aspect-ratio: 1; padding: 3px; display: grid; place-items: center; border-color: #45413b; }
+.lib button:hover { background: #39332e; }
+.lib canvas { display: block; width: 100%; height: auto; }
+
+.stage {
+  grid-area: stage;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  min-height: 0;
+  padding-bottom: 12px;
+  background:
+    repeating-linear-gradient(to right, transparent 0 23px, #f3efe808 23px 24px),
+    repeating-linear-gradient(to bottom, transparent 0 23px, #f3efe808 23px 24px),
+    radial-gradient(ellipse at 50% 32%, #252423, var(--ink) 77%);
+}
+.stage-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #1d1c1b;
+  border-bottom: 1px solid var(--line);
+}
+.stage-head h2 { border: 0; background: none; }
+.stage-head span { color: var(--ember); padding-right: 13px; font-size: 12px; letter-spacing: .05em; }
+.canvaswrap {
+  position: relative;
+  width: min(640px, calc(100% - 30px), max(235px, calc(100dvh - 272px)));
+  aspect-ratio: 1;
+  flex: none;
+  background: #101010;
+  outline: 1px solid #766d62;
+  box-shadow: 0 0 0 4px #201f1d, 0 0 0 5px #3e3a36, 0 10px 24px #0007;
+  margin: 5px 0 2px;
+}
+.canvaswrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#overlay { cursor: default; }
+.toolbar { display: flex; flex-wrap: wrap; width: 100%; gap: 5px 9px; justify-content: center; padding: 0 10px; }
+.tool-group { display: flex; gap: 3px; }
+.tool-group + .tool-group { border-left: 1px solid var(--edge); padding-left: 8px; }
+.toolbar button { min-width: 32px; }
+.toolbar #tDel { color: #ffab9d; }
+
+.hint { color: var(--muted); font-size: 12px; }
+.note {
+  width: min(525px, calc(100% - 28px));
+  margin: 0;
+  padding: 8px 11px;
+  color: var(--muted);
+  background: #20201f;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--ember);
+  font-size: 12px;
+}
+
+.row { display: flex; align-items: center; gap: 7px; margin: 5px 0; }
+.row label { flex: 0 0 91px; color: var(--muted); }
+.row select, .row input[type=text], .row input[type=range] { flex: 1; min-width: 0; }
+.row output { flex: 0 0 32px; text-align: right; font-variant-numeric: tabular-nums; }
+input[type=range] {
+  appearance: none;
+  height: 23px;
+  margin: 0;
+  background:
+    repeating-linear-gradient(to right, #9b8d7e90 0 1px, transparent 1px 9%) center 17px / 100% 4px no-repeat,
+    linear-gradient(var(--edge), var(--edge)) center 10px / 100% 2px no-repeat;
+}
+input[type=range]::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 16px;
+  background: var(--blood);
+  border: 1px solid #ff9c88;
+  border-radius: 2px;
+  cursor: ew-resize;
+}
+input[type=color] {
+  flex: none;
+  width: 34px;
+  height: 27px;
+  padding: 2px;
+  border: 1px solid #786054;
+  border-radius: 0;
+  background: var(--field);
+  cursor: pointer;
+}
+.swatches { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 3px; margin: 5px 0; }
+.swatches button { min-height: 0; aspect-ratio: 1; padding: 0; }
+.check { display: flex; align-items: center; gap: 6px; color: var(--muted); min-height: 24px; }
+.check input { accent-color: var(--blood); }
+.preview-panel { display: grid; grid-template-columns: minmax(0, 140px) minmax(0, 1fr); gap: 10px; align-items: center; }
+#view3d {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  background: radial-gradient(circle at 50% 35%, #383431, #161616 74%);
+  border: 1px solid var(--edge);
+  cursor: grab;
+  touch-action: none;
+}
+#hint3d { margin: 2px 0 0; }
+
+.layers { list-style: none; margin: 0; padding: 7px 9px; }
+.layers li { display: flex; align-items: center; gap: 7px; padding: 3px 5px; cursor: pointer; border: 1px solid transparent; }
+.layers li:hover { background: var(--control); }
+.layers li.sel { border-color: #8c3933; border-left-color: var(--blood); background: #432523; }
+.layers li canvas { width: 28px; height: 28px; background: var(--field); flex: none; }
+.layers li .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layers li button { min-height: 28px; padding: 2px 6px; background: transparent; border-color: transparent; }
+.empty { color: var(--muted); padding: 5px 3px; }
+
+#slotsBox .row label { flex: 0 0 auto; }
+.slots { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 8px 0; }
+.slots button { position: relative; min-height: 0; padding: 0; aspect-ratio: 1; overflow: hidden; background: var(--field); }
+.slots button.on { outline: 2px solid #ff6250; outline-offset: 1px; }
+.slots button img { width: 100%; height: 100%; display: block; }
+.slots button .badge { position: absolute; right: 0; bottom: 0; font-size: 10px; background: var(--paper); color: var(--ink); padding: 0 3px; }
+.slots button .emptyslot { display: grid; place-items: center; height: 100%; font-size: 10px; color: var(--muted); }
+.slots button .num { position: absolute; left: 2px; top: 1px; font-size: 10px; color: white; background: #140d0aca; padding: 0 2px; }
+#status { color: var(--muted); font-size: 12px; margin: 7px 0 0; min-height: 1.35em; }
+#status.err { color: var(--error); }
+#status.ok { color: var(--ok); }
+.slot-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.slot-buttons button { padding-inline: 4px; line-height: 1.15; }
+#slotsBox[hidden] + .slot-buttons .slot-action { display: none; }
+
+@media (min-width: 700px) {
+  body { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+  aside, .stage { overflow-x: hidden; overflow-y: auto; }
+  .tools { display: flex; flex-direction: column; overflow: hidden; }
+  .add-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .tabpane { overflow: auto; }
+  .layers-panel { flex: 0 0 auto; min-height: 96px; max-height: 32%; overflow: auto; }
+  .layers-panel h2 { position: sticky; top: 0; z-index: 1; }
+}
+@media (max-width: 979px) {
+  header { flex-wrap: wrap; gap: 10px; padding: 10px 15px; }
+  main { grid-template-columns: clamp(160px, 22vw, 214px) minmax(0, 1fr) clamp(213px, 28vw, 270px); }
+  .tabs { padding-inline: 4px; gap: 1px; }
+  .tabs button { padding-inline: 4px; font-size: 12px; }
+  .lib { padding-inline: 6px; }
+  .lib button { min-height: 0; }
+  .preview-panel { grid-template-columns: minmax(0, 105px) minmax(0, 1fr); }
+  .row label { flex-basis: 74px; font-size: 12px; }
+  .slot-buttons button { font-size: 12px; }
+}
+@media (max-width: 699px) {
+  header { gap: 8px; }
+  h1 { font-size: 24px; }
+  .project-actions { width: 100%; margin: 0; }
+  main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "stage" "tools" "inspector"; }
+  .tools { border-right: 0; }
+  .right { border-left: 0; }
+  .canvaswrap { width: min(calc(100% - 30px), 450px); }
+  .lib { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+@media (forced-colors: active) {
+  .target button.on, .tabs button.on, button.primary, .layers li.sel { border-color: Highlight; color: Highlight; }
+  h1, .note { border-color: Highlight; }
+  input[type=range] { appearance: auto; background: none; }
+  input[type=range]::-webkit-slider-thumb { appearance: auto; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Mask Creator</h1>
+  <div class="target" role="group" aria-label="Что рисуем">
+    <button data-target="mask" aria-pressed="false" class="on">Маска</button>
+    <button data-target="shoulder" aria-pressed="false">Наплечник</button>
+  </div>
+  <div class="project-actions" role="group" aria-label="Проект">
+    <button id="btnNew" title="Начать заново">Новый</button>
+    <button id="btnOpen" title="Открыть проект (.json)">Открыть</button>
+    <button id="btnSaveJson" title="Сохранить проект (.json)">Сохранить проект</button>
+    <input type="file" id="fileJson" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<main>
+  <aside class="tools" aria-label="Инструменты и слои">
+    <section class="add-panel">
+      <h2>Добавить</h2>
+      <div class="tabs" role="group" aria-label="Что добавить">
+        <button class="on" data-tab="shapes" aria-pressed="true">Фигуры</button>
+        <button data-tab="text" aria-pressed="false">Текст</button>
+        <button data-tab="image" aria-pressed="false">Картинка</button>
+      </div>
+      <div class="tabpane on" id="tab-shapes"><div class="lib" id="lib"></div></div>
+      <div class="tabpane" id="tab-text">
+        <div class="pad">
+          <textarea id="newText" rows="2">TWO</textarea>
+          <div class="row"><label for="newFont">Шрифт</label>
+            <select id="newFont">
+              <option value="Impact, 'Arial Black', sans-serif">Impact</option>
+              <option value="'Arial Black', Arial, sans-serif">Arial Black</option>
+              <option value="Stencil, 'Stencil Std', Impact, sans-serif">Stencil</option>
+              <option value="Georgia, 'Times New Roman', serif">Georgia</option>
+              <option value="'Courier New', monospace">Courier</option>
+              <option value="'Segoe Script', 'Brush Script MT', cursive">Script</option>
+              <option value="'Old English Text MT', 'Blackletter', serif">Old English</option>
+            </select>
+          </div>
+          <button class="primary" id="btnAddText">Добавить текст</button>
+        </div>
+      </div>
+      <div class="tabpane" id="tab-image">
+        <div class="pad">
+          <p class="hint">PNG или JPG: логотип, фото, текстура. Прозрачность сохраняется.</p>
+          <button class="primary" id="btnAddImage">Выбрать файл…</button>
+          <input type="file" id="fileImage" accept="image/*" hidden>
+        </div>
+      </div>
+    </section>
+    <section class="layers-panel">
+      <h2>Слои</h2>
+      <ul class="layers" id="layers"></ul>
+    </section>
+  </aside>
+
+  <div class="stage">
+    <div class="stage-head"><h2>Текстура</h2><span>256 × 256</span></div>
+    <div class="canvaswrap" id="wrap">
+      <canvas id="view"></canvas>
+      <canvas id="overlay"></canvas>
+    </div>
+    <div class="toolbar" role="group" aria-label="Редактирование текстуры">
+      <div class="tool-group" role="group" aria-label="История">
+        <button id="tUndo" title="Отменить (Ctrl+Z)" aria-label="Отменить (Ctrl+Z)">↶</button>
+        <button id="tRedo" title="Повторить (Ctrl+Y)" aria-label="Повторить (Ctrl+Y)">↷</button>
+      </div>
+      <div class="tool-group" role="group" aria-label="Преобразования">
+        <button id="tFlipH" title="Отразить по горизонтали" aria-label="Отразить по горизонтали">⇋</button>
+        <button id="tFlipV" title="Отразить по вертикали" aria-label="Отразить по вертикали">⇵</button>
+        <button id="tRotL" title="Повернуть на −15°" aria-label="Повернуть на −15°">⟲</button>
+        <button id="tRotR" title="Повернуть на +15°" aria-label="Повернуть на +15°">⟳</button>
+        <button id="tCenter" title="По центру" aria-label="По центру">⊕</button>
+      </div>
+      <div class="tool-group" role="group" aria-label="Порядок слоёв">
+        <button id="tUp" title="Слой выше" aria-label="Слой выше">▲</button>
+        <button id="tDown" title="Слой ниже" aria-label="Слой ниже">▼</button>
+      </div>
+      <div class="tool-group" role="group" aria-label="Действия со слоем">
+        <button id="tMirror" title="Зеркальная копия">⧉ зеркало</button>
+        <button id="tDup" title="Копия (Ctrl+D)">Копия</button>
+        <button id="tDel" title="Удалить (Del)">Удалить</button>
+      </div>
+    </div>
+    <p class="note">Тяните слой или двигайте его стрелками. Углы меняют размер, верхняя точка вращает. Shift снимает ограничение пропорций или задаёт шаг 15° при повороте.</p>
+  </div>
+
+  <aside class="right" aria-label="Превью и параметры">
+    <section id="preview3d">
+      <h2>3D-превью</h2>
+      <div class="pad preview-panel">
+        <canvas id="view3d" title="Тяните, чтобы повернуть; колесо — приблизить; двойной щелчок — сбросить"></canvas>
+        <div>
+          <label class="check"><input type="checkbox" id="spin3d"> Вращать</label>
+          <p class="hint" id="hint3d"></p>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h2>В игру</h2>
+      <div class="pad">
+        <div id="slotsBox" hidden>
+          <div class="row"><label for="slotSet">Набор</label><select id="slotSet"></select></div>
+          <div class="slots" id="slots"></div>
+        </div>
+        <div class="slot-buttons">
+          <button id="btnInstall" class="primary slot-action" disabled>Записать в слот</button>
+          <button id="btnPng">Скачать PNG</button>
+          <button id="btnRestore" class="slot-action" disabled>Вернуть оригинал</button>
+          <button id="btnLoadSlot" class="slot-action" disabled title="Взять текстуру слота как основу">Как основу</button>
+        </div>
+        <div id="status" role="status">Подключаем папку игры…</div>
+      </div>
+    </section>
+    <section>
+      <h2>Слой</h2>
+      <div class="pad" id="props">
+        <div class="row"><label for="pColor">Цвет</label><input type="color" id="pColor"></div>
+        <div class="swatches" id="swatches"></div>
+        <div class="row"><label for="pOpacity">Прозрачность</label><input type="range" id="pOpacity" min="0" max="100"><output id="oOpacity"></output></div>
+        <div class="row"><label for="pStrokeW">Обводка</label><input type="color" id="pStroke" aria-label="Цвет обводки"><input type="range" id="pStrokeW" min="0" max="20" step="0.5"><output id="oStrokeW"></output></div>
+        <div class="row" id="rowText"><label for="pText">Текст</label><input type="text" id="pText"></div>
+      </div>
+    </section>
+    <section>
+      <h2>Основа</h2>
+      <div class="pad">
+        <div class="row"><label for="bgColor">Цвет основы</label><input type="color" id="bgColor"></div>
+        <div class="swatches" id="bgSwatches"></div>
+        <div class="row"><label for="wear">Износ</label><input type="range" id="wear" min="0" max="100"><output id="oWear"></output></div>
+        <label class="check"><input type="checkbox" id="showGuide" checked> Контур и прорези глаз</label>
+      </div>
+    </section>
+  </aside>
+</main>
+
+<script src="shapes.js"></script>
+<script src="preview3d.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

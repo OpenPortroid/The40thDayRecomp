@@ -108,7 +108,16 @@ look and code, with this game's executable, files, settings and art.
   on the version at the top right shows it again. Debug: `--notes-file=<md>` with `--snapshot` renders the window from
   a file.
 
-Build: `build.cmd` (Roslyn from Visual Studio / Build Tools, or the csc that ships with Windows). The pictures in `res\`:
+- **Mask Creator** opens the bundled editor in a separate window. The editor connects to the selected game's `assets`
+  folder automatically. Select a slot and press the save button to write it to the game. This window uses the Microsoft
+  Edge WebView2 Runtime. The 3D preview reads the mask geometry and UVs from the installed campaign's `Startup_int.xxx`.
+
+Build with `build.cmd` (Roslyn from Visual Studio / Build Tools, or the csc that ships with Windows). The build embeds
+the editor and its dependencies in the launcher EXE. It uses the pinned WebView2 SDK from Visual Studio when available
+and restores it from NuGet otherwise. For an offline build, `AO40_WEBVIEW2_SDK` can point to a directory containing the
+SDK's Core and WPF assemblies and the x64 `WebView2Loader.dll`.
+
+The pictures in `res\`:
 `bg.jpg` / `bg_dim.jpg` by `tools\make_assets.py <art>` (the 1920×620 cover art, cropped at the sides to the main
 screen's 2.5:1 art band, and to the window's shape and blurred for Settings), `logo.png` by `tools\cut_logo.py <logo>`
 (cuts the black background out; drawn 300 px wide over the buttons, on the dark end of the art's fade), `app.ico` is the port's `port\src\bin_ico.ico`. Debug: `--snapshot=<png>` with

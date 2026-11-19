@@ -2145,19 +2145,39 @@ namespace AO40Launcher
             {
                 OpenAchievements();
             }
+            else if (i == 4)
+            {
+                if (!Installed)
+                {
+                    return;
+                }
+
+                try
+                {
+                    MaskCreator.Open(Installer.AssetsDir(GameDir));
+                }
+                catch (Exception e)
+                {
+                    ShowToast(e.Message, true);
+                }
+            }
             else
             {
                 Close();
             }
         }
 
-        // The main menu's items top to bottom: PLAY, SETTINGS, ACHIEVEMENTS, EXIT (mainSel 0, 1, 3, 2).
-        static readonly int[] MainOrder = { 0, 1, 3, 2 };
+        // The main menu's items top to bottom.
+        static readonly int[] MainOrder = { 0, 1, 3, 4, 2 };
 
         void MainMove(int dir)
         {
             int i = Array.IndexOf(MainOrder, mainSel);
-            mainSel = MainOrder[(i + dir + MainOrder.Length) % MainOrder.Length];
+            do
+            {
+                i = (i + dir + MainOrder.Length) % MainOrder.Length;
+            } while (MainOrder[i] == 4 && !Installed);
+            mainSel = MainOrder[i];
             Invalidate();
         }
 
@@ -2792,8 +2812,7 @@ namespace AO40Launcher
         {
             bool install = gameExe != null && !Installed;
 
-            // Bottom left, as the game's main menu: PLAY large, then SETTINGS, ACHIEVEMENTS (with the count), EXIT;
-            // the lit item on the red slanted bar.
+            // Bottom left, with the lit item on the red slanted bar.
             const float mx = 46;
             string playText = L.T(searching ? searchLabel : install ? "INSTALL" : "PLAY");
             var items = new[]
@@ -2801,6 +2820,7 @@ namespace AO40Launcher
                 new { Id = "play", Sel = 0, Text = playText, Font = searching ? fInstall : fPlay, H = 62f, Side = "" },
                 new { Id = "settings", Sel = 1, Text = L.T("SETTINGS"), Font = fMenu, H = 36f, Side = "" },
                 new { Id = "achievements", Sel = 3, Text = L.T("ACHIEVEMENTS"), Font = fMenu, H = 36f, Side = achTotal > 0 ? achGot + " / " + achTotal : "" },
+                new { Id = "mask_creator", Sel = 4, Text = "Mask Creator", Font = fMenu, H = 36f, Side = "Beta" },
                 new { Id = "exit", Sel = 2, Text = L.T("EXIT"), Font = fMenu, H = 36f, Side = "" },
             };
             using (var path = new GraphicsPath())
@@ -2813,10 +2833,11 @@ namespace AO40Launcher
                     g.FillPath(shade, path);
                 }
             }
-            float y = 382;
+            float y = 344;
             foreach (var it in items)
             {
-                bool lit = it.Sel == 0 ? !searching && (Lit(mainSel, 0) || IsHover(it.Id)) : Lit(mainSel, it.Sel) || IsHover(it.Id);
+                bool disabled = it.Sel == 4 && !Installed;
+                bool lit = !disabled && !(it.Sel == 0 && searching) && (Lit(mainSel, it.Sel) || IsHover(it.Id));
                 float w = it.Sel == 0 ? 330 : 300;
                 float shift = lit ? 8 : 0;
                 var bar = new RectangleF(mx + shift, y + 3, w, it.H - 6);
@@ -2824,20 +2845,23 @@ namespace AO40Launcher
                 {
                     HighlightBar(g, bar, true);
                 }
-                Color tc = lit ? Color.White : searching && it.Sel == 0 ? TextDim : Color.FromArgb(205, Paper);
+                Color tc = lit ? Color.White : disabled || (searching && it.Sel == 0) ? TextDim : Color.FromArgb(205, Paper);
                 Caps(g, it.Text, it.Font, tc, new RectangleF(bar.X + 34, y, w - 40, it.H), it.Sel == 0 ? 2.4f : 1.6f, StringAlignment.Near);
                 if (it.Side.Length > 0)
                 {
-                    // The count right after the item, on a small slanted tag (dark; white on the lit bar).
+                    // A small slanted tag right after the item (dark; white on the lit bar).
                     float tx = bar.X + 34 + CapsWidth(g, it.Text, it.Font, 1.6f) + 12;
                     float sw = CapsWidth(g, it.Side, fSection, 1.2f) + 18;
                     var tag = new RectangleF(tx, y + it.H / 2 - 10, sw, 20);
                     FillSkew(g, lit ? Color.FromArgb(240, 255, 255, 255) : Color.FromArgb(170, 0, 0, 0), tag);
-                    Caps(g, it.Side, fSection, lit ? BloodInk : Ember, tag, 1.2f);
+                    Caps(g, it.Side, fSection, lit ? BloodInk : disabled ? TextDim : Ember, tag, 1.2f);
                 }
                 string id = it.Id;
                 int selIndex = it.Sel;
-                AddHot(new RectangleF(mx, y, w + 10, it.H), id, () => ActivateMain(selIndex), selIndex);
+                if (!disabled)
+                {
+                    AddHot(new RectangleF(mx, y, w + 10, it.H), id, () => ActivateMain(selIndex), selIndex);
+                }
                 y += it.H + (it.Sel == 0 ? 6 : 2);
             }
             if (gameExe == null)
@@ -2962,18 +2986,20 @@ namespace AO40Launcher
             float tx = block.Right + padL - d / 2;
             Caps(g, name, fTag, hv ? Color.White : PaperHi, new RectangleF(tx, r.Y + 7, tw, 16), 2.2f, StringAlignment.Near);
             Caps(g, sub, fBack, hv ? Color.FromArgb(255, 220, 210) : TextDim, new RectangleF(tx - 3, r.Y + 25, tw, 12), 1.4f, StringAlignment.Near);
-            AddHot(r, id, () =>
-            {
-                try
-                {
-                    System.Diagnostics.Process.Start(url);
-                }
-                catch (Exception e)
-                {
-                    ShowToast(e.Message, true);
-                }
-            });
+            AddHot(r, id, () => OpenLink(url));
             return r.X;
+        }
+
+        void OpenLink(string url)
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(url);
+            }
+            catch (Exception e)
+            {
+                ShowToast(e.Message, true);
+            }
         }
 
         // The network mode, bottom right over the art, above the Discord / GitHub links: two segments, the
