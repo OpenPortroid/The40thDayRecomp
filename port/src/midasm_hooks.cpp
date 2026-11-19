@@ -59,3 +59,24 @@ void AO2PresentIntervalHook(PPCRegister &r11)
   }
   r11.u64 = static_cast<uint64_t>(std::min(interval, 2));
 }
+
+// On a wide viewport, use the available height for the loading UI and coin.
+// On this branch r3 is the viewport height and r22 is the 16:9 stage height.
+void AO2MovieLayoutHook(PPCRegister &viewport_height, PPCRegister &stage_height, PPCRegister &top)
+{
+  if (viewport_height.u32 < stage_height.u32)
+  {
+    stage_height.u64 = viewport_height.u32;
+    top.f64 = 0.0;
+  }
+}
+
+void AO2MovieQuadHook(PPCRegister &width, PPCRegister &height, PPCRegister &left)
+{
+  const uint32_t fitted_width = height.u32 * 16 / 9;
+  if (fitted_width < width.u32)
+  {
+    left.f64 = (width.u32 - fitted_width) * 0.5;
+    width.u64 = fitted_width;
+  }
+}

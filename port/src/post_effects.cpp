@@ -33,6 +33,7 @@
 #include <rex/cvar.h>
 #include <rex/ppc.h>
 
+#include "aspect_ratio.h"
 #include "guest_call.h"
 #include "post_effects.h"
 #include "ue3_reflect.h"
@@ -57,6 +58,11 @@ namespace
   constexpr uint32_t kMotionBlurAmount = 104;  // TCMotionBlurEffect.MotionBlurAmount
   constexpr uint32_t kPlayers = 820;           // GEngine.GamePlayers (data, count)
   constexpr uint32_t kEveryFrames = 60;
+
+  bool WideSplitScreen(int32_t player_count)
+  {
+    return player_count > 1 && ao2::aspect::GuestWidth() * 9 > ao2::aspect::GuestHeight() * 16;
+  }
 
   enum Kind : uint8_t
   {
@@ -168,8 +174,17 @@ namespace ao2::post
     static uint32_t frames = 0;
     static Settings applied{};
     static bool ever = false;
+    const uint32_t engine = LoadU32(base, ao2::guest::kEngine);
+    const int32_t player_count = engine ? int32_t(LoadU32(base, engine + kPlayers + 4)) : 0;
     Settings s{std::clamp(int32_t(REXCVAR_GET(ao2_antialiasing)), 0, 2), bool(REXCVAR_GET(ao2_depth_of_field)),
                std::clamp(double(REXCVAR_GET(ao2_motion_blur)), 0.0, 2.0)};
+    // Camera transitions can also smear the bottom of a wide split-screen
+    // view through the ordinary motion blur pass. Keep the saved setting so
+    // it can take effect again when either the aspect or player count changes.
+    if (WideSplitScreen(player_count))
+    {
+      s.blur = 0.0;
+    }
     // Nothing to do while every setting is the game's and nothing was changed.
     if (!ever && s == Settings{})
     {
@@ -180,9 +195,7 @@ namespace ao2::post
       return;
     }
     frames = 0;
-    uint32_t engine = LoadU32(base, ao2::guest::kEngine);
-    uint32_t players = engine ? LoadU32(base, engine + kPlayers) : 0;
-    int32_t player_count = engine ? int32_t(LoadU32(base, engine + kPlayers + 4)) : 0;
+    const uint32_t players = engine ? LoadU32(base, engine + kPlayers) : 0;
     const uint32_t classes[kKinds] = {ao2::ue3::FindClass(base, "TCEdgeAAEffect"),
                                       ao2::ue3::FindClass(base, "EALADepthOfFieldEffect"),
                                       ao2::ue3::FindClass(base, "TCMotionBlurEffect")};
@@ -212,3 +225,20 @@ namespace ao2::post
     }
   }
 } // namespace ao2::post
+
+// The Dash modifier starts a separate radial blur using RadialBlur_Velocity.
+// Its wide split-screen pass can smear the bottom of the frame. Skip only
+// that fade-in while two local views share a viewport wider than 16:9.
+extern "C" REX_FUNC(__imp__sub_823B0F30);
+extern "C" REX_FUNC(sub_823B0F30)
+{
+  if (ctx.lr == 0x82615374)
+  {
+    const uint32_t engine = ao2::guest::LoadU32(base, ao2::guest::kEngine);
+    if (engine && WideSplitScreen(int32_t(LoadU32(base, engine + kPlayers + 4))))
+    {
+      return;
+    }
+  }
+  __imp__sub_823B0F30(ctx, base);
+}

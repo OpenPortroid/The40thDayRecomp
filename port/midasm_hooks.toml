@@ -23,3 +23,18 @@ address = 0x82EC1014
 name = "AO2PresentIntervalHook"
 registers = ["r11"]
 after_instruction = true
+
+# Fullscreen Bink layout (sub_82BEFB98). The Xbox layout fits 16:9 to
+# the viewport width and assumes the remaining vertical space is unsigned.
+[[midasm_hook]]
+address = 0x82BEFCB8
+name = "AO2MovieLayoutHook"
+registers = ["r3", "r22", "f26"]
+
+# Fit the fullscreen Bink quad horizontally. The loading coin has its own
+# centered, height-relative quad, which already uses the layout above.
+[[midasm_hook]]
+address = 0x82BF0408
+name = "AO2MovieQuadHook"
+registers = ["r5", "r6", "f1"]
+after_instruction = true
