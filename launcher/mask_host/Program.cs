@@ -14,27 +14,29 @@ namespace AO40MaskCreator
     static class Program
     {
         const string Host = "mask-creator.local";
-        const string Editor = "https://" + Host + "/index.html";
 
         [STAThread]
         static void Main(string[] args)
         {
-            if (args.Length != 1 || !Directory.Exists(args[0]))
+            bool russian = args.Length == 2 && args[1] == "ru";
+            string title = russian ? "Редактор масок" : "Mask Creator";
+            if (args.Length < 1 || args.Length > 2 || !Directory.Exists(args[0]))
             {
-                MessageBox.Show("The game's assets folder could not be found.", "Mask Creator");
+                MessageBox.Show(russian ? "Папка assets игры не найдена." : "The game's assets folder could not be found.", title);
                 return;
             }
 
+            string editor = "https://" + Host + "/index.html?lang=" + (russian ? "ru" : "en");
             string assets = Path.GetFullPath(args[0]);
             var browser = new WebView2();
             var window = new Window
             {
-                Title = "Mask Creator", Width = 1280, Height = 820, MinWidth = 720, MinHeight = 520,
+                Title = title, Width = 1280, Height = 820, MinWidth = 720, MinHeight = 520,
                 WindowStartupLocation = WindowStartupLocation.CenterScreen,
                 Background = new SolidColorBrush(Color.FromRgb(20, 20, 20)),
                 Content = new TextBlock
                 {
-                    Text = "Loading Mask Creator…", Margin = new Thickness(20),
+                    Text = russian ? "Загружаем редактор масок…" : "Loading Mask Creator…", Margin = new Thickness(20),
                     Foreground = new SolidColorBrush(Color.FromRgb(243, 239, 232)),
                 },
             };
@@ -62,18 +64,18 @@ namespace AO40MaskCreator
                     core.Settings.AreDefaultContextMenusEnabled = false;
                     core.SetVirtualHostNameToFolderMapping(Host, Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "editor"),
                         CoreWebView2HostResourceAccessKind.Deny);
-                    core.NavigationStarting += (s, nav) => nav.Cancel = nav.Uri != Editor;
+                    core.NavigationStarting += (s, nav) => nav.Cancel = nav.Uri != editor;
                     core.NewWindowRequested += (s, popup) => popup.Handled = true;
                     core.PermissionRequested += (s, permission) => permission.State = CoreWebView2PermissionState.Deny;
                     Task<object> meshTask = null;
                     core.WebMessageReceived += async (s, message) =>
                     {
-                        if (message.Source != Editor || core.Source != Editor || message.WebMessageAsJson != "\"ready\"") return;
+                        if (message.Source != editor || core.Source != editor || message.WebMessageAsJson != "\"ready\"") return;
                         try
                         {
                             if (meshTask == null) meshTask = Task.Run(() => MaskMesh.Read(assets));
                             var mesh = await meshTask;
-                            if (closed || core.Source != Editor) return;
+                            if (closed || core.Source != editor) return;
                             var folder = environment.CreateWebFileSystemDirectoryHandle(assets, CoreWebView2FileSystemHandlePermission.ReadWrite);
                             var json = new JavaScriptSerializer().Serialize(new { type = "game-folder", maskMesh = mesh });
                             core.PostWebMessageAsJson(json, new List<object> { folder });
@@ -83,13 +85,15 @@ namespace AO40MaskCreator
                             if (!closed) ShowError(window, ex);
                         }
                     };
-                    core.Navigate(Editor);
+                    core.Navigate(editor);
                 }
                 catch (WebView2RuntimeNotFoundException)
                 {
                     if (closed) return;
-                    MessageBox.Show(window, "Install the Microsoft Edge WebView2 Runtime to use Mask Creator.",
-                        "Mask Creator", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show(window, russian
+                        ? "Установите среду выполнения Microsoft Edge WebView2, чтобы открыть редактор масок."
+                        : "Install the Microsoft Edge WebView2 Runtime to use Mask Creator.",
+                        title, MessageBoxButton.OK, MessageBoxImage.Error);
                     window.Close();
                 }
                 catch (Exception ex)
@@ -102,7 +106,7 @@ namespace AO40MaskCreator
 
         static void ShowError(Window window, Exception error)
         {
-            MessageBox.Show(window, error.Message, "Mask Creator", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(window, error.Message, window.Title, MessageBoxButton.OK, MessageBoxImage.Error);
             window.Close();
         }
     }

@@ -16,8 +16,8 @@ const PALETTE = ['#f2efe9', '#bdb7ae', '#77726b', '#3b3834', '#111111', '#7d1712
 // ---------------------------------------------------------------- document
 
 const TARGETS = {
-  mask: { label: 'Маска', bg: '#c9c4ba', file: 'mask' },
-  shoulder: { label: 'Наплечник', bg: '#4a5a3a', file: 'shoulderpad' },
+  mask: { bg: '#c9c4ba', file: 'mask' },
+  shoulder: { bg: '#4a5a3a', file: 'shoulderpad' },
 };
 
 function newDoc(target) {
@@ -383,9 +383,9 @@ function updatePreview() {
     Preview3D.setCut(cut, N);
     cutFor = T;
   }
-  $('hint3d').textContent = target !== 'mask' ? 'Примерная форма наплечника.'
-    : Preview3D.hasMaskMesh() ? 'Игровая модель маски.'
-    : 'Приближённая модель маски.';
+  $('hint3d').textContent = target !== 'mask' ? translate('Approximate shoulder pad model.')
+    : Preview3D.hasMaskMesh() ? translate('In-game mask model.')
+    : translate('Approximate mask model.');
   Preview3D.setTexture(renderTexture(N));
 }
 
@@ -540,7 +540,7 @@ function addLayer(L) { doc().layers.push(L); selId = L.id; commit(); }
 function layerName(L) {
   if (L.type === 'shape') return (SHAPES.list.find(s => s.key === L.shape) || {}).name || L.shape;
   if (L.type === 'text') return '«' + String(L.text).replace(/\n/g, ' ') + '»';
-  return 'Картинка';
+  return translate('Image');
 }
 
 function thumb(L, size) {
@@ -557,13 +557,19 @@ function refreshLayers() {
   const ul = $('layers');
   ul.innerHTML = '';
   const ls = doc().layers;
-  if (!ls.length) { ul.innerHTML = '<li class="empty">Пусто. Добавьте фигуру слева.</li>'; return; }
+  if (!ls.length) {
+    const empty = document.createElement('li');
+    empty.className = 'empty';
+    empty.textContent = translate('No layers yet. Add a shape on the left.');
+    ul.append(empty);
+    return;
+  }
   for (let i = ls.length - 1; i >= 0; i--) {
     const L = ls[i], li = document.createElement('li');
     if (L.id === selId) li.className = 'sel';
     li.append(thumb(L, 56));
     const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = layerName(L);
-    const eye = document.createElement('button'); eye.textContent = L.visible ? '👁' : '–'; eye.title = 'Показать / скрыть';
+    const eye = document.createElement('button'); eye.textContent = L.visible ? '👁' : '–'; eye.title = translate('Show / Hide');
     eye.onclick = ev => { ev.stopPropagation(); L.visible = !L.visible; commit(); };
     li.append(nm, eye);
     li.onclick = () => { selId = L.id; refreshAll(); };
@@ -719,7 +725,7 @@ function bindAdders() {
     b.onclick = () => setTarget(b.dataset.target);
   }
   $('btnNew').onclick = () => {
-    if (doc().layers.length && !confirm('Удалить все слои и начать заново?')) return;
+    if (doc().layers.length && !confirm(translate('Delete all layers and start over?'))) return;
     const keep = doc();
     docs[target] = newDoc(target);
     docs[target].wear = keep.wear;
@@ -734,13 +740,13 @@ function bindAdders() {
     if (!f) return;
     try {
       const d = JSON.parse(await f.text());
-      if (!d || !Array.isArray(d.layers)) throw new Error('не похоже на проект');
+      if (!d || !Array.isArray(d.layers)) throw new Error(translate('This file is not a valid project'));
       const t = TARGETS[d.target] ? d.target : target;
       docs[t] = Object.assign(newDoc(t), d, { target: t });
       setTarget(t);
       selId = null;
       commit();
-    } catch (err) { status('Не открылось: ' + err.message, 'err'); }
+    } catch (err) { status(translate('Could not open project: {0}', err.message), 'err'); }
   };
   $('btnPng').onclick = async () => {
     const tex = renderTexture(N);
@@ -846,7 +852,7 @@ async function scanFolder(root) {
   if (await sub(root, 'AO3Game')) {
     const logos = await root.getDirectoryHandle('CustomMasks', { create: true });
     const slots = [1, 2, 3, 4, 5].map(n => ({ id: n, file: `custom_mask_${n}.png`, thumb: `custom_mask_${n}_thumb.png`, label: String(n) }));
-    sets.push({ kind: 'mask', custom: true, label: 'Свои маски', logos, slots });
+    sets.push({ kind: 'mask', custom: true, label: translate('Custom Masks'), logos, slots });
   }
   for (const game of await findGames(root)) {
     const logos = game.logos || await sub(game.dir, 'CustomLogos');
@@ -863,10 +869,10 @@ async function scanFolder(root) {
       if (slots.length) sets.push({ kind, label, game: game.name, logos, toc, backup, slots });
     };
     const mp = game.name === 'AO3MPGame';
-    mk('mask', /^preset_logo_(\w+)\.png$/i, id => `preset_thumbnail_${id}.png`, mp ? 'Мультиплеер' : 'Кампания');
-    mk('shoulder', /^shoulderpad_(\d+)\.png$/i, id => `shoulderpad_thumbnail_${id}.png`, 'Мультиплеер');
+    mk('mask', /^preset_logo_(\w+)\.png$/i, id => `preset_thumbnail_${id}.png`, mp ? translate('Multiplayer') : translate('Campaign'));
+    mk('shoulder', /^shoulderpad_(\d+)\.png$/i, id => `shoulderpad_thumbnail_${id}.png`, translate('Multiplayer'));
   }
-  if (!sets.length) throw new Error('в папке assets не найдены игровые наборы масок и наплечников. Проверьте установку игры в лаунчере.');
+  if (!sets.length) throw new Error(translate('No mask or shoulder pad sets were found in the assets folder. Check the game installation in the launcher.'));
   await buildTemplates();
   refreshSlots();
 }
@@ -916,11 +922,11 @@ async function showSlots() {
     if (f) img.src = URL.createObjectURL(await f.getFile());
     img.alt = sl.label;
     const num = document.createElement('span'); num.className = 'num'; num.textContent = sl.label;
-    if (f) b.append(img); else { const e = document.createElement('span'); e.className = 'emptyslot'; e.textContent = 'пусто'; b.append(e); }
+    if (f) b.append(img); else { const e = document.createElement('span'); e.className = 'emptyslot'; e.textContent = translate('Empty'); b.append(e); }
     b.append(num);
     // custom: there is something to take back (a backup over a preset, a file in a custom slot)
     sl.custom = set.custom ? sl.exists : !!(set.backup && await fileIn(set.backup, sl.file));
-    if (sl.custom && !set.custom) { const bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = 'своя'; b.append(bd); }
+    if (sl.custom && !set.custom) { const bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = translate('Custom'); b.append(bd); }
     if (slotSel && slotSel.slot === sl) b.classList.add('on');
     b.onclick = () => { slotSel = { set, slot: sl }; for (const x of box.children) x.classList.toggle('on', x === b); slotButtons(); };
     box.append(b);
@@ -933,7 +939,7 @@ function slotButtons() {
   $('btnInstall').disabled = !slotSel;
   $('btnLoadSlot').disabled = !(slotSel && slotSel.slot.exists);
   $('btnRestore').disabled = !(slotSel && slotSel.slot.custom);
-  $('btnRestore').textContent = currentSet()?.custom ? 'Очистить слот' : 'Вернуть оригинал';
+  $('btnRestore').textContent = currentSet()?.custom ? translate('Clear Slot') : translate('Restore Original');
 }
 
 async function writeFile(dir, name, blob) {
@@ -976,13 +982,13 @@ async function updateToc(set, entries) {
 
 async function install() {
   const { set, slot } = slotSel;
-  status('Записываю…');
+  status(translate('Saving…'));
   if (set.custom) {
     const tex = renderTexture(N);
     await writeFile(set.logos, slot.file, await encodePng(tex, 2));
     await writeFile(set.logos, slot.thumb, await encodePng(thumbnailOf(tex), 6));
     await showSlots();
-    status(`Готово: слот ${slot.label}. В игре: Masks → X (Refresh custom masks) → нижний ряд, ${slot.label}-я ячейка.`, 'ok');
+    status(translate('Saved to slot {0}. In the game, open Masks, press X (Refresh custom masks), and select slot {0} in the bottom row.', slot.label), 'ok');
     return;
   }
   const logoType = await pngColorType(set, slot.file, target === 'mask' ? 2 : 6);
@@ -1000,7 +1006,8 @@ async function install() {
   }
   const n = await updateToc(set, entries);
   await showSlots();
-  status(`Готово: ${slot.file} записан${n ? ', TOC обновлён' : ''}. Перезапустите игру и выберите этот пресет.`, 'ok');
+  status(n ? translate('Saved {0} and updated the TOC. Restart the game and select this preset.', slot.file)
+    : translate('Saved {0}. Restart the game and select this preset.', slot.file), 'ok');
 }
 
 async function restore() {
@@ -1008,7 +1015,7 @@ async function restore() {
   if (set.custom) {
     for (const file of [slot.file, slot.thumb]) await set.logos.removeEntry(file).catch(() => {});
     await showSlots();
-    status(`Слот ${slot.label} очищен.`, 'ok');
+    status(translate('Cleared slot {0}.', slot.label), 'ok');
     return;
   }
   const entries = [];
@@ -1023,7 +1030,7 @@ async function restore() {
   }
   await updateToc(set, entries);
   await showSlots();
-  status(`${slot.file}: оригинал возвращён.`, 'ok');
+  status(translate('Restored the original {0}.', slot.file), 'ok');
 }
 
 async function pngColorType(set, file, dflt) {
@@ -1043,19 +1050,19 @@ async function loadSlotAsBase() {
   doc().wear = 0;
   guideFor = null;
   commit();
-  status(`Основа: ${slot.file}. Цвет основы снова включит заливку.`);
+  status(translate('Using {0} as the base. Changing the base color will turn the fill back on.', slot.file));
 }
 
 function status(msg, kind = '') { const s = $('status'); s.textContent = msg; s.className = kind; }
 
 function bindGame() {
-  $('btnInstall').onclick = () => install().catch(e => status('Ошибка записи: ' + e.message, 'err'));
-  $('btnRestore').onclick = () => restore().catch(e => status('Ошибка записи: ' + e.message, 'err'));
-  $('btnLoadSlot').onclick = () => loadSlotAsBase().catch(e => status('Ошибка: ' + e.message, 'err'));
+  $('btnInstall').onclick = () => install().catch(e => status(translate('Could not write to disk: {0}', e.message), 'err'));
+  $('btnRestore').onclick = () => restore().catch(e => status(translate('Could not write to disk: {0}', e.message), 'err'));
+  $('btnLoadSlot').onclick = () => loadSlotAsBase().catch(e => status(translate('Error: {0}', e.message), 'err'));
 
   const host = window.chrome?.webview;
   if (!host) {
-    status('Откройте редактор из лаунчера, чтобы записывать маски в игру.', 'err');
+    status(translate('Open the editor from the launcher to save masks to the game.'), 'err');
     return;
   }
 
@@ -1064,13 +1071,13 @@ function bindGame() {
     try {
       const folder = event.additionalObjects[0];
       if (await folder.queryPermission({ mode: 'readwrite' }) !== 'granted') {
-        throw new Error('нет доступа на запись');
+        throw new Error(translate('Write access was denied'));
       }
       Preview3D.setMaskMesh(event.data.maskMesh);
       await scanFolder(folder);
-      status('Папка игры подключена.', 'ok');
+      status(translate('Game folder connected.'), 'ok');
     } catch (error) {
-      status('Не удалось подключить папку игры: ' + error.message, 'err');
+      status(translate('Could not connect to the game folder: {0}', error.message), 'err');
     }
   });
   host.postMessage('ready');
@@ -1080,7 +1087,6 @@ function bindGame() {
 
 has3d = Preview3D.init($('view3d'));
 $('preview3d').hidden = !has3d;
-$('spin3d').onchange = () => Preview3D.setSpin($('spin3d').checked);
 buildLibrary();
 bindProps();
 bindToolbar();

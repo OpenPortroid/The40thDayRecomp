@@ -11,8 +11,10 @@ namespace AO40Launcher
         static readonly string[] Files =
         {
             Program, "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.Wpf.dll", "WebView2Loader.dll",
-            "editor/index.html", "editor/app.js", "editor/shapes.js", "editor/preview3d.js",
+            "editor/index.html", "editor/localization.js", "editor/app.js", "editor/shapes.js", "editor/preview3d.js",
         };
+
+        public static string Title { get { return L.Code == "ru" ? "Редактор масок" : "Mask Creator"; } }
 
         public static void Open(string assets)
         {
@@ -38,7 +40,8 @@ namespace AO40Launcher
                     File.Delete(temporary);
                 }
             }
-            using (Process.Start(new ProcessStartInfo(Path.Combine(root, Program), Game.Quote(Path.GetFullPath(assets)))
+            string args = Game.Quote(Path.GetFullPath(assets)) + " " + Game.Quote(L.Code);
+            using (Process.Start(new ProcessStartInfo(Path.Combine(root, Program), args)
             {
                 UseShellExecute = false,
                 WorkingDirectory = root,

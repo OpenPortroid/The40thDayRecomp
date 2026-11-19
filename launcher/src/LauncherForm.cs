@@ -2820,7 +2820,7 @@ namespace AO40Launcher
                 new { Id = "play", Sel = 0, Text = playText, Font = searching ? fInstall : fPlay, H = 62f, Side = "" },
                 new { Id = "settings", Sel = 1, Text = L.T("SETTINGS"), Font = fMenu, H = 36f, Side = "" },
                 new { Id = "achievements", Sel = 3, Text = L.T("ACHIEVEMENTS"), Font = fMenu, H = 36f, Side = achTotal > 0 ? achGot + " / " + achTotal : "" },
-                new { Id = "mask_creator", Sel = 4, Text = "Mask Creator", Font = fMenu, H = 36f, Side = "Beta" },
+                new { Id = "mask_creator", Sel = 4, Text = MaskCreator.Title, Font = fMenu, H = 36f, Side = L.Code == "ru" ? "Бета" : "Beta" },
                 new { Id = "exit", Sel = 2, Text = L.T("EXIT"), Font = fMenu, H = 36f, Side = "" },
             };
             using (var path = new GraphicsPath())

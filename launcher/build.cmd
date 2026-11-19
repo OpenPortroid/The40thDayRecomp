@@ -36,6 +36,7 @@ if errorlevel 1 exit /b 1
   -resource:"%MASK%\Microsoft.Web.WebView2.Wpf.dll",AO40Launcher.MaskCreator/Microsoft.Web.WebView2.Wpf.dll ^
   -resource:"%MASK%\WebView2Loader.dll",AO40Launcher.MaskCreator/WebView2Loader.dll ^
   -resource:masks\index.html,AO40Launcher.MaskCreator/editor/index.html ^
+  -resource:masks\localization.js,AO40Launcher.MaskCreator/editor/localization.js ^
   -resource:masks\app.js,AO40Launcher.MaskCreator/editor/app.js ^
   -resource:masks\shapes.js,AO40Launcher.MaskCreator/editor/shapes.js ^
   -resource:masks\preview3d.js,AO40Launcher.MaskCreator/editor/preview3d.js ^

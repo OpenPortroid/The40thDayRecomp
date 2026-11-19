@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
-<title>Mask Creator</title>
+<title data-i18n>Mask Creator</title>
 <style>
 :root {
   color-scheme: dark;
@@ -212,17 +212,17 @@ input[type=color] {
 .swatches button { min-height: 0; aspect-ratio: 1; padding: 0; }
 .check { display: flex; align-items: center; gap: 6px; color: var(--muted); min-height: 24px; }
 .check input { accent-color: var(--blood); }
-.preview-panel { display: grid; grid-template-columns: minmax(0, 140px) minmax(0, 1fr); gap: 10px; align-items: center; }
 #view3d {
   display: block;
-  width: 100%;
+  width: min(100%, 360px);
+  margin-inline: auto;
   aspect-ratio: 1;
   background: radial-gradient(circle at 50% 35%, #383431, #161616 74%);
   border: 1px solid var(--edge);
   cursor: grab;
   touch-action: none;
 }
-#hint3d { margin: 2px 0 0; }
+#hint3d { margin: 6px 0 0; text-align: center; }
 
 .layers { list-style: none; margin: 0; padding: 7px 9px; }
 .layers li { display: flex; align-items: center; gap: 7px; padding: 3px 5px; cursor: pointer; border: 1px solid transparent; }
@@ -264,7 +264,6 @@ input[type=color] {
   .tabs button { padding-inline: 4px; font-size: 12px; }
   .lib { padding-inline: 6px; }
   .lib button { min-height: 0; }
-  .preview-panel { grid-template-columns: minmax(0, 105px) minmax(0, 1fr); }
   .row label { flex-basis: 74px; font-size: 12px; }
   .slot-buttons button { font-size: 12px; }
 }
@@ -288,33 +287,33 @@ input[type=color] {
 </head>
 <body>
 <header>
-  <h1>Mask Creator</h1>
-  <div class="target" role="group" aria-label="Что рисуем">
-    <button data-target="mask" aria-pressed="false" class="on">Маска</button>
-    <button data-target="shoulder" aria-pressed="false">Наплечник</button>
+  <h1 data-i18n>Mask Creator</h1>
+  <div class="target" role="group" aria-label="Design target">
+    <button data-target="mask" aria-pressed="false" class="on" data-i18n>Mask</button>
+    <button data-target="shoulder" aria-pressed="false" data-i18n>Shoulder Pad</button>
   </div>
-  <div class="project-actions" role="group" aria-label="Проект">
-    <button id="btnNew" title="Начать заново">Новый</button>
-    <button id="btnOpen" title="Открыть проект (.json)">Открыть</button>
-    <button id="btnSaveJson" title="Сохранить проект (.json)">Сохранить проект</button>
+  <div class="project-actions" role="group" aria-label="Project">
+    <button id="btnNew" title="Start over" data-i18n>New</button>
+    <button id="btnOpen" title="Open project (.json)" data-i18n>Open</button>
+    <button id="btnSaveJson" title="Save project (.json)" data-i18n>Save Project</button>
     <input type="file" id="fileJson" accept=".json,application/json" hidden>
   </div>
 </header>
 
 <main>
-  <aside class="tools" aria-label="Инструменты и слои">
+  <aside class="tools" aria-label="Tools and layers">
     <section class="add-panel">
-      <h2>Добавить</h2>
-      <div class="tabs" role="group" aria-label="Что добавить">
-        <button class="on" data-tab="shapes" aria-pressed="true">Фигуры</button>
-        <button data-tab="text" aria-pressed="false">Текст</button>
-        <button data-tab="image" aria-pressed="false">Картинка</button>
+      <h2 data-i18n>Add</h2>
+      <div class="tabs" role="group" aria-label="Layer type">
+        <button class="on" data-tab="shapes" aria-pressed="true" data-i18n>Shapes</button>
+        <button data-tab="text" aria-pressed="false" data-i18n>Text</button>
+        <button data-tab="image" aria-pressed="false" data-i18n>Image</button>
       </div>
       <div class="tabpane on" id="tab-shapes"><div class="lib" id="lib"></div></div>
       <div class="tabpane" id="tab-text">
         <div class="pad">
           <textarea id="newText" rows="2">TWO</textarea>
-          <div class="row"><label for="newFont">Шрифт</label>
+          <div class="row"><label for="newFont" data-i18n>Font</label>
             <select id="newFont">
               <option value="Impact, 'Arial Black', sans-serif">Impact</option>
               <option value="'Arial Black', Arial, sans-serif">Arial Black</option>
@@ -325,103 +324,101 @@ input[type=color] {
               <option value="'Old English Text MT', 'Blackletter', serif">Old English</option>
             </select>
           </div>
-          <button class="primary" id="btnAddText">Добавить текст</button>
+          <button class="primary" id="btnAddText" data-i18n>Add Text</button>
         </div>
       </div>
       <div class="tabpane" id="tab-image">
         <div class="pad">
-          <p class="hint">PNG или JPG: логотип, фото, текстура. Прозрачность сохраняется.</p>
-          <button class="primary" id="btnAddImage">Выбрать файл…</button>
+          <p class="hint" data-i18n>Use a PNG or JPG for a logo, photo, or texture. Transparency is preserved.</p>
+          <button class="primary" id="btnAddImage" data-i18n>Choose File…</button>
           <input type="file" id="fileImage" accept="image/*" hidden>
         </div>
       </div>
     </section>
     <section class="layers-panel">
-      <h2>Слои</h2>
+      <h2 data-i18n>Layers</h2>
       <ul class="layers" id="layers"></ul>
     </section>
   </aside>
 
   <div class="stage">
-    <div class="stage-head"><h2>Текстура</h2><span>256 × 256</span></div>
+    <div class="stage-head"><h2 data-i18n>Texture</h2><span>256 × 256</span></div>
     <div class="canvaswrap" id="wrap">
       <canvas id="view"></canvas>
       <canvas id="overlay"></canvas>
     </div>
-    <div class="toolbar" role="group" aria-label="Редактирование текстуры">
-      <div class="tool-group" role="group" aria-label="История">
-        <button id="tUndo" title="Отменить (Ctrl+Z)" aria-label="Отменить (Ctrl+Z)">↶</button>
-        <button id="tRedo" title="Повторить (Ctrl+Y)" aria-label="Повторить (Ctrl+Y)">↷</button>
+    <div class="toolbar" role="group" aria-label="Texture editing">
+      <div class="tool-group" role="group" aria-label="History">
+        <button id="tUndo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">↶</button>
+        <button id="tRedo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">↷</button>
       </div>
-      <div class="tool-group" role="group" aria-label="Преобразования">
-        <button id="tFlipH" title="Отразить по горизонтали" aria-label="Отразить по горизонтали">⇋</button>
-        <button id="tFlipV" title="Отразить по вертикали" aria-label="Отразить по вертикали">⇵</button>
-        <button id="tRotL" title="Повернуть на −15°" aria-label="Повернуть на −15°">⟲</button>
-        <button id="tRotR" title="Повернуть на +15°" aria-label="Повернуть на +15°">⟳</button>
-        <button id="tCenter" title="По центру" aria-label="По центру">⊕</button>
+      <div class="tool-group" role="group" aria-label="Transforms">
+        <button id="tFlipH" title="Flip horizontally" aria-label="Flip horizontally">⇋</button>
+        <button id="tFlipV" title="Flip vertically" aria-label="Flip vertically">⇵</button>
+        <button id="tRotL" title="Rotate −15°" aria-label="Rotate −15°">⟲</button>
+        <button id="tRotR" title="Rotate +15°" aria-label="Rotate +15°">⟳</button>
+        <button id="tCenter" title="Center" aria-label="Center">⊕</button>
       </div>
-      <div class="tool-group" role="group" aria-label="Порядок слоёв">
-        <button id="tUp" title="Слой выше" aria-label="Слой выше">▲</button>
-        <button id="tDown" title="Слой ниже" aria-label="Слой ниже">▼</button>
+      <div class="tool-group" role="group" aria-label="Layer order">
+        <button id="tUp" title="Move layer up" aria-label="Move layer up">▲</button>
+        <button id="tDown" title="Move layer down" aria-label="Move layer down">▼</button>
       </div>
-      <div class="tool-group" role="group" aria-label="Действия со слоем">
-        <button id="tMirror" title="Зеркальная копия">⧉ зеркало</button>
-        <button id="tDup" title="Копия (Ctrl+D)">Копия</button>
-        <button id="tDel" title="Удалить (Del)">Удалить</button>
+      <div class="tool-group" role="group" aria-label="Layer actions">
+        <button id="tMirror" title="Mirrored copy" data-i18n>⧉ Mirror</button>
+        <button id="tDup" title="Duplicate (Ctrl+D)" data-i18n>Duplicate</button>
+        <button id="tDel" title="Delete (Del)" data-i18n>Delete</button>
       </div>
     </div>
-    <p class="note">Тяните слой или двигайте его стрелками. Углы меняют размер, верхняя точка вращает. Shift снимает ограничение пропорций или задаёт шаг 15° при повороте.</p>
+    <p class="note" data-i18n>Drag a layer or move it with the arrow keys. Use the corner handles to resize and the top handle to rotate. Hold Shift to resize freely or rotate in 15° steps.</p>
   </div>
 
-  <aside class="right" aria-label="Превью и параметры">
+  <aside class="right" aria-label="Preview and settings">
     <section id="preview3d">
-      <h2>3D-превью</h2>
-      <div class="pad preview-panel">
-        <canvas id="view3d" title="Тяните, чтобы повернуть; колесо — приблизить; двойной щелчок — сбросить"></canvas>
-        <div>
-          <label class="check"><input type="checkbox" id="spin3d"> Вращать</label>
-          <p class="hint" id="hint3d"></p>
-        </div>
+      <h2 data-i18n>3D Preview</h2>
+      <div class="pad">
+        <canvas id="view3d" title="Drag to rotate, scroll to zoom, or double-click to reset"></canvas>
+        <p class="hint" id="hint3d"></p>
       </div>
     </section>
     <section>
-      <h2>В игру</h2>
+      <h2 data-i18n>Game</h2>
       <div class="pad">
         <div id="slotsBox" hidden>
-          <div class="row"><label for="slotSet">Набор</label><select id="slotSet"></select></div>
+          <div class="row"><label for="slotSet" data-i18n>Set</label><select id="slotSet"></select></div>
           <div class="slots" id="slots"></div>
         </div>
         <div class="slot-buttons">
-          <button id="btnInstall" class="primary slot-action" disabled>Записать в слот</button>
-          <button id="btnPng">Скачать PNG</button>
-          <button id="btnRestore" class="slot-action" disabled>Вернуть оригинал</button>
-          <button id="btnLoadSlot" class="slot-action" disabled title="Взять текстуру слота как основу">Как основу</button>
+          <button id="btnInstall" class="primary slot-action" disabled data-i18n>Save to Slot</button>
+          <button id="btnPng" data-i18n>Download PNG</button>
+          <button id="btnRestore" class="slot-action" disabled data-i18n>Restore Original</button>
+          <button id="btnLoadSlot" class="slot-action" disabled title="Use the slot texture as the base" data-i18n>Use as Base</button>
         </div>
-        <div id="status" role="status">Подключаем папку игры…</div>
+        <div id="status" role="status" data-i18n>Connecting to the game folder…</div>
       </div>
     </section>
     <section>
-      <h2>Слой</h2>
+      <h2 data-i18n>Layer</h2>
       <div class="pad" id="props">
-        <div class="row"><label for="pColor">Цвет</label><input type="color" id="pColor"></div>
+        <div class="row"><label for="pColor" data-i18n>Color</label><input type="color" id="pColor"></div>
         <div class="swatches" id="swatches"></div>
-        <div class="row"><label for="pOpacity">Прозрачность</label><input type="range" id="pOpacity" min="0" max="100"><output id="oOpacity"></output></div>
-        <div class="row"><label for="pStrokeW">Обводка</label><input type="color" id="pStroke" aria-label="Цвет обводки"><input type="range" id="pStrokeW" min="0" max="20" step="0.5"><output id="oStrokeW"></output></div>
-        <div class="row" id="rowText"><label for="pText">Текст</label><input type="text" id="pText"></div>
+        <div class="row"><label for="pOpacity" data-i18n>Opacity</label><input type="range" id="pOpacity" min="0" max="100"><output id="oOpacity"></output></div>
+        <div class="row"><label for="pStrokeW" data-i18n>Outline</label><input type="color" id="pStroke" aria-label="Outline color"><input type="range" id="pStrokeW" min="0" max="20" step="0.5"><output id="oStrokeW"></output></div>
+        <div class="row" id="rowText"><label for="pText" data-i18n>Text</label><input type="text" id="pText"></div>
       </div>
     </section>
     <section>
-      <h2>Основа</h2>
+      <h2 data-i18n>Base</h2>
       <div class="pad">
-        <div class="row"><label for="bgColor">Цвет основы</label><input type="color" id="bgColor"></div>
+        <div class="row"><label for="bgColor" data-i18n>Base Color</label><input type="color" id="bgColor"></div>
         <div class="swatches" id="bgSwatches"></div>
-        <div class="row"><label for="wear">Износ</label><input type="range" id="wear" min="0" max="100"><output id="oWear"></output></div>
-        <label class="check"><input type="checkbox" id="showGuide" checked> Контур и прорези глаз</label>
+        <div class="row"><label for="wear" data-i18n>Wear</label><input type="range" id="wear" min="0" max="100"><output id="oWear"></output></div>
+        <label class="check"><input type="checkbox" id="showGuide" checked> <span data-i18n>Outline and eye holes</span></label>
       </div>
     </section>
   </aside>
 </main>
 
+<script src="localization.js"></script>
 <script src="shapes.js"></script>
 <script src="preview3d.js"></script>
 <script src="app.js"></script>

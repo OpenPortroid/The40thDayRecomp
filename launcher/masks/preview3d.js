@@ -36,7 +36,7 @@ const Preview3D = (() => {
   const GRID = 120;
   const DEFAULT_DISTANCE = 4.1;
   let gl, prog, buf = {}, count = 0, texTex, cutTex, canvas, kind = 'mask', maskMesh = null;
-  let yaw = 0.35, pitch = 0.08, dist = DEFAULT_DISTANCE, spin = false, lastT = 0;
+  let yaw = 0.35, pitch = 0.08, dist = DEFAULT_DISTANCE;
 
   const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const bump = (u, v, cu, cv, su, sv) => Math.exp(-(((u - cu) / su) ** 2 + ((v - cv) / sv) ** 2));
@@ -167,12 +167,6 @@ const Preview3D = (() => {
     gl.drawElements(gl.TRIANGLES, count, buf.type, 0);
   }
 
-  function loop(t) {
-    if (spin) { yaw += (t - (lastT || t)) * 0.0006; draw(); }
-    lastT = t;
-    requestAnimationFrame(loop);
-  }
-
   function resize() {
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
@@ -208,7 +202,6 @@ const Preview3D = (() => {
       c.addEventListener('pointerup', () => { drag = null; });
       c.addEventListener('wheel', e => { e.preventDefault(); dist = Math.max(2.2, Math.min(7, dist * (e.deltaY > 0 ? 1.08 : 0.93))); draw(); }, { passive: false });
       c.addEventListener('dblclick', () => { yaw = 0.35; pitch = 0.08; dist = DEFAULT_DISTANCE; draw(); });
-      requestAnimationFrame(loop);
       return true;
     },
     setKind(k) { if (gl && k !== kind) { kind = k; buildMesh(); draw(); } },
@@ -217,7 +210,6 @@ const Preview3D = (() => {
       if (gl && kind === 'mask') { buildMesh(); draw(); }
     },
     hasMaskMesh() { return maskMesh !== null; },
-    setSpin(on) { spin = on; draw(); },
     // tex: the finished 256 x 256 texture (canvas); cut: Uint8Array 256 x 256 (255 = keep)
     setTexture(tex) {
       if (!gl) return;
