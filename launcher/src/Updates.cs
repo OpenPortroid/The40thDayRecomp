@@ -14,7 +14,7 @@ namespace AO40Launcher
     static class Updates
     {
         // This launcher's version: the one versions.json names once it is released.
-        public const string Version = "0.1";
+        public const string Version = "1.0.0";
         // The version compared with versions.json: Version, or --pretend-version=<ver> (debug: test an update).
         public static string Current = Version;
         public const string Repo = "OpenPortroid/The40thDayRecomp";

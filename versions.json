@@ -1,8 +1,8 @@
 {
   "launcher": {
-    "version": "0.1",
-    "url": "",
-    "sha256": ""
+    "version": "1.0.0",
+    "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/launcher-v1.0.0/ArmyOfTwo40thDayLauncher.exe",
+    "sha256": "89d52184f67d3e5056c2a45339230a2df526cd287753cc810306fe33bdce2038"
   },
   "branches": [
     {
@@ -10,13 +10,27 @@
       "name": "Main",
       "requires": "avx2",
       "description": "The regular build (processors with AVX2).",
-      "versions": []
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-11-19",
+          "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/v1.0.0/ArmyOfTwo40thDay-v1.0.0.zip",
+          "sha256": "a0b5e8d4bab560f2c95a75dc2c894b089eb9ceda2098a77ce3d21909502c4a78"
+        }
+      ]
     },
     {
       "id": "avx1",
       "name": "AVX1",
       "description": "The same game for processors without AVX2.",
-      "versions": []
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-11-19",
+          "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/v1.0.0/ArmyOfTwo40thDay-v1.0.0-avx1.zip",
+          "sha256": "1ccf0972015804c79b19ccebe2771440f709613cca4488d3000746f0b931dae4"
+        }
+      ]
     },
     {
       "id": "experimental",
