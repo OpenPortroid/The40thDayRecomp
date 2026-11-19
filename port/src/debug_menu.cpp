@@ -1,4 +1,4 @@
-// debug_menu.cpp - The F1 menu: the display, graphics, sound, controls, the
+// debug_menu.cpp - Recomp Settings (F1): the display, graphics, sound, controls, the
 // game's settings, co-op, the testing tools and achievements.
 //
 // A port window (perf_host.h OpenWindow: modal, the game gets no input while
@@ -6,7 +6,7 @@
 // redrawn without the game's textures (the "field kit" below, as the
 // launcher's): the game darkened toward the left with ink in the corners, a
 // red stamp with the section's name at the top left, the sections under it as
-// the game's slanted list (a click, 1-9 and 0, Tab / Shift+Tab, Q / E), the
+// the game's slanted list (a click, 1-8, Tab / Shift+Tab, Q / E), the
 // section's rows in the middle (the selected one on a red plate with an
 // arrow; choices as "< VALUE >", numbers on the game's tick meter), the
 // selected row's help as a taped note at the right, and the hints at the
@@ -15,34 +15,21 @@
 // standard settings back. The sections:
 //
 // - Display: the frame rate overlay and cap, vsync, the resolution scale
-//   (kept in settings\graphics.toml), the decoupled simulation (until the
-//   game is closed; the launcher keeps the lasting one).
+//   (kept in settings\graphics.toml). Engine timing is under Debug.
 // - Graphics: the picture (anisotropy, sharpening, brightness, contrast,
 //   saturation) and the game's effects (anti-aliasing, AO, depth of field,
 //   motion blur, FOV), kept in settings\graphics.toml.
 // - Sound: the volume, mute (always or out of focus), speech, effects, music
 //   (audio_settings.cpp), kept in settings\audio.toml.
 // - Controls: mouse sensitivities, aiming, screen shake.
-// - Game: cutscene skipping, subtitles, the achievement notice (with a test).
-// - Co-op: the session as the port sees it (players, lockstep frame, the
-//   travels), the players window, the partner's character teleported to this
-//   player's (coop_teleport.cpp), and ao2_coop_start_checkpoint (both players
-//   set it before the host starts the game, console_cmd.cpp). The menu opens
-//   on it while an invite waits for an answer.
-// - Checkpoints: every checkpoint of AO3Game\Checkpoints by chapter, with the
-//   game's own names (CheckpointName_<name> in Localization\Coalesced.int; the
-//   in-between ones, e.g. 01_011, have none). A double-click or Load runs the
-//   console's "checkpoint <name>" (console_cmd.cpp); a filter; the last loads.
-//   Single player only: in online co-op a load on one machine desyncs the
-//   lockstep. The loaded checkpoint becomes the profile's current one when the
-//   game saves.
-// - Cheats: god mode, the partner's, infinite ammo (cheats.cpp), the game speed
-//   (ao2_game_speed: WorldInfo.TimeDilation, as UE3's "slomo"; single player
-//   only), and what the game thread reads for the menu: the level, the pawn's
-//   health and position.
-// - Console: UE3 console commands (console_cmd.cpp Queue) with the engine's
-//   answers.
-// - Achievements: every achievement with its unlock (achievements.h).
+// - Game: subtitles and achievement notices.
+// - Co-op: the current session and the F8 players window. The menu opens
+//   on this page when an invite is pending.
+// - Achievements: progress and the achievement list (achievements.h).
+// - Debug: performance and engine timing, cheats, checkpoint loading,
+//   network tests and UE3 console commands. Local travel and commands are
+//   disabled in online co-op. A loaded checkpoint becomes the current one
+//   when the game saves.
 //
 // The list's badges: the cheats on, an invite waiting, achievements unlocked.
 // The words are English or Russian with the game's language.
@@ -58,6 +45,7 @@
 #include "guest_call.h"
 #include "perf_host.h"
 #include "perf_overlay.h"
+#include "subtitles.h"
 #include "ue3_reflect.h"
 #include "ui_theme.h"
 #include "utils.h"
@@ -132,8 +120,6 @@ REXCVAR_DECLARE(bool, ao2_interp_camera);
 REXCVAR_DECLARE(bool, ao2_interp_objects);
 REXCVAR_DECLARE(bool, ao2_predict_camera);
 REXCVAR_DECLARE(bool, ao2_decouple_world_time);
-REXCVAR_DECLARE(bool, ao2_skip_cutscenes);
-REXCVAR_DECLARE(bool, ao2_skip_unskippable);
 REXCVAR_DECLARE(bool, ao2_auto_skip_cutscenes);
 REXCVAR_DECLARE(double, ao2_mouse_sensitivity);
 REXCVAR_DECLARE(bool, ao2_mouse_dash_smooth);
@@ -518,19 +504,21 @@ namespace
 
   // The red stamp at `pos`: `text` in Impact, dark on a worn red label, turned by `degrees`; `pop` (0..1) swells it
   // as it lands. Its height.
-  float Stamp(ImDrawList *dl, ImVec2 pos, const char *text, float degrees, float a, float pop)
+  void Stamp(ImDrawList *dl, ImVec2 pos, float width, const char *text, float degrees, float a)
   {
     float s = ui::Scale();
-    ImVec2 ts = ui::TextSize(FontKind::kStamp, text);
-    float padx = 22.0f * s, pad_top = 2.0f * s, pad_bottom = 4.0f * s;
+    ImFont *font = ui::Font(FontKind::kStamp);
+    float size = ui::FontSize(FontKind::kStamp);
+    float padx = 16.0f * s, pad_top = 4.0f * s, pad_bottom = 6.0f * s;
+    size *= std::min(1.0f, (width - 2.0f * padx) / ui::TextSize(FontKind::kStamp, text).x);
+    ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
     ImVec2 mn = pos, mx(pos.x + ts.x + 2.0f * padx, pos.y + ts.y + pad_top + pad_bottom);
-    float alpha = a * (1.0f - pop);
     int from = dl->VtxBuffer.Size;
     uint32_t seed = Hash(text);
     RoughRect(dl, ImVec2(mn.x + 5.0f * s, mn.y + 6.0f * s), ImVec2(mx.x + 5.0f * s, mx.y + 6.0f * s),
-              ui::Fade(ui::kInk, 0.55f * alpha), seed + 7, 1.6f * s);
-    RoughRect(dl, mn, mx, ui::Fade(ui::kBlood, alpha), seed, 1.6f * s);
-    ui::Text(dl, FontKind::kStamp, ImVec2(mn.x + padx, mn.y + pad_top), ui::Fade(ui::kBloodInk, alpha), text);
+              ui::Fade(ui::kInk, 0.55f * a), seed + 7, 1.6f * s);
+    RoughRect(dl, mn, mx, ui::Fade(ui::kBlood, a), seed, 1.6f * s);
+    dl->AddText(font, size, ImVec2(mn.x + padx, mn.y + pad_top), ui::Fade(ui::kBloodInk, a), text);
     // Worn: specks of the red over the ink and of the ink over the red.
     Rng r{seed ^ 0x9E3779B9u};
     for (int i = 0; i < 70; ++i)
@@ -538,10 +526,9 @@ namespace
       ImVec2 p(mn.x + r() * (mx.x - mn.x), mn.y + r() * (mx.y - mn.y));
       bool dark = r() < 0.5f;
       dl->AddCircleFilled(p, (0.6f + r() * 1.3f) * s,
-                          ui::Fade(dark ? ui::kBloodInk : ui::kBlood, (dark ? 0.35f : 0.8f) * alpha), 6);
+                          ui::Fade(dark ? ui::kBloodInk : ui::kBlood, (dark ? 0.35f : 0.8f) * a), 6);
     }
-    Turn(dl, from, degrees * kPi / 180.0f, ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f), 1.0f + 0.35f * pop);
-    return mx.y - mn.y;
+    Turn(dl, from, degrees * kPi / 180.0f, ImVec2((mn.x + mx.x) * 0.5f, (mn.y + mx.y) * 0.5f));
   }
 
   // Ink splatter in the corners of [p0, p0 + size].
@@ -743,7 +730,7 @@ namespace
     return h;
   }
 
-  // The sections, in the list's order (keys 1-9 and 0, Tab, Q / E).
+  // The sections, in the list's order (keys 1-8, Tab, Q / E).
   enum Tab
   {
     kTabDisplay,
@@ -752,42 +739,52 @@ namespace
     kTabControls,
     kTabGame,
     kTabOnline,
-    kTabCheckpoints,
-    kTabCheats,
-    kTabConsole,
     kTabAchievements,
+    kTabDebug,
     kTabCount,
   };
 
-  // A hairline in the list before these: the settings, co-op, the testing tools, the achievements.
-  constexpr bool BreakBefore(int tab)
+  enum DebugPage
   {
-    return tab == kTabOnline || tab == kTabCheckpoints || tab == kTabAchievements;
-  }
+    kDebugDiagnostics,
+    kDebugCheats,
+    kDebugCheckpoints,
+    kDebugNetwork,
+    kDebugConsole,
+    kDebugPageCount,
+  };
 
-  // The pages of rows (the rest are lists of their own).
-  constexpr bool RowsPage(int tab)
+  constexpr bool RowsPage(int tab, int debug_page)
   {
-    return tab <= kTabGame || tab == kTabCheats;
+    return tab <= kTabGame || (tab == kTabDebug && (debug_page == kDebugDiagnostics || debug_page == kDebugCheats));
   }
 
   struct TabName
   {
-    const char *english, *russian;         // in the list and on the stamp
-    const char *english_sub, *russian_sub; // under the stamp: what is in it
+    const char *english, *russian;
   };
   constexpr TabName kTabNames[kTabCount] = {
-      {"DISPLAY", "ЭКРАН", "FPS · RESOLUTION · SMOOTHNESS", "FPS · РАЗРЕШЕНИЕ · ПЛАВНОСТЬ"},
-      {"GRAPHICS", "ГРАФИКА", "PICTURE · EFFECTS", "КАРТИНКА · ЭФФЕКТЫ"},
-      {"SOUND", "ЗВУК", "VOLUME · CHANNELS", "ГРОМКОСТЬ · КАНАЛЫ"},
-      {"CONTROLS", "УПРАВЛЕНИЕ", "MOUSE · CAMERA", "МЫШЬ · КАМЕРА"},
-      {"GAME", "ИГРА", "CUTSCENES · SUBTITLES · NOTICES", "РОЛИКИ · СУБТИТРЫ · УВЕДОМЛЕНИЯ"},
-      {"CO-OP", "КООП", "SESSION · TELEPORT · START", "СЕССИЯ · ТЕЛЕПОРТ · СТАРТ"},
-      {"CHECKPOINTS", "ЧЕКПОИНТЫ", "CHAPTERS · LOADING", "ГЛАВЫ · ЗАГРУЗКА"},
-      {"CHEATS", "ЧИТЫ", "CHEATS · STATE", "ЧИТЫ · СОСТОЯНИЕ"},
-      {"CONSOLE", "КОНСОЛЬ", "UE3 COMMANDS", "КОМАНДЫ UE3"},
-      {"ACHIEVEMENTS", "ДОСТИЖЕНИЯ", "", ""},
+      {"DISPLAY", "ЭКРАН"}, {"GRAPHICS", "ГРАФИКА"}, {"AUDIO", "ЗВУК"},
+      {"CONTROLS", "УПРАВЛЕНИЕ"}, {"GAMEPLAY", "ИГРОВОЙ ПРОЦЕСС"},
+      {"CO-OP", "КООПЕРАТИВ"}, {"ACHIEVEMENTS", "ДОСТИЖЕНИЯ"},
+      {"DEBUG", "ДЕБАГ"},
   };
+
+  constexpr TabName kDebugNames[kDebugPageCount] = {
+      {"DIAGNOSTICS", "ДИАГНОСТИКА"}, {"CHEATS", "ЧИТЫ"}, {"CHECKPOINTS", "ЧЕКПОИНТЫ"},
+      {"NETWORK", "СЕТЬ"}, {"CONSOLE", "КОНСОЛЬ"},
+  };
+
+  const char *NavigationGroup(int tab)
+  {
+    switch (tab)
+    {
+    case kTabDisplay: return L("SETTINGS", "НАСТРОЙКИ");
+    case kTabOnline: return L("ONLINE & PROGRESS", "СЕТЬ И ПРОГРЕСС");
+    case kTabDebug: return L("TOOLS", "ИНСТРУМЕНТЫ");
+    default: return nullptr;
+    }
+  }
 
   constexpr ImU32 kBadgeGold = IM_COL32(236, 192, 96, 255);
 
@@ -916,6 +913,7 @@ namespace
     double closing = -1.0;
 
     int tab = kTabDisplay; // kept between openings
+    int debug_page = kDebugDiagnostics;
     int tab_dir = 1;
     double tab_changed = 0.0;
     bool fresh = true; // the section's first frame: its content starts over
@@ -1014,6 +1012,36 @@ namespace
       rows_last = 0;
     }
 
+    void SetDebugPage(int page)
+    {
+      debug_page = (page + kDebugPageCount) % kDebugPageCount;
+      sel = 0;
+      rows_last = 0;
+    }
+
+    float DebugTabs(ImVec2 pos, float width, float a, bool live)
+    {
+      const float s = ui::Scale(), gap = 7.0f * s, h = 40.0f * s;
+      const int columns = width >= 740.0f * s ? int(kDebugPageCount) : 3;
+      const float w = (width - (columns - 1) * gap) / columns;
+      for (int i = 0; i < kDebugPageCount; ++i)
+      {
+        const ImVec2 at(pos.x + (i % columns) * (w + gap), pos.y + (i / columns) * (h + gap));
+        ImGui::PushID(i);
+        if (ui::Button("debug_page", at, ImVec2(w, h), L(kDebugNames[i].english, kDebugNames[i].russian),
+                       i == debug_page ? ui::ButtonStyle::kPrimary : ui::ButtonStyle::kOutline, live, a))
+        {
+          SetDebugPage(i);
+        }
+        if (ImGui::IsItemHovered())
+        {
+          ImGui::SetTooltip("%s", L("[ / ] or LT / RT to switch debug pages.", "[ / ] или LT / RT переключают страницы дебага."));
+        }
+        ImGui::PopID();
+      }
+      return pos.y + ((kDebugPageCount + columns - 1) / columns) * (h + gap) + 9.0f * s;
+    }
+
     // Y on a page with standard settings: true once, for the page to put them back.
     bool TakeReset()
     {
@@ -1109,10 +1137,13 @@ namespace
       }
       float dim = enabled ? 1.0f : 0.38f;
       float label_x1 = rx1 - 16.0f * s - ValueWidth() - 12.0f * s;
-      ImVec2 ts = ui::TextSize(FontKind::kDisplay, label);
+      const float label_x0 = mn.x + 36.0f * s;
+      const ImVec2 ts = ui::TextSize(FontKind::kDisplay, label);
+      const float fit = std::clamp((label_x1 - label_x0) / std::max(ts.x, 1.0f), 0.76f, 1.0f);
       dl->PushClipRect(ImVec2(mn.x, mn.y), ImVec2(label_x1, mx.y), true);
-      ui::Text(dl, FontKind::kDisplay, ImVec2(mn.x + 36.0f * s, cy - ts.y * 0.5f),
-               ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, h), (0.82f + 0.18f * h) * dim * ra), label);
+      dl->AddText(ui::Font(FontKind::kDisplay), ui::FontSize(FontKind::kDisplay) * fit,
+                  ImVec2(label_x0, cy - ts.y * fit * 0.5f),
+                  ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, h), (0.82f + 0.18f * h) * dim * ra), label);
       dl->PopClipRect();
       return {on, h, mn, mx};
     }
@@ -1370,22 +1401,24 @@ namespace
     {
       StartRows(o, w, a, live);
       const char *saved = L("SAVED  ·  GRAPHICS.TOML", "СОХРАНЯЕТСЯ  ·  GRAPHICS.TOML");
+      BeginRows(L("RENDER RESOLUTION", "РАЗРЕШЕНИЕ РЕНДЕРА"), saved);
+      AO2_SLIDER_ROW(ao2_native_gpu_resolution_scale, L("Render scale", "Масштаб разрешения"),
+                     L("Renders the game's 1280x720 picture this many times larger. Costs GPU time.",
+                       "Картинка игры 1280x720 рендерится во столько раз крупнее. Нагружает видеокарту."),
+                     1.0, 4.0, "x%.2f", 0.25, 1.0, true);
+      EndRows();
+
       BeginRows(L("FRAME RATE", "ЧАСТОТА КАДРОВ"), saved);
       {
-        int mode = ao2::perf::GetMode();
-        std::string key = REXCVAR_GET(ao2_fps_overlay_key);
-        std::string help = std::string(L("Shows the frame rate in the corner; Detailed adds frame times, GPU, CPU and "
-                                         "memory. The key: ",
-                                         "Показывает частоту кадров в углу; «Подробно» добавляет время кадра, GPU, CPU "
-                                         "и память. Клавиша: ")) +
-                           (key.empty() ? "-" : key);
-        static std::string kept;
-        kept = help;
-        int clicked = ChoiceRow("fps_counter", L("FPS counter", "Счётчик FPS"), kept.c_str(),
-                                {L("Off", "Выкл"), "FPS", L("Detailed", "Подробно")}, mode);
-        if (clicked >= 0 && clicked != mode)
+        const std::string key = REXCVAR_GET(ao2_fps_overlay_key);
+        static std::string help;
+        help = std::string(L("Shows the frame rate in the corner. Key: ",
+                             "Показывает частоту кадров в углу. Клавиша: ")) + (key.empty() ? "-" : key);
+        bool on;
+        if (ToggleRow("fps_counter", L("FPS counter", "Счётчик FPS"), help.c_str(),
+                      ao2::perf::GetMode() != ao2::perf::kOff, &on))
         {
-          ao2::perf::SetMode(clicked);
+          ao2::perf::SetMode(on ? ao2::perf::kFps : ao2::perf::kOff);
         }
       }
       AO2_TOGGLE_ROW(ao2_fps_unlock, L("Unlocked frame rate", "Без ограничения 30 FPS"),
@@ -1400,40 +1433,8 @@ namespace
                      true);
       EndRows();
 
-      BeginRows(L("RESOLUTION", "РАЗРЕШЕНИЕ"), saved);
-      AO2_SLIDER_ROW(ao2_native_gpu_resolution_scale, L("Render scale", "Масштаб разрешения"),
-                     L("Renders the game's 1280x720 picture this many times larger. Costs GPU time.",
-                       "Картинка игры 1280x720 рендерится во столько раз крупнее. Нагружает видеокарту."),
-                     1.0, 4.0, "x%.2f", 0.25, 1.0, true);
-      EndRows();
       SaveGraphicsWhenChanged();
 
-      bool decouple = REXCVAR_GET(ao2_decouple);
-      BeginRows(L("SMOOTHNESS", "ПЛАВНОСТЬ"),
-                L("UNTIL THE GAME IS CLOSED  ·  LASTING: THE LAUNCHER", "ДО ЗАКРЫТИЯ ИГРЫ  ·  НАДОЛГО: В ЛАУНЧЕРЕ"));
-      AO2_TOGGLE_ROW(ao2_decouple, L("Render apart from the simulation", "Рендер отдельно от симуляции"),
-                     L("The game's simulation runs at its own rate, the picture at the frame rate.",
-                       "Симуляция игры идёт со своей частотой, а картинка - с частотой кадров."),
-                     true);
-      AO2_SLIDER_ROW(ao2_sim_hz, L("Simulation rate", "Частота симуляции"),
-                     L("Simulation steps per second.", "Шагов симуляции в секунду."), 20.0, 240.0,
-                     L("%.0f Hz", "%.0f Гц"), 1.0, 1.0, decouple);
-      AO2_TOGGLE_ROW(ao2_interp_camera, L("Camera between steps", "Камера между шагами"),
-                     L("The camera moves every frame, between the simulation's steps.",
-                       "Камера движется каждый кадр, между шагами симуляции."),
-                     decouple);
-      AO2_TOGGLE_ROW(ao2_interp_objects, L("Objects and poses between steps", "Объекты и позы между шагами"),
-                     L("Characters and objects move every frame too.", "Персонажи и объекты тоже движутся каждый кадр."),
-                     decouple);
-      AO2_TOGGLE_ROW(ao2_predict_camera, L("Mouse turn prediction", "Предсказание поворота мыши"),
-                     L("The mouse turns the picture at once, ahead of the simulation.",
-                       "Мышь поворачивает картинку сразу, не дожидаясь симуляции."),
-                     decouple);
-      AO2_TOGGLE_ROW(ao2_decouple_world_time, L("The frame's world time", "Время мира кадра"),
-                     L("Effects and materials are timed by the frame, not by the simulation's step.",
-                       "Эффекты и материалы идут по времени кадра, а не шага симуляции."),
-                     decouple);
-      EndRows();
       return ry;
     }
 
@@ -1703,37 +1704,22 @@ namespace
     float DrawGame(ImVec2 o, float w, float a, bool live)
     {
       StartRows(o, w, a, live);
-      bool skip = REXCVAR_GET(ao2_skip_cutscenes);
       const char *until = L("UNTIL THE GAME IS CLOSED", "ДО ЗАКРЫТИЯ ИГРЫ");
-      BeginRows(L("CUTSCENES", "РОЛИКИ"), until);
-      AO2_TOGGLE_ROW(ao2_skip_cutscenes, L("Enter / Space skip a cutscene", "Enter / Пробел пропускают ролик"),
-                     L("Enter or Space skips the playing cutscene or movie.",
-                       "Enter или Пробел пропускают идущий ролик."),
-                     true);
-      AO2_TOGGLE_ROW(ao2_skip_unskippable, L("...also the unskippable ones", "...и те, что игра пропускать не даёт"),
-                     L("The cutscenes the game itself does not let you skip.",
-                       "Ролики, которые сама игра пропускать не разрешает."),
-                     skip);
-      AO2_TOGGLE_ROW(ao2_auto_skip_cutscenes, L("Skip every cutscene at once", "Пропускать все ролики сразу"),
-                     L("Every cutscene is skipped without a key.", "Каждый ролик пропускается без клавиши."), true);
-      EndRows();
-
       bool subs = REXCVAR_GET(ao2_subtitles);
       BeginRows(L("SUBTITLES", "СУБТИТРЫ"));
       AO2_TOGGLE_ROW(ao2_subtitles, L("Subtitles", "Субтитры"),
                      L("Subtitles for the voice lines.", "Субтитры к репликам."), true);
       {
-        static const char *const kCodes[] = {"auto", "ru", "ru_mat", "en"};
-        std::string language = REXCVAR_GET(ao2_subtitles_language);
-        int chosen = -1;
+        static const char *const kCodes[] = {"auto", "ru", "en"};
+        std::string_view language = ao2::subs::LanguageSetting();
+        int chosen = 0;
         for (int i = 0; i < int(std::size(kCodes)); ++i)
         {
           chosen = language == kCodes[i] ? i : chosen;
         }
         int clicked = ChoiceRow("subs_language", L("Subtitle language", "Язык субтитров"),
                                 L("Auto follows Windows' language.", "«Авто» - как в Windows."),
-                                {L("Auto", "Авто"), L("Russian", "Русские"), L("Russian, uncensored", "Русские с матом"),
-                                 L("English", "Английские")},
+                                {L("Auto", "Авто"), L("Russian", "Русские"), L("English", "Английские")},
                                 chosen, subs);
         if (clicked >= 0 && clicked != chosen)
         {
@@ -1763,7 +1749,7 @@ namespace
       EndRows();
 
       bool notices = REXCVAR_GET(ao2_achievement_notices);
-      BeginRows(L("ACHIEVEMENTS", "ДОСТИЖЕНИЯ"), until);
+      BeginRows(L("ACHIEVEMENT NOTICES", "УВЕДОМЛЕНИЯ О ДОСТИЖЕНИЯХ"), until);
       AO2_TOGGLE_ROW(ao2_achievement_notices, L("Unlock notice", "Уведомление об открытии"),
                      L("The notice at the bottom of the screen when an achievement unlocks. Off: they still unlock, "
                        "silently.",
@@ -1772,44 +1758,68 @@ namespace
       AO2_SLIDER_ROW(ao2_achievement_sound, L("Notice sound", "Звук уведомления"),
                      L("Volume of the unlock sound. 0 turns it off.", "Громкость звука открытия. 0 - без звука."), 0.0,
                      1.0, "%.0f%%", 0.01, 100.0, notices);
-      if (ActionRow("ach_test", L("Test notice", "Пробное уведомление"),
-                    L("Plays the unlock notice with a sample achievement. Nothing is unlocked.",
-                      "Проигрывает уведомление на примере. Ничего не открывается."),
-                    L("Show", "Показать"), notices))
-      {
-        ao2::ach::TestNotice();
-        BeginClose();
-      }
       EndRows();
       return ry;
     }
 
-    // --- Debug: the cheats and what the game thread reads.
-    float DrawCheats(ImVec2 o, float w, float a, bool live, const uint8_t *base, bool network)
+    float DrawDiagnostics(ImVec2 o, float w, float a, bool live, const uint8_t *base)
     {
       StartRows(o, w, a, live);
-      const char *single = L("Single player only: in online co-op it is off.",
-                             "Только в одиночной игре: в онлайн-коопе выключено.");
-      BeginRows(L("CHEATS", "ЧИТЫ"), L("UNTIL THE GAME IS CLOSED", "ДО ЗАКРЫТИЯ ИГРЫ"));
-      AO2_TOGGLE_ROW(ao2_god_mode, L("God mode", "Бессмертие"), single, !network);
-      AO2_TOGGLE_ROW(ao2_god_partner, L("The partner takes no damage", "Бессмертие напарника"), single, !network);
-      AO2_TOGGLE_ROW(ao2_infinite_ammo, L("Infinite ammo", "Бесконечные патроны"), single, !network);
+      SaveGraphicsWhenChanged();
+      BeginRows(L("PERFORMANCE OVERLAY", "ДИАГНОСТИКА ПРОИЗВОДИТЕЛЬНОСТИ"),
+                L("SAVED  ·  GRAPHICS.TOML", "СОХРАНЯЕТСЯ  ·  GRAPHICS.TOML"));
+      bool detailed;
+      if (ToggleRow("detailed_fps", L("Detailed FPS overlay", "Подробный счётчик FPS"),
+                    L("Adds frame times, GPU and CPU load, temperature and memory.",
+                      "Добавляет время кадра, загрузку GPU и CPU, температуру и память."),
+                    ao2::perf::GetMode() == ao2::perf::kDetailed, &detailed))
       {
-        static const double kSpeeds[] = {0.1, 0.25, 0.5, 1.0, 2.0, 4.0};
-        double speed = REXCVAR_GET(ao2_game_speed);
-        int chosen = -1;
-        for (int i = 0; i < int(std::size(kSpeeds)); ++i)
-        {
-          chosen = std::fabs(speed - kSpeeds[i]) < 0.001 ? i : chosen;
-        }
-        int clicked = ChoiceRow("game_speed", L("Game speed", "Скорость игры"),
-                                L("WorldInfo.TimeDilation, as UE3's slomo. Single player only.",
-                                  "WorldInfo.TimeDilation, как slomo в UE3. Только в одиночной игре."),
-                                {"x0.1", "x0.25", "x0.5", "x1", "x2", "x4"}, chosen, !network);
-        if (clicked >= 0)
-        {
-          REXCVAR_SET(ao2_game_speed, kSpeeds[clicked]);
-        }
+        ao2::perf::SetMode(detailed ? ao2::perf::kDetailed : ao2::perf::kFps);
+        SaveGraphicsWhenChanged();
+      }
+      EndRows();
+
+      bool decouple = REXCVAR_GET(ao2_decouple);
+      BeginRows(L("ADVANCED FRAME PACING", "ПЛАВНОСТЬ · ДОПОЛНИТЕЛЬНО"),
+                L("UNTIL THE GAME IS CLOSED  ·  LASTING: THE LAUNCHER", "ДО ЗАКРЫТИЯ ИГРЫ  ·  НАДОЛГО: В ЛАУНЧЕРЕ"));
+      AO2_TOGGLE_ROW(ao2_decouple, L("Render apart from the simulation", "Рендер отдельно от симуляции"),
+                     L("The game's simulation runs at its own rate, the picture at the frame rate.",
+                       "Симуляция игры идёт со своей частотой, а картинка - с частотой кадров."),
+                     true);
+      AO2_SLIDER_ROW(ao2_sim_hz, L("Simulation rate", "Частота симуляции"),
+                     L("Simulation steps per second.", "Шагов симуляции в секунду."), 20.0, 240.0,
+                     L("%.0f Hz", "%.0f Гц"), 1.0, 1.0, decouple);
+      AO2_TOGGLE_ROW(ao2_interp_camera, L("Camera between steps", "Камера между шагами"),
+                     L("The camera moves every frame, between the simulation's steps.",
+                       "Камера движется каждый кадр, между шагами симуляции."),
+                     decouple);
+      AO2_TOGGLE_ROW(ao2_interp_objects, L("Objects and poses between steps", "Объекты и позы между шагами"),
+                     L("Characters and objects move every frame too.", "Персонажи и объекты тоже движутся каждый кадр."),
+                     decouple);
+      AO2_TOGGLE_ROW(ao2_predict_camera, L("Mouse turn prediction", "Предсказание поворота мыши"),
+                     L("The mouse turns the picture at once, ahead of the simulation.",
+                       "Мышь поворачивает картинку сразу, не дожидаясь симуляции."),
+                     decouple);
+      AO2_TOGGLE_ROW(ao2_decouple_world_time, L("The frame's world time", "Время мира кадра"),
+                     L("Effects and materials are timed by the frame, not by the simulation's step.",
+                       "Эффекты и материалы идут по времени кадра, а не шага симуляции."),
+                     decouple);
+      EndRows();
+
+      const char *until = L("UNTIL THE GAME IS CLOSED", "ДО ЗАКРЫТИЯ ИГРЫ");
+      BeginRows(L("CUTSCENES", "РОЛИКИ"), until);
+      AO2_TOGGLE_ROW(ao2_auto_skip_cutscenes, L("Skip every cutscene at once", "Пропускать все ролики сразу"),
+                     L("Every cutscene is skipped without a key.", "Каждый ролик пропускается без клавиши."), true);
+      EndRows();
+
+      BeginRows(L("NOTIFICATION TEST", "ПРОВЕРКА УВЕДОМЛЕНИЙ"), until);
+      if (ActionRow("ach_test", L("Test notice", "Пробное уведомление"),
+                    L("Plays the unlock notice with a sample achievement. Nothing is unlocked.",
+                      "Проигрывает уведомление на примере. Ничего не открывается."),
+                    L("Show", "Показать"), REXCVAR_GET(ao2_achievement_notices)))
+      {
+        ao2::ach::TestNotice();
+        BeginClose();
       }
       EndRows();
 
@@ -1852,17 +1862,54 @@ namespace
       return ry;
     }
 
+    // --- Debug: the cheats.
+    float DrawCheats(ImVec2 o, float w, float a, bool live, bool network)
+    {
+      StartRows(o, w, a, live);
+      const char *single = L("Single player only: in online co-op it is off.",
+                             "Только в одиночной игре: в онлайн-коопе выключено.");
+      BeginRows(L("CHEATS", "ЧИТЫ"), L("UNTIL THE GAME IS CLOSED", "ДО ЗАКРЫТИЯ ИГРЫ"));
+      AO2_TOGGLE_ROW(ao2_god_mode, L("God mode", "Бессмертие"), single, !network);
+      AO2_TOGGLE_ROW(ao2_god_partner, L("The partner takes no damage", "Бессмертие напарника"), single, !network);
+      AO2_TOGGLE_ROW(ao2_infinite_ammo, L("Infinite ammo", "Бесконечные патроны"), single, !network);
+      {
+        static const double kSpeeds[] = {0.1, 0.25, 0.5, 1.0, 2.0, 4.0};
+        double speed = REXCVAR_GET(ao2_game_speed);
+        int chosen = -1;
+        for (int i = 0; i < int(std::size(kSpeeds)); ++i)
+        {
+          chosen = std::fabs(speed - kSpeeds[i]) < 0.001 ? i : chosen;
+        }
+        int clicked = ChoiceRow("game_speed", L("Game speed", "Скорость игры"),
+                                L("WorldInfo.TimeDilation, as UE3's slomo. Single player only.",
+                                  "WorldInfo.TimeDilation, как slomo в UE3. Только в одиночной игре."),
+                                {"x0.1", "x0.25", "x0.5", "x1", "x2", "x4"}, chosen, !network);
+        if (clicked >= 0)
+        {
+          REXCVAR_SET(ao2_game_speed, kSpeeds[clicked]);
+        }
+      }
+      EndRows();
+
+      return ry;
+    }
+
     // --- Debug: every checkpoint by chapter.
     void Missions(bool network)
     {
+      if (!scanned)
+      {
+        chapters = ScanCheckpoints();
+        scanned = true;
+      }
       float s = ui::Scale();
       if (network)
       {
         ImGui::PushStyleColor(ImGuiCol_Text, ui::kRed);
         ImGui::TextWrapped("%s", L("Online co-op is on: a load on one machine desyncs the game. To start co-op from "
-                                   "a checkpoint, see the Co-op section.",
+                                   "a checkpoint, use Debug → Network.",
                                    "Идёт онлайн-кооп: загрузка на одной машине рассинхронизирует игру. "
-                                   "Начать кооп с нужного чекпоинта - раздел «Кооп»."));
+                                   "Старт с чекпоинта доступен в «Дебаг → Сеть»."));
         ImGui::PopStyleColor();
       }
       ImGui::SetNextItemWidth(320.0f * s);
@@ -1875,7 +1922,6 @@ namespace
       }
       if (!recent.empty())
       {
-        ImGui::SameLine();
         ImGui::TextDisabled("%s", L("Recent:", "Недавние:"));
         for (const std::string &id : recent)
         {
@@ -1975,7 +2021,6 @@ namespace
     // --- Co-op: the session as the port sees it.
     void Coop(const uint8_t *base, bool network)
     {
-      float s = ui::Scale();
       FlowSection(L("SESSION", "СЕССИЯ"));
       uint32_t players = base ? ao2::coop::SessionPlayers(base) : 0;
       const char *state = players >= 2   ? L("online co-op, the partner is connected", "онлайн-кооп, напарник подключён")
@@ -1983,9 +2028,7 @@ namespace
                                              "лобби: вы ведёте игру, ждёте напарника")
                                          : L("not in an online game", "не в онлайн-игре");
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(network ? ui::kGreen : ui::kMuted), "%s", state);
-      ImGui::TextDisabled(L("Players in the session: %u   ·   lockstep frame: %u",
-                            "Игроков в сессии: %u   ·   кадр lockstep: %u"),
-                          players, base ? ao2::coop::SyncFrame(base) : 0);
+      ImGui::TextDisabled(L("Players in the session: %u", "Игроков в сессии: %u"), players);
       std::string players_key = REXCVAR_GET(ao2_players_key);
       std::string open_label =
           std::string(L("Players window", "Окно игроков")) + (players_key.empty() ? "" : "  (" + players_key + ")");
@@ -1994,13 +2037,19 @@ namespace
         BeginClose();
         ao2::invite::ShowPlayers();
       }
-      ImGui::SameLine();
+    }
+
+    void NetworkDebug(const uint8_t *base, bool network)
+    {
+      float s = ui::Scale();
+      FlowSection(L("SESSION DIAGNOSTICS", "ДИАГНОСТИКА СЕССИИ"));
+      ImGui::TextDisabled(L("Lockstep frame: %u", "Кадр lockstep: %u"), base ? ao2::coop::SyncFrame(base) : 0);
       if (ImGui::Button(L("Invite everyone found", "Пригласить всех найденных")))
       {
         ao2::invite::InviteAll();
       }
 
-      FlowSection(L("TELEPORT", "ТЕЛЕПОРТ"));
+      FlowSection(L("CO-OP TESTS", "ТЕСТЫ КООПЕРАТИВА"));
       ImGui::BeginDisabled(!network);
       if (ImGui::Button(L("The partner to me", "Напарника ко мне")))
       {
@@ -2043,7 +2092,7 @@ namespace
       }
       ImGui::SameLine();
       ImGui::BeginDisabled(selected.empty());
-      std::string use = selected.empty() ? std::string(L("The one picked in Debug", "Выбранный в «Отладке»"))
+      std::string use = selected.empty() ? std::string(L("Use selected checkpoint", "Взять выбранный чекпоинт"))
                                          : std::string(L("Take ", "Взять ")) + selected;
       if (ImGui::Button(use.c_str()))
       {
@@ -2137,7 +2186,7 @@ namespace
     }
 
     // The keys: arrows / D-pad pick the row and change it, Enter / A does it, Tab, Q / E and LB / RB the sections,
-    // 1-9 and 0 a section, Y the section's standard settings, B closes. A gamepad's button shows its buttons in the
+    // 1-8 a section, Y the section's standard settings, B closes. A gamepad's button shows its buttons in the
     // hints; a key or the mouse hides them again.
     void Keys(double now)
     {
@@ -2161,14 +2210,34 @@ namespace
         pad |= p;
         return p;
       };
+      if (tab == kTabDebug)
+      {
+        if (key(ImGuiKey_LeftBracket, false) | button(ImGuiKey_GamepadL2, false))
+        {
+          SetDebugPage(debug_page - 1);
+        }
+        if (key(ImGuiKey_RightBracket, false) | button(ImGuiKey_GamepadR2, false))
+        {
+          SetDebugPage(debug_page + 1);
+        }
+      }
       int n = std::max(rows_last, 1);
+      const bool achievements = tab == kTabAchievements;
       if (key(ImGuiKey_DownArrow) | button(ImGuiKey_GamepadDpadDown) | button(ImGuiKey_GamepadLStickDown))
       {
+        if (achievements && pad)
+        {
+          ao2::ach::ScrollBy(85.0f * ui::Scale());
+        }
         sel = (sel + 1) % n;
         keys_moved = true;
       }
       if (key(ImGuiKey_UpArrow) | button(ImGuiKey_GamepadDpadUp) | button(ImGuiKey_GamepadLStickUp))
       {
+        if (achievements && pad)
+        {
+          ao2::ach::ScrollBy(-85.0f * ui::Scale());
+        }
         sel = (sel - 1 + n) % n;
         keys_moved = true;
       }
@@ -2207,7 +2276,7 @@ namespace
       }
       for (int i = 0; i < kTabCount; ++i)
       {
-        int digit = (i + 1) % 10; // 1-9, then 0
+        int digit = i + 1;
         if (key(ImGuiKey(ImGuiKey_0 + digit), false) || key(ImGuiKey(ImGuiKey_Keypad0 + digit), false))
         {
           SetTab(i, now);
@@ -2241,7 +2310,7 @@ namespace
       {
         hints.push_back({{"Y", nullptr}, "Y", L("STANDARD", "СТАНДАРТНЫЕ"), 2});
       }
-      if (pad_input && RowsPage(tab))
+      if (pad_input && RowsPage(tab, debug_page))
       {
         hints.push_back({{"A", nullptr}, nullptr, L("SELECT", "ВЫБРАТЬ"), 3});
       }
@@ -2340,11 +2409,6 @@ namespace
           tab = kTabOnline; // its notice says the menu lists it
         }
       }
-      if (!scanned)
-      {
-        chapters = ScanCheckpoints();
-        scanned = true;
-      }
       float a = ui::EaseOutCubic(float(now - opened) / kOpenTime);
       if (closing >= 0.0)
       {
@@ -2366,7 +2430,7 @@ namespace
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
       ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
       ImGui::PushStyleColor(ImGuiCol_NavCursor, IM_COL32(0, 0, 0, 0));
-      ImGui::Begin("##debug_menu", nullptr,
+      ImGui::Begin("Recomp Settings##debug_menu", nullptr,
                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove |
                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse);
       ImGui::PopStyleVar(2);
@@ -2425,52 +2489,36 @@ namespace
         cheats_on += on ? 1 : 0;
       }
 
-      const float left = p0.x + std::min(100.0f * s, W * 0.052f);
-      const float list_w = 365.0f * s;
+      const float left = p0.x + std::min(70.0f * s, W * 0.038f);
+      const float right = p0.x + W - (left - p0.x);
+      const float list_w = std::min(337.0f * s, W * 0.31f);
+      const float sheet_x = left + list_w + 38.0f * s;
+      const float header_y = p0.y + 55.0f * s;
+      const float foot_cy = p0.y + H - 40.0f * s;
+      Stamp(dl, ImVec2(left, header_y), list_w - 10.0f * s, "Recomp Settings", -3.0f, a);
 
-      // --- The stamp: the section's name, landing when it changes; under it what is in it ---
-      {
-        const char *name = L(kTabNames[tab].english, kTabNames[tab].russian);
-        float pop = 1.0f - ui::Clamp01(float(now - tab_changed) / 0.22f);
-        float sh = Stamp(dl, ImVec2(left, p0.y + 64.0f * s), name, -4.0f, a, pop * pop);
-        std::string sub;
-        if (tab == kTabAchievements)
-        {
-          if (ach_total > 0)
-          {
-            char text[64];
-            std::snprintf(text, sizeof(text), L("%d OF %d UNLOCKED", "ОТКРЫТО %d ИЗ %d"), ach_got, ach_total);
-            sub = text;
-          }
-        }
-        else
-        {
-          sub = L(kTabNames[tab].english_sub, kTabNames[tab].russian_sub);
-        }
-        ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(left + 4.0f * s, p0.y + 64.0f * s + sh + 22.0f * s),
-                   ui::Fade(ui::kDust, a), sub.c_str(), 0.12f);
-      }
+      const float separator_y = header_y + 64.0f * s;
+      dl->AddLine(ImVec2(sheet_x, separator_y), ImVec2(right, separator_y), ui::Fade(ui::kPaper, 0.18f * a));
+      dl->AddRectFilled(ImVec2(sheet_x, separator_y - s), ImVec2(sheet_x + 50.0f * s, separator_y + s),
+                        ui::Fade(ui::kBlood, a));
 
-      // --- The sections: the game's slanted list ---
+      // The three groups share one navigation order for mouse, keyboard and gamepad.
       {
-        float y = p0.y + 232.0f * s;
-        const float item_h = 50.0f * s;
-        float flick = 1.0f;
-        {
-          float t = std::fmod(float(now), 2.6f) / 2.6f;
-          flick = t > 0.92f && t < 0.94f ? 0.82f : (t > 0.96f && t < 0.98f ? 0.9f : 1.0f);
-        }
+        float y = header_y + 94.0f * s;
+        const float caption_step = 28.0f * s, group_gap = 13.0f * s;
+        const float item_h = std::clamp((foot_cy - y - 3.0f * caption_step - 2.0f * group_gap - 16.0f * s) /
+                                            float(kTabCount) - 3.0f * s,
+                                        23.0f * s, 45.0f * s);
         for (int i = 0; i < kTabCount; ++i)
         {
-          if (BreakBefore(i))
+          if (const char *group = NavigationGroup(i))
           {
-            y += 7.0f * s;
-            dl->AddRectFilled(ImVec2(left + 30.0f * s, y), ImVec2(left + list_w, y + 1.0f * s),
-                              ui::Fade(ui::kPaper, 0.14f * a));
-            y += 8.0f * s;
+            y += i == 0 ? 0.0f : group_gap;
+            ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(left + 14.0f * s, y), ui::Fade(ui::kEmber, a), group, 0.10f);
+            y += caption_step;
           }
           float in = ui::EaseOutCubic(ui::Clamp01(float(now - opened - 0.04 * i) / 0.4f));
-          float ia = a * in, ox = -(1.0f - in) * 58.0f * s;
+          float ia = a * in, ox = -(1.0f - in) * 24.0f * s;
           ImVec2 mn(left + ox, y), mx(left + ox + list_w, y + item_h);
           ImGui::PushID(1000 + i);
           ImGui::SetCursorScreenPos(mn);
@@ -2488,27 +2536,32 @@ namespace
           std::string hid = "section_on" + std::to_string(i);
           float h = Eased(hid.c_str(), on, 16.0f);
           float shift = 11.0f * s * h, cy = y + item_h * 0.5f;
+          if (hovered && !on)
+          {
+            SkewQuad(dl, ImVec2(mn.x + 8.0f * s, mn.y), mx, ui::Fade(ui::kPaper, 0.10f * ia),
+                     ui::Fade(ui::kPaper, 0.02f));
+          }
           if (h > 0.01f)
           {
             float split = mn.x + shift + list_w * 0.7f;
             ImVec2 pm(mn.x + shift + 8.0f * s, mn.y + 4.0f * s), px(mx.x + shift, mx.y - 4.0f * s);
-            SkewQuad(dl, pm, ImVec2(split, px.y), ui::Fade(ui::kBlood, 0.9f * h * ia * flick),
-                     ui::Fade(ui::kBlood, 0.55f * h * ia * flick));
-            SkewQuad(dl, ImVec2(split, pm.y), px, ui::Fade(ui::kBlood, 0.55f * h * ia * flick),
+            SkewQuad(dl, pm, ImVec2(split, px.y), ui::Fade(ui::kBlood, 0.9f * h * ia),
+                     ui::Fade(ui::kBlood, 0.55f * h * ia));
+            SkewQuad(dl, ImVec2(split, pm.y), px, ui::Fade(ui::kBlood, 0.55f * h * ia),
                      ui::Fade(ui::kBlood, 0.0f));
             ImVec2 dc(mn.x + shift + 30.0f * s, cy);
             dl->AddCircleFilled(dc, 9.0f * s, ui::Fade(ui::kWhite, 0.18f * h * ia), 16);
             dl->AddCircleFilled(dc, 4.5f * s, ui::Fade(ui::kWhite, h * ia), 16);
           }
           const char *name = L(kTabNames[i].english, kTabNames[i].russian);
-          ImVec2 ts = ui::SpacedSize(FontKind::kDisplay, name, 0.07f);
+          ImVec2 ts = ui::SpacedSize(FontKind::kDisplaySmall, name, 0.07f);
           ImU32 col = on ? ui::kWhite : (hovered ? ui::kPaper : ui::kDust);
-          ui::Spaced(dl, FontKind::kDisplay, ImVec2(mn.x + shift + 48.0f * s, cy - ts.y * 0.5f), ui::Fade(col, ia), name,
-                     0.07f);
+          ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(mn.x + shift + 44.0f * s, cy - ts.y * 0.5f),
+                     ui::Fade(col, ia), name, 0.07f);
           // Its badge at the right.
           std::string badge;
           ImU32 badge_col = kBadgeGold;
-          if (i == kTabCheats && cheats_on > 0)
+          if (i == kTabDebug && cheats_on > 0)
           {
             badge = std::to_string(cheats_on);
             badge_col = ui::kGreen;
@@ -2531,34 +2584,20 @@ namespace
             dl->AddCircleFilled(dc, 4.0f * s, ui::Fade(dcol, ia));
             dl->AddCircle(dc, (4.0f + 5.0f * pulse) * s, ui::Fade(dcol, (1.0f - pulse) * ia), 16, 1.0f * s);
           }
-          y += item_h + 4.0f * s;
+          y += item_h + 3.0f * s;
         }
       }
+      const char *page = L(kTabNames[tab].english, kTabNames[tab].russian);
+      ui::Spaced(dl, FontKind::kTitle, ImVec2(sheet_x, header_y + 9.0f * s), ui::Fade(ui::kPaper, a), page, 0.06f);
 
       // --- At the bottom: where the game is (left), the hints (right) ---
-      const float foot_cy = p0.y + H - 58.0f * s;
       {
-        const char *status = network ? L("ONLINE CO-OP", "ОНЛАЙН-КООП") : L("SINGLE PLAYER", "ОДИНОЧНАЯ ИГРА");
+        const char *status = network ? L("ONLINE CO-OP", "ОНЛАЙН-КООП") : L("LOCAL SESSION", "ЛОКАЛЬНАЯ СЕССИЯ");
         ImVec2 ss = ui::SpacedSize(FontKind::kDisplaySmall, status, 0.2f);
         dl->AddCircleFilled(ImVec2(left + 4.0f * s, foot_cy), 4.0f * s,
                             ui::Fade(network ? ui::kGreen : ui::kEmber, a));
         ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(left + 18.0f * s, foot_cy - ss.y * 0.5f),
                    ui::Fade(ui::kPaper, 0.55f * a), status, 0.2f);
-        float fx = left + 18.0f * s + ss.x + 34.0f * s;
-        auto key = [&](const std::string &k, const char *text) {
-          if (k.empty())
-          {
-            return;
-          }
-          fx += KeyFrame(dl, fx, foot_cy, k.c_str(), a) + 8.0f * s;
-          ImVec2 ts = ui::SpacedSize(FontKind::kDisplaySmall, text, 0.12f);
-          ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(fx, foot_cy - ts.y * 0.5f), ui::Fade(ui::kDust, a), text,
-                     0.12f);
-          fx += ts.x + 26.0f * s;
-        };
-        key(REXCVAR_GET(ao2_fps_overlay_key), "FPS");
-        key(REXCVAR_GET(ao2_players_key), L("PLAYERS", "ИГРОКИ"));
-        key(REXCVAR_GET(ao2_invite_accept_key), L("ACCEPT", "ПРИНЯТЬ"));
       }
 
       // --- The sheet: the section's rows (or its list), sliding in from the side it was picked on; the selected
@@ -2567,19 +2606,19 @@ namespace
       float ca = a * ui::Clamp01(float(now - tab_changed) / 0.18f);
       content_alpha = ca;
       float shift = (1.0f - t) * 24.0f * s * float(tab_dir);
-      const float right = p0.x + W - 69.0f * s;
-      const float sheet_x = left + 428.0f * s;
-      const float sheet_y0 = p0.y + 112.0f * s, sheet_y1 = p0.y + H - 112.0f * s;
-      float note_w = 403.0f * s, sheet_w = right - sheet_x;
-      bool rows = RowsPage(tab);
-      if (rows)
+      const float panel_y = separator_y + 20.0f * s;
+      const float help_bottom = foot_cy - 30.0f * s;
+      float sheet_w = right - sheet_x;
+      ui::FieldPanel(dl, ImVec2(sheet_x - 12.0f * s, panel_y - 9.0f * s),
+                     ImVec2(right + 10.0f * s, help_bottom + 6.0f * s), a);
+      const float sheet_y0 = tab == kTabDebug ? DebugTabs(ImVec2(sheet_x, panel_y), sheet_w, ca, live) : panel_y;
+      const bool rows = RowsPage(tab, debug_page);
+      const bool side_note = rows && sheet_w >= 1040.0f * s;
+      const float note_w = std::min(390.0f * s, sheet_w * 0.32f);
+      const float sheet_y1 = help_bottom - (rows && !side_note ? 86.0f * s : 0.0f);
+      if (side_note)
       {
-        const float gap = 44.0f * s;
-        if (sheet_w < 883.0f * s + gap + note_w)
-        {
-          note_w = std::max(300.0f * s, sheet_w * 0.32f);
-        }
-        sheet_w = std::min(883.0f * s, sheet_w - gap - note_w);
+        sheet_w -= note_w + 34.0f * s;
       }
       ImVec2 cmn(sheet_x + shift, sheet_y0), cmx(sheet_x + sheet_w + shift, sheet_y1);
       dl->PushClipRect(ImVec2(sheet_x - 24.0f * s, sheet_y0 - 4.0f * s), ImVec2(cmx.x + 24.0f * s, sheet_y1 + 4.0f * s),
@@ -2607,17 +2646,28 @@ namespace
       case kTabOnline:
         Themed("online", cmn, cmx, ca, [&] { Coop(base, network); });
         break;
-      case kTabCheckpoints:
-        Themed("checkpoints_page", cmn, cmx, ca, [&] { Missions(network); });
-        break;
-      case kTabCheats:
-        Scrolling("cheats_page", cmn, cmx, [&](ImVec2 o, float w) { return DrawCheats(o, w, ca, live, base, network); });
-        break;
-      case kTabConsole:
-        Themed("console_page", cmn, cmx, ca, [&] { Console(network); });
+      case kTabDebug:
+        switch (debug_page)
+        {
+        case kDebugDiagnostics:
+          Scrolling("debug_diagnostics", cmn, cmx, [&](ImVec2 o, float w) { return DrawDiagnostics(o, w, ca, live, base); });
+          break;
+        case kDebugCheats:
+          Scrolling("debug_cheats", cmn, cmx, [&](ImVec2 o, float w) { return DrawCheats(o, w, ca, live, network); });
+          break;
+        case kDebugCheckpoints:
+          Themed("debug_checkpoints", cmn, cmx, ca, [&] { Missions(network); });
+          break;
+        case kDebugNetwork:
+          Themed("debug_network", cmn, cmx, ca, [&] { NetworkDebug(base, network); });
+          break;
+        case kDebugConsole:
+          Themed("debug_console", cmn, cmx, ca, [&] { Console(network); });
+          break;
+        }
         break;
       default:
-        ao2::ach::DrawTab(cmn, cmx, fresh);
+        ao2::ach::DrawTab(cmn, cmx, fresh, ca);
         break;
       }
       dl->PopClipRect();
@@ -2632,10 +2682,18 @@ namespace
       keys_moved = false;
       fresh = false;
 
-      if (rows && note_title)
+      if (rows && note_title && side_note)
       {
-        FieldNote(dl, ImVec2(right - note_w + shift * 0.5f, p0.y + 232.0f * s), note_w, note_title, note_body,
+        FieldNote(dl, ImVec2(right - note_w + shift * 0.5f, sheet_y0 + 34.0f * s), note_w, note_title, note_body,
                   note_meta, ca);
+      }
+      else if (rows && note_body && *note_body)
+      {
+        const float y = sheet_y1 + 10.0f * s;
+        dl->AddLine(ImVec2(sheet_x, y), ImVec2(right, y), ui::Fade(ui::kEmber, 0.45f * ca));
+        dl->PushClipRect(ImVec2(sheet_x, y), ImVec2(right, help_bottom), true);
+        Wrapped(dl, FontKind::kBody, ImVec2(sheet_x, y + 9.0f * s), sheet_w, ui::Fade(ui::kPaper, ca), note_body);
+        dl->PopClipRect();
       }
       Hints(dl, right, foot_cy, a, live, now);
 

@@ -302,6 +302,12 @@ namespace ao2::ui
     return w;
   }
 
+  void FieldPanel(ImDrawList *dl, ImVec2 min, ImVec2 max, float alpha)
+  {
+    dl->AddRectFilled(min, max, Fade(kBloodInk, 0.86f * alpha));
+    dl->AddRect(min, max, Fade(kPaper, 0.13f * alpha), 0.0f, ImDrawFlags_None, Scale());
+  }
+
   // As on the launcher: primary is a red block with light capitals, the rest
   // a hairline frame that fills lightly on hover; danger has a red frame.
   // A press darkens the block.

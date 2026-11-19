@@ -481,21 +481,8 @@ namespace AO40Launcher
             string keys = cap ? CaptureText(r) : Bindings.Display(S[r.Key]);
             float d = box.Height * Slant;
             var keysR = new RectangleF(box.X + 14, box.Y, box.Width - 14 - d, box.Height);
-            if (cap && CapsWidth(g, keys, fBack, 1.2f) <= keysR.Width)
-            {
-                if (ClassicStyle)
-                    Caps(g, keys, fBack, PaperHi, keysR, 1.2f);
-                else
-                    DrawText(g, keys, fSmall, PaperHi, keysR, CenterFmt());
-            }
-            else if (cap)
-            {
-                DrawText(g, keys, fBack, PaperHi, keysR, CenterFmt());
-            }
-            else
-            {
-                DrawText(g, keys, fSmall, valColor, keysR, CenterFmt());
-            }
+            Font keyFont = cap && CapsWidth(g, keys, fBack, 1.2f) > keysR.Width ? fBack : fSmall;
+            DrawText(g, keys, keyFont, cap ? PaperHi : valColor, keysR, CenterFmt());
             AddHot(rr, id, () => Change(r, 0), index);
 
             // + adds a key, × clears: small slanted keys after the field.

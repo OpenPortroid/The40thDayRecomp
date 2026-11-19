@@ -65,8 +65,7 @@
 
 REXCVAR_DEFINE_BOOL(ao2_subtitles, true, "Gameplay", "Subtitles for the voice lines");
 REXCVAR_DEFINE_STRING(ao2_subtitles_language, "auto", "Gameplay",
-                      "Subtitles' language: auto (Russian when Windows is in Russian), en, ru, "
-                      "ru_mat (Russian with the swearing kept)");
+                      "Subtitles' language: auto (Russian when Windows is in Russian), en, ru");
 REXCVAR_DEFINE_DOUBLE(ao2_subtitles_scale, 1.0, "Gameplay", "Subtitles' text size (1 = 34 px at 1080 lines)");
 REXCVAR_DEFINE_BOOL(ao2_subtitles_log, false, "Debug",
                     "Log every voice source the sound engine starts, with its key (tools\\subs)");
@@ -185,10 +184,10 @@ namespace
 
   std::string Language()
   {
-    std::string lang = REXCVAR_GET(ao2_subtitles_language);
-    if (lang == "en" || lang == "ru" || lang == "ru_mat")
+    std::string_view lang = ao2::subs::LanguageSetting();
+    if (lang != "auto")
     {
-      return lang;
+      return std::string(lang);
     }
     return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_RUSSIAN ? "ru" : "en";
   }
@@ -377,6 +376,16 @@ extern "C" REX_FUNC(sub_82BF1E60)
 
 namespace ao2::subs
 {
+  std::string_view LanguageSetting()
+  {
+    const std::string lang = REXCVAR_GET(ao2_subtitles_language);
+    if (lang == "ru" || lang == "ru_mat")
+    {
+      return "ru";
+    }
+    return lang == "en" ? "en" : "auto";
+  }
+
   void AddFonts(ImFontAtlas *atlas)
   {
     static const ImWchar kRanges[] = {

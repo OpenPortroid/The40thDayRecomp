@@ -92,6 +92,8 @@ namespace
   constexpr uint32_t kPlayerView = 0x34;     // FGFxMovie: GFxMovieView
   constexpr uint32_t kRootVtable = 0x8220F8A0; // GFxMovieRoot
   constexpr uint32_t kHandleEvent = 140;     // GFxMovieView vtable: HandleEvent(const GFxEvent &)
+  constexpr uint32_t kViewportLeft = 0x40;  // GFxMovieRoot::GViewport.Left
+  constexpr uint32_t kViewportTop = 0x44;   // GFxMovieRoot::GViewport.Top
   constexpr uint32_t kMouseCount = 2488;     // GFxMovieRoot: mice taken
 
   constexpr uint32_t kEventMouseMove = 1; // (2 down, 3 up: not sent, see Tick)
@@ -208,12 +210,9 @@ namespace
       m.width = float(LoadU32(base, player + kPlayerWidth));
       m.height = float(LoadU32(base, player + kPlayerHeight));
       // FGFxMovie keeps 1280 x 720 at every aspect ratio, but the screens'
-      // GFx viewport is the frame (aspect_ratio.cpp: 1152 x 720 at 16:10):
-      // the 1280 x 720 stage is fitted into it "noBorder" (Stage.scaleMode;
-      // Stage.width 1152 there), cropped evenly at the sides. Mouse events
-      // are in viewport pixels, so they go in the frame's: in 1280 ones the
-      // cursor drifted off the items towards the right (~120 px at the main
-      // menu's items).
+      // cursor is normalized to the actual frame (1152 x 720 at 16:10).
+      // Convert to frame pixels here; SendMouse accounts for the viewport's
+      // origin, which is inset on ultrawide displays.
       if (m.width == 1280.0f && m.height == 720.0f)
       {
         m.width = float(ao2::aspect::GuestWidth());
@@ -247,8 +246,10 @@ namespace
     uint32_t event = stack + 512;
     std::memset(base + event, 0, 32);
     StoreU32(base, event, type);
-    StoreF32(base, event + 8, x);
-    StoreF32(base, event + 12, y);
+    // HandleEvent maps viewport-local pixels to the stage. Scaleform adds
+    // the viewport origin only to the render transform (sub_83206B18).
+    StoreF32(base, event + 8, x - float(int32_t(LoadU32(base, m.view + kViewportLeft))));
+    StoreF32(base, event + 12, y - float(int32_t(LoadU32(base, m.view + kViewportTop))));
     uint32_t handle_event = LoadU32(base, LoadU32(base, m.view) + kHandleEvent);
     ao2::guest::Call(ctx, base, handle_event, stack, m.view, event);
   }

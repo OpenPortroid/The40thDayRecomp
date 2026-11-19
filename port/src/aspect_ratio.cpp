@@ -75,7 +75,7 @@
 #include <rex/ppc.h>
 
 REXCVAR_DEFINE_STRING(ao2_aspect_ratio, "auto", "GPU",
-                      "Render aspect ratio: auto (the window's), or a ratio such as 16:9, 16:10, 21:9, 4:3, 1.6");
+                      "Render aspect ratio: auto (the window's), or a ratio such as 16:10, 16:9 or 21:9");
 REXCVAR_DEFINE_BOOL(ao2_aspect_live, true, "GPU",
                     "The aspect ratio changes while the game runs: the device is made 1280x720 and the game draws "
                     "the part of it the ratio takes");
@@ -149,13 +149,14 @@ namespace
     return 16.0 / 9.0;
   }
 
-  // "auto", "16:10", "16/10", "16x10" or "1.6"; 0 if not understood.
+  // "auto", "21:9", "21/9", "21x9" or "2.0"; 0 if not understood.
   double RequestedAspect()
   {
     std::string v = REXCVAR_GET(ao2_aspect_ratio);
     v.erase(std::remove_if(v.begin(), v.end(), [](unsigned char c) { return std::isspace(c); }), v.end());
     std::transform(v.begin(), v.end(), v.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    if (v.empty() || v == "auto")
+    // Older settings files can still contain one of the removed menu presets.
+    if (v.empty() || v == "auto" || v == "5:4" || v == "4:3" || v == "3:2" || v == "2:1" || v == "32:9")
     {
       return WindowAspect();
     }

@@ -34,8 +34,7 @@ still the old one: restart it.
 
 ## Known problems
 
-- **Skipping cutscenes can leave the level half loaded.** After a skip (`ao2_skip_cutscenes`, `ao2_skip_unskippable`,
-  both on in the launcher by default) whole parts of the level were not drawn - floors, walls, distant buildings, a grey
+- **Skipping cutscenes can leave the level half loaded.** After skipping with Enter or Space, whole parts of the level were not drawn - floors, walls, distant buildings, a grey
   void instead - while their collision mostly stayed (the partner walked on the invisible floor; once the player fell
   through the world). Playing without the skip fixed it. Not fixed in `src/cutscene_skip.cpp` yet. Suspects: the matinee
   skip marks *every* playing matinee skippable and sends `CANCELMATINEE`, and the skip key (Enter / Space) is also A

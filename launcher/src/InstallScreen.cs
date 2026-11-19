@@ -17,7 +17,7 @@ namespace AO40Launcher
         // The steps: the folder, the game, title update, DLC, the shortcut; then the install button.
         const int InstRows = 5;
         const float InstX = ColX, InstW = ColW;
-        const float InstTop = 52, InstRowH = 72, InstShortH = 48;
+        const float InstTop = 106, InstRowH = 70, InstShortH = 48;
 
         InstallSource srcGame, srcUpdate;
         readonly List<InstallSource> srcDlc = new List<InstallSource>();
@@ -441,104 +441,69 @@ namespace AO40Launcher
 
         void DrawInstall(Graphics g)
         {
-            // Left: the stamp, what this is, the drop zone. Middle: the steps. Right: the current step on a note.
             Font sf = fHead;
             string title = L.T("GAME INSTALLATION");
             if (CapsWidth(g, title, fHead, 1.6f) > SideW + 10)
             {
                 sf = CapsWidth(g, title, fHeadMid, 1.4f) > SideW + 10 ? fHeadSmall : fHeadMid;
             }
-            SizeF stamp = Stamp(g, title, sf, SideX, 40 + (fHead.Size - sf.Size) * 0.5f, -4f, 14, 7, 1.6f);
-            Caps(g, L.T("YOUR OWN COPY OF THE GAME"), fSection, TextDim, new RectangleF(SideX + 2, 40 + stamp.Height + 8, 400, 16), 3f, StringAlignment.Near);
-            var intro = new RectangleF(SideX, 132, SideW, 200);
-            string introText = L.T("The launcher contains no game files: you need your own copy of Army of Two: The 40th Day for Xbox 360. " +
-                                   "Choose the files below or drop them on this window.");
-            SizeF its = g.MeasureString(introText, fDesc, (int)intro.Width);
+            Stamp(g, title, sf, SideX, 56 + (fHead.Size - sf.Size) * 0.5f, -4f, 12, 7, 1.4f);
+            string introText = L.T("Use your own Xbox 360 copy of Army of Two: The 40th Day and Title Update 3.")
+                .Replace("Title Update 3", "Title\u00a0Update\u00a03");
+            var intro = new RectangleF(SideX + 2, 128, SideW - 4, 140);
+            float introH = g.MeasureString(introText, fDesc, (int)intro.Width).Height;
             DrawText(g, introText, fDesc, TextLight, intro, StringFormat.GenericDefault);
-            DrawDropZone(g, new RectangleF(SideX, Math.Max(300, intro.Y + its.Height + 24), SideW - 4, 116));
+            if (!installing)
+            {
+                DrawDropZone(g, new RectangleF(SideX, Math.Max(248, intro.Y + introH + 28), SideW, 146));
+            }
 
-            // The steps, joined by a rail through their numbers: red up to the last one done.
-            float y = InstTop;
-            var tops = new float[InstRows];
-            for (int i = 0; i < InstRows; i++)
+            var files = new RectangleF(InstX, 48, InstW, InstTop + 4 * InstRowH + InstShortH - 48);
+            InstallPanel(g, files);
+            Caps(g, L.T("INSTALLATION FILES"), fTitle, PaperHi,
+                new RectangleF(files.X + 22, files.Y + 12, files.Width - 180, 29), 1.2f, StringAlignment.Near);
+            int ready = 0;
+            for (int i = 0; i < 3; i++)
             {
-                tops[i] = y;
-                y += i == 4 ? InstShortH : InstRowH;
+                bool done = StepDone(i);
+                if (done)
+                {
+                    ready++;
+                }
+                FillSkew(g, done ? Good : Color.FromArgb(64, Paper),
+                    new RectangleF(files.Right - 141 + i * 17, files.Y + 22, 13, 8));
             }
-            for (int i = 0; i + 1 < 4; i++)
-            {
-                float x = InstX + 21;
-                Line(g, StepDone(i) && StepDone(i + 1) ? Color.FromArgb(200, Blood) : Color.FromArgb(46, 255, 255, 255),
-                    x, tops[i] + InstRowH / 2 + 18, x - 4, tops[i + 1] + InstRowH / 2 - 18, 2f);
-            }
+            Caps(g, ready + " / 3", fBtn, Paper, new RectangleF(files.Right - 77, files.Y + 12, 55, 29), 0.9f, StringAlignment.Far);
+            Line(g, Hairline, files.X + 20, InstTop - 4, files.Right - 20, InstTop - 4);
 
             string dir = InstallDir;
             long free = dir != null ? Installer.FreeSpace(dir) : -1;
             string drive = dir != null ? Path.GetPathRoot(dir) : "";
-            string folderStatus = dir == null ? L.T("next to the game program (not found yet)")
-                : free >= 0 ? L.F("{0} · {1} free", dir, Installer.Size(free)) : dir;
-            DrawInstRow(g, 0, tops[0], InstRowH, L.T("Game folder"), folderStatus, dir != null ? TextLight : TextDim,
+            string folderStatus = dir ?? L.T("next to the game program (not found yet)");
+            DrawInstRow(g, 0, InstTop, InstRowH, L.T("Game folder"), folderStatus, dir != null ? TextLight : TextDim,
                 L.T(anyInstalled ? "OPEN" : "CHANGE"), null);
 
             string dlcStatus = !InstRowEnabled(3) ? L.T("choose the game first")
                 : srcDlc.Count > 0 ? string.Join(", ", srcDlc.Select(d => d.Name.Length > 0 ? d.Name : Path.GetFileName(d.Path)))
                 : dlcCount > 0 ? L.F("packages installed: {0}", dlcCount) : L.T("none chosen - can be added later");
-            DrawInstRow(g, 1, tops[1], InstRowH, L.T("Game"), srcGame != null ? srcGame.Caption
+            DrawInstRow(g, 1, InstTop + InstRowH, InstRowH, L.T("Game"), srcGame != null ? srcGame.Caption
                     : L.T(gameOk ? "installed" : "not chosen - a disc image (.iso) or the game folder"),
                 srcGame != null || gameOk ? Good : Bad, L.T(srcGame != null || gameOk ? "CHANGE" : "CHOOSE"), null);
-            DrawInstRow(g, 2, tops[2], InstRowH, L.T("Title Update 3"), !InstRowEnabled(2) ? L.T("choose the game first")
+            DrawInstRow(g, 2, InstTop + 2 * InstRowH, InstRowH, L.T("Title Update 3"), !InstRowEnabled(2) ? L.T("choose the game first")
                     : srcUpdate != null ? srcUpdate.Caption : L.T(updateOk ? "installed" : "not chosen - needed"),
                 !InstRowEnabled(2) ? TextOff : srcUpdate != null || updateOk ? Good : Bad,
                 L.T(srcUpdate != null || updateOk ? "CHANGE" : "CHOOSE"), null);
-            DrawInstRow(g, 3, tops[3], InstRowH, L.T("Downloadable content (DLC)"), dlcStatus,
+            DrawInstRow(g, 3, InstTop + 3 * InstRowH, InstRowH, L.T("Downloadable content (DLC)"), dlcStatus,
                 !InstRowEnabled(3) ? TextOff : srcDlc.Count > 0 || dlcCount > 0 ? Good : TextDim, L.T("ADD"), L.T("OPTIONAL"));
-            DrawInstRow(g, 4, tops[4], InstShortH, L.T("Desktop shortcut"), null, TextDim, null, null);
+            DrawInstRow(g, 4, InstTop + 4 * InstRowH, InstShortH, L.T("Desktop shortcut"), null, TextDim, null, null);
 
-            float by = tops[4] + InstShortH + 22;
-            var col = new RectangleF(InstX + 56, by, InstW - 56, 0);
-            if (installing)
-            {
-                string text = string.Format("{0} — {1:0}%", instStep, instProgress * 100);
-                Caps(g, L.T("INSTALLING"), fTitle, PaperHi, new RectangleF(col.X, by, col.Width, 22), 2.4f, StringAlignment.Near);
-                DrawText(g, text, fDesc, TextLight, new RectangleF(col.X, by + 26, col.Width, 20),
-                    new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
-                Progress(g, new RectangleF(col.X, by + 64, col.Width, 6), (float)instProgress);
-                var cancel = new RectangleF(col.X, by + 92, 200, 40);
-                FlatButton(g, cancel, L.T(cancelInstall ? "CANCELLING…" : "CANCEL"), fBtn, false, Lit(instSel, InstRows) || IsHover("install"), cancelInstall);
-                AddHot(cancel, "install", () => ActivateInstall(InstRows), InstRows);
-            }
-            else
-            {
-                bool nothing = Installed && srcGame == null && srcUpdate == null && srcDlc.Count == 0;
-                var btn = new RectangleF(col.X, by, 320, 56);
-                bool lit = CanInstall && (Lit(instSel, InstRows) || IsHover("install"));
-                if (CanInstall)
-                {
-                    // The way on: a long red stroke under the button.
-                    FillBrush(g, new RectangleF(btn.X - 10, btn.Y + 4, btn.Width + 150, btn.Height - 8), true, false);
-                }
-                FlatButton(g, btn, L.T(nothing ? "EVERYTHING IS INSTALLED" : "INSTALL"), nothing ? fBtn : fInstall, true, lit, !CanInstall);
-                AddHot(btn, "install", () => ActivateInstall(InstRows), InstRows);
-                long need = InstNeed();
-                string space = need > 0 && free >= 0 ? L.F("{0} needed · {1} free on {2}", Installer.Size(need), Installer.Size(free), drive.TrimEnd('\\'))
-                    : !CanInstall && !nothing ? L.T("Choose the game and Title Update 3 to install") : null;
-                if (space != null)
-                {
-                    bool tight = need > 0 && free >= 0 && free < need + (64L << 20);
-                    DrawText(g, space, fSmall, tight ? Bad : TextDim, new RectangleF(btn.X, btn.Bottom + 10, col.Width, 18),
-                        new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
-                }
-                if (instError != null)
-                {
-                    DrawText(g, instError, fDesc, Bad, new RectangleF(btn.X, btn.Bottom + 32, col.Width, 40), StringFormat.GenericDefault);
-                }
-            }
+            float footerH = installing ? 110 : instError != null ? 132 : 76;
+            DrawInstallFooter(g, new RectangleF(InstX, files.Bottom + 14, InstW, footerH), free, drive);
 
-            // Right: what the current step is about.
-            int cur = Math.Max(0, Math.Min(InstRows, instSel));
+            int cur = Math.Max(0, Math.Min(InstRows, installing ? InstRows : instSel));
             if (!focusHidden || installing)
             {
-                var aside = new RectangleF(AsideX, 92, AsideW, PanelBottom - 92 - 40);
+                var aside = new RectangleF(AsideX, 87, AsideW, PanelBottom - 105);
                 Note(g, aside, L.T(InstTitles[cur]), L.T(InstDesc[cur]), null, aside.Height);
             }
 
@@ -556,8 +521,90 @@ namespace AO40Launcher
             }
         }
 
-        // Whether a step is done: the folder is known, the game and the update are there (chosen or installed), the
-        // DLC are optional (done as soon as the game is).
+        static void InstallPanel(Graphics g, RectangleF r)
+        {
+            Fill(g, Color.FromArgb(88, Color.Black), new RectangleF(r.X + 4, r.Y + 5, r.Width, r.Height));
+            using (var fill = new LinearGradientBrush(r, Color.FromArgb(244, InkPanel), Color.FromArgb(224, InkDeep), 90f))
+            {
+                g.FillRectangle(fill, r);
+            }
+            Outline(g, Hairline, r);
+            Fill(g, Blood, new RectangleF(r.X, r.Y, 47, 2));
+        }
+
+        void DrawInstallFooter(Graphics g, RectangleF r, long free, string drive)
+        {
+            InstallPanel(g, r);
+            var action = new RectangleF(r.Right - 199, r.Y + 16, 176, 39);
+            var label = new RectangleF(r.X + 22, r.Y + 12, r.Width - 235, 24);
+            using (var oneLine = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            {
+                if (installing)
+                {
+                    Caps(g, L.T("INSTALLING"), fTitle, PaperHi, label, 1.2f, StringAlignment.Near);
+                    DrawText(g, instStep, fSmall, TextLight, new RectangleF(label.X, r.Y + 39, label.Width, 20), oneLine);
+                    FlatButton(g, action, L.T(cancelInstall ? "CANCELLING…" : "CANCEL"), fBtn, false,
+                        Lit(instSel, InstRows) || IsHover("install"), cancelInstall);
+                    AddHot(action, "install", () => ActivateInstall(InstRows), InstRows);
+                    var progress = new RectangleF(label.X, r.Y + 78, r.Width - 102, 10);
+                    Progress(g, progress, (float)instProgress);
+                    Caps(g, Math.Round(instProgress * 100) + "%", fTitle, PaperHi,
+                        new RectangleF(progress.Right + 10, progress.Y - 8, 46, 25), 0.6f, StringAlignment.Far);
+                    return;
+                }
+
+                bool complete = Installed && srcGame == null && srcUpdate == null && srcDlc.Count == 0;
+                long need = InstNeed();
+                bool tight = need > 0 && free >= 0 && free < need + (64L << 20);
+                if (complete)
+                {
+                    DrawInstallCheck(g, label.X + 9, label.Y + 12, Good);
+                    label.X += 28;
+                    label.Width = r.Width - 65;
+                    Caps(g, L.T("EVERYTHING IS INSTALLED"), fTitle, Good, label, 1.1f, StringAlignment.Near);
+                }
+                else
+                {
+                    FlatButton(g, action, L.T("INSTALL"), fInstall, true,
+                        Lit(instSel, InstRows) || IsHover("install"), !CanInstall);
+                    if (CanInstall)
+                    {
+                        Caps(g, L.T("READY TO INSTALL"), fTitle, PaperHi, label, 1.1f, StringAlignment.Near);
+                        AddHot(action, "install", () => ActivateInstall(InstRows), InstRows);
+                    }
+                }
+
+                string space = need > 0 && free >= 0 ? L.F("{0} needed · {1} free on {2}", Installer.Size(need), Installer.Size(free), drive.TrimEnd('\\'))
+                    : free >= 0 ? L.F("{0} free on {1}", Installer.Size(free), drive.TrimEnd('\\')) : null;
+                string help = !CanInstall && !complete ? L.T("Choose the game and Title Update 3 to install") : null;
+                if (help != null)
+                {
+                    DrawText(g, help, fSmall, TextLight, label, StringFormat.GenericDefault);
+                }
+                if (space != null)
+                {
+                    DrawText(g, space, fSmall, tight ? Bad : TextDim,
+                        new RectangleF(label.X, r.Y + (help != null ? 43 : 39), label.Width, 20), oneLine);
+                }
+            }
+            if (instError != null)
+            {
+                Line(g, Color.FromArgb(95, Bad), r.X + 22, r.Y + 66, r.Right - 22, r.Y + 66);
+                using (var format = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.LineLimit })
+                {
+                    DrawText(g, instError, fSmall, Bad, new RectangleF(r.X + 22, r.Y + 73, r.Width - 44, r.Height - 81), format);
+                }
+            }
+        }
+
+        static void DrawInstallCheck(Graphics g, float x, float y, Color color)
+        {
+            using (var pen = new Pen(color, 2.4f) { StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Miter })
+            {
+                g.DrawLines(pen, new[] { new PointF(x - 7, y), new PointF(x - 2, y + 5), new PointF(x + 7, y - 6) });
+            }
+        }
+
         bool StepDone(int i)
         {
             switch (i)
@@ -565,119 +612,135 @@ namespace AO40Launcher
                 case 0: return InstallDir != null;
                 case 1: return srcGame != null || gameOk;
                 case 2: return srcUpdate != null || updateOk;
-                case 3: return srcGame != null || gameOk;
+                case 3: return srcDlc.Count > 0 || dlcCount > 0;
             }
             return false;
         }
 
-        // Where files can be dropped: a dashed slanted frame with an arrow; lit while files are dragged over.
         void DrawDropZone(Graphics g, RectangleF r)
         {
             bool on = dragOver;
-            if (on)
+            InstallPanel(g, r);
+            var inner = RectangleF.Inflate(r, -7, -7);
+            Fill(g, Color.FromArgb(on ? 70 : 14, on ? Blood : Paper), inner);
+            using (var pen = new Pen(Color.FromArgb(on ? 225 : 100, on ? Color.White : Paper), 1.1f) { DashStyle = DashStyle.Dash })
             {
-                FillBrush(g, r, false, false);
+                g.DrawRectangle(pen, inner.X, inner.Y, inner.Width, inner.Height);
+            }
+
+            float cx = r.X + r.Width / 2, cy = r.Y + 46;
+            var tile = new RectangleF(cx - 24, cy - 21, 48, 42);
+            FillSkew(g, Color.FromArgb(on ? 220 : 82, Blood), tile);
+            using (var pen = new Pen(PaperHi, 2f) { StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Miter })
+            {
+                g.DrawLine(pen, cx, cy - 10, cx, cy + 3);
+                g.DrawLines(pen, new[] { new PointF(cx - 5, cy - 2), new PointF(cx, cy + 3), new PointF(cx + 5, cy - 2) });
+                g.DrawLines(pen, new[] { new PointF(cx - 10, cy + 4), new PointF(cx - 10, cy + 10),
+                                        new PointF(cx + 10, cy + 10), new PointF(cx + 10, cy + 4) });
+            }
+            string label = L.T("DROP FILES HERE");
+            Font font = CapsWidth(g, label, fTag, 1.1f) <= r.Width - 26 ? fTag : fSection;
+            Caps(g, label, font, PaperHi, new RectangleF(r.X + 12, r.Y + 81, r.Width - 24, 20), 1.1f);
+            using (var format = CenterFmt())
+            {
+                DrawText(g, L.T(".iso, a game folder, packages"), fSmall, on ? PaperHi : TextDim,
+                    new RectangleF(r.X + 15, r.Y + 105, r.Width - 30, 29), format);
+            }
+        }
+
+        void DrawInstRow(Graphics g, int index, float top, float h, string label, string status, Color statusColor, string button, string tag)
+        {
+            var row = new RectangleF(InstX + 10, top, InstW - 20, h);
+            bool available = InstRowEnabled(index);
+            bool enabled = available && !installing;
+            string id = "inst" + index;
+            bool selected = enabled && (Lit(instSel, index) || IsHover(id));
+            if (selected)
+            {
+                var band = RectangleF.Inflate(row, -2, -4);
+                Fill(g, Color.FromArgb(186, InkRaise), band);
+                Fill(g, Blood, new RectangleF(band.X, band.Y, 3, band.Height));
+            }
+            if (index > 0)
+            {
+                Line(g, Hairline, row.X + 10, row.Y, row.Right - 10, row.Y);
+            }
+
+            float cy = top + h * 0.5f;
+            float tx = row.X + 56;
+            Color text = !available ? TextOff : selected ? PaperHi : TextLight;
+            if (index == 4)
+            {
+                using (var format = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
+                {
+                    DrawText(g, label, fLabel, text, new RectangleF(tx, row.Y, row.Width - 135, h), format);
+                }
+                DrawSwitch(g, row.Right - 12, cy, S.Bool("desktop_shortcut"), enabled);
             }
             else
             {
-                FillSkew(g, Color.FromArgb(120, 0, 0, 0), r);
-            }
-            using (GraphicsPath p = SkewPath(RectangleF.Inflate(r, -4, -4)))
-            using (var pen = new Pen(on ? Color.White : Color.FromArgb(110, Paper), 1.4f) { DashStyle = DashStyle.Dash })
-            {
-                g.DrawPath(pen, p);
-            }
-            // The arrow down into a tray.
-            float cx = r.X + r.Width / 2 + 4, ay = r.Y + 22;
-            using (var pen = new Pen(on ? Color.White : Paper, 2.4f) { StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Miter })
-            {
-                g.DrawLine(pen, cx, ay, cx, ay + 22);
-                g.DrawLines(pen, new[] { new PointF(cx - 8, ay + 14), new PointF(cx, ay + 22), new PointF(cx + 8, ay + 14) });
-                g.DrawLines(pen, new[] { new PointF(cx - 16, ay + 22), new PointF(cx - 16, ay + 30), new PointF(cx + 16, ay + 30), new PointF(cx + 16, ay + 22) });
-            }
-            Caps(g, L.T("DROP FILES HERE"), fTag, on ? Color.White : PaperHi, new RectangleF(r.X, r.Y + 62, r.Width, 18), 1.6f);
-            DrawText(g, L.T(".iso, a game folder, packages"), fSmall, on ? Color.White : TextDim, new RectangleF(r.X, r.Y + 84, r.Width, 18), CenterFmt());
-        }
-
-        // A step: its number on a slanted badge (a tick when done), the name and its state, the button at the right.
-        // The shortcut's row is short: a switch instead of a button.
-        void DrawInstRow(Graphics g, int index, float top, float h, string label, string status, Color statusColor, string button, string tag)
-        {
-            var rr = new RectangleF(InstX, top, InstW, h);
-            bool enabled = InstRowEnabled(index) && !installing;
-            bool selected = Lit(instSel, index) && enabled;
-            if (selected)
-            {
-                SelectionBar(g, new RectangleF(rr.X + 44, rr.Y + 6, rr.Width - 44, rr.Height - 12));
-            }
-
-            // The badge.
-            if (index < 4)
-            {
                 bool done = StepDone(index);
-                var badge = new RectangleF(InstX, top + h / 2 - 18, 44, 36);
-                FillSkew(g, Color.FromArgb(150, 0, 0, 0), new RectangleF(badge.X + 2, badge.Y + 3, badge.Width, badge.Height));
-                FillSkew(g, !InstRowEnabled(index) ? Color.FromArgb(40, 255, 255, 255) : done ? Blood : selected ? PaperHi : Color.FromArgb(215, InkDeep), badge);
-                if (!done || !InstRowEnabled(index))
+                bool optional = index == 3;
+                Color mark = done ? Good : !available || optional ? TextOff : Ember;
+                var badge = new RectangleF(row.X + 12, cy - 13, 32, 26);
+                FillSkew(g, Color.FromArgb(done ? 45 : 24, mark), badge);
+                using (var path = SkewPath(badge))
+                using (var pen = new Pen(Color.FromArgb(145, mark), 1f))
                 {
-                    using (GraphicsPath p = SkewPath(badge))
-                    using (var pen = new Pen(Color.FromArgb(70, Paper), 1f))
-                    {
-                        g.DrawPath(pen, p);
-                    }
+                    g.DrawPath(pen, path);
                 }
-                if (done && InstRowEnabled(index))
+                if (done)
                 {
-                    using (var pen = new Pen(Color.White, 3f) { StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Miter })
-                    {
-                        float cx = badge.X + badge.Width / 2, cy = badge.Y + badge.Height / 2;
-                        g.DrawLines(pen, new[] { new PointF(cx - 8, cy), new PointF(cx - 2, cy + 6), new PointF(cx + 9, cy - 7) });
-                    }
+                    DrawInstallCheck(g, badge.X + badge.Width * 0.5f, cy, mark);
                 }
                 else
                 {
-                    Caps(g, (index + 1).ToString("00"), fTitle, !InstRowEnabled(index) ? TextOff : selected ? BloodInk : PaperHi, badge, 1f);
+                    float bx = badge.X + badge.Width * 0.5f;
+                    Line(g, mark, bx - 4, cy, bx + 4, cy, 1.6f);
                 }
-            }
 
-            const float btnW = 132;
-            float tx = InstX + 62;
-            var fmt = new StringFormat { Trimming = StringTrimming.EllipsisPath, FormatFlags = StringFormatFlags.NoWrap };
-            Color lc = !InstRowEnabled(index) ? TextOff : selected ? Color.White : installing ? TextDim : TextLight;
-            if (index == 4)
-            {
-                // The shortcut: a plain row with a switch.
-                var lfmt = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-                DrawText(g, label, fLabel, lc, new RectangleF(tx, top, InstW - 140, h), lfmt);
-                DrawSwitch(g, rr.Right - 18, top + h / 2, S.Bool("desktop_shortcut"), enabled);
-            }
-            else
-            {
-                float lw = InstW - btnW - 90;
-                Caps(g, label, fNav, lc, new RectangleF(tx, top + 12, lw, 24), 1.2f, StringAlignment.Near);
-                if (tag != null)
+                const float btnW = 126;
+                var br = new RectangleF(row.Right - btnW - 12, cy - 17, btnW, 34);
+                float lw = br.X - tx - 12;
+                float tagWidth = tag == null ? 0 : CapsWidth(g, tag, fBack, 0.7f) + 12;
+                float labelWidth = lw - (tagWidth > 0 ? tagWidth + 8 : 0);
+                Font font = CapsWidth(g, label, fNav, 1f) <= labelWidth ? fNav : fBtn;
+                float labelSize = CapsWidth(g, label, font, 1f);
+                bool showTag = tag != null && labelSize <= labelWidth;
+                var clip = g.Save();
+                g.SetClip(new RectangleF(tx, row.Y, lw, h), CombineMode.Intersect);
+                Caps(g, label, font, text, new RectangleF(tx, top + 11, lw, 24), 1f, StringAlignment.Near);
+                if (showTag)
                 {
-                    float labW = CapsWidth(g, label, fNav, 1.2f);
-                    var tr = new RectangleF(tx + labW + 12, top + 16, CapsWidth(g, tag, fBack, 1.2f) + 16, 17);
-                    FillSkew(g, Color.FromArgb(selected ? 120 : 70, 0, 0, 0), tr);
-                    Caps(g, tag, fBack, selected ? Color.White : Ember, tr, 1.2f);
+                    var tr = new RectangleF(tx + labelSize + 8, top + 15, tagWidth, 16);
+                    FillSkew(g, Color.FromArgb(38, Ember), tr);
+                    Caps(g, tag, fBack, Ember, tr, 0.7f);
                 }
                 if (status != null)
                 {
-                    DrawText(g, status, fSmall, selected && statusColor == TextLight ? Color.White : statusColor,
-                        new RectangleF(tx, top + 40, lw + 20, 18), fmt);
+                    using (var format = new StringFormat { Trimming = index == 0 ? StringTrimming.EllipsisPath : StringTrimming.EllipsisCharacter,
+                                                           FormatFlags = StringFormatFlags.NoWrap })
+                    {
+                        DrawText(g, status, fSmall, statusColor, new RectangleF(tx, top + 39, lw, 19), format);
+                    }
                 }
-                if (button != null)
+                g.Restore(clip);
+                FlatButton(g, br, button, fBtn, false, false, !enabled);
+                if (selected)
                 {
-                    var br = new RectangleF(rr.Right - btnW - 14, top + h / 2 - 17, btnW, 34);
-                    FlatButton(g, br, button, fBtn, false, selected, !enabled);
+                    using (var path = SkewPath(br))
+                    using (var pen = new Pen(Color.FromArgb(150, Paper), 1f))
+                    {
+                        g.DrawPath(pen, path);
+                    }
                 }
             }
             if (enabled)
             {
-                AddHot(rr, "inst" + index, () => ActivateInstall(index), index);
+                AddHot(row, id, () => ActivateInstall(index), index);
             }
         }
+
     }
 
     // The folder picker of Explorer (the "Select folder" dialog), the old tree dialog when it is not there.

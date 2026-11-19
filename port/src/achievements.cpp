@@ -444,8 +444,6 @@ namespace
   // --- The unlock toast ---
 
   constexpr float kLife = 6.2f; // seconds on screen
-  constexpr ImU32 kGold = IM_COL32(236, 192, 96, 255);
-  constexpr ImU32 kGoldLight = IM_COL32(255, 232, 170, 255);
   // The toast's console palette: charcoal pill, green ball.
   constexpr ImU32 kXPill = IM_COL32(32, 34, 36, 255);
   constexpr ImU32 kXBall = IM_COL32(26, 44, 14, 255);
@@ -847,8 +845,6 @@ namespace
   // the arrows, Page Up / Down, Home and End scroll.
   struct AchievementsMenu
   {
-    static constexpr float kOpenTime = 0.35f;
-
     struct Group
     {
       int section;
@@ -856,7 +852,6 @@ namespace
     };
 
     std::vector<Group> groups;
-    double opened = -1.0;
     float scroll = 0.0f, scroll_target = 0.0f;
 
     explicit AchievementsMenu(const std::vector<rex::system::AchievementInfo> &list)
@@ -883,95 +878,129 @@ namespace
       }
     }
 
-    // Drawn in [mn, mx] of the current window.
-    void Draw(ImVec2 mn, ImVec2 mx)
+    struct RowText
+    {
+      const char *name;
+      const char *description;
+      bool secret;
+    };
+
+    static RowText TextFor(const rex::system::AchievementInfo &info, bool unlocked)
+    {
+      if (!unlocked && !(info.flags & 0x8))
+      {
+        return {L("Secret achievement", "Секретное достижение"),
+                L("Details appear when unlocked.", "Описание появится после открытия."), true};
+      }
+      const auto &desc = !unlocked && !info.unachieved_description.empty() ? info.unachieved_description
+                                                                          : info.description;
+      return {info.label.c_str(), desc.c_str(), false};
+    }
+
+    void Draw(ImVec2 mn, ImVec2 mx, float a)
     {
       namespace ui = ao2::ui;
       using ui::FontKind;
       auto *ks = rex::system::kernel_state();
-      if (!ks)
+      if (!ks || mx.x <= mn.x || mx.y <= mn.y)
       {
         return;
       }
       auto &am = ks->achievements();
-      double now = ImGui::GetTime();
-      if (opened < 0.0)
+      const float s = ui::Scale();
+      ImDrawList *dl = ImGui::GetWindowDrawList();
+      const float width = mx.x - mn.x;
+      const float summary_h = 84.0f * s;
+      const float list_top = mn.y + summary_h + 18.0f * s, list_h = mx.y - list_top;
+      if (list_h <= 0.0f)
       {
-        opened = now;
+        return;
       }
-      float a = ui::EaseOutCubic(float(now - opened) / kOpenTime);
-      float s = ui::Scale();
 
-      int total = 0, got = 0;
+      if (groups.empty())
+      {
+        ui::Text(dl, FontKind::kBody, ImVec2(mn.x + 16.0f * s, mn.y + 16.0f * s), ui::Fade(ui::kPaper, a),
+                 L("No achievements available yet.", "Достижения пока недоступны."));
+        return;
+      }
+
+      const float row_gap = 5.0f * s, group_gap = 15.0f * s;
+      const float head_h = ui::FontSize(FontKind::kDisplaySmall) + 12.0f * s;
+      const float list_right = mx.x - 15.0f * s;
+      const float text_pad = 78.0f * s, stat_w = std::min(136.0f * s, width * 0.27f);
+      const float text_w = std::max(1.0f, list_right - mn.x - text_pad - stat_w - 12.0f * s);
+      ImFont *heading = ui::Font(FontKind::kHeading), *body = ui::Font(FontKind::kBody);
+      const float name_size = ui::FontSize(FontKind::kHeading), desc_size = ui::FontSize(FontKind::kBody);
+      struct Row
+      {
+        RowText text;
+        bool unlocked;
+        float height, name_height;
+      };
+      std::vector<Row> rows;
+      int got = 0;
       uint32_t score = 0, score_total = 0;
+      float content_h = float(groups.size()) * (head_h + group_gap);
       for (const Group &g : groups)
       {
         for (const auto &info : g.items)
         {
-          ++total;
+          const bool unlocked = am.IsUnlocked(info.id);
+          const RowText text = TextFor(info, unlocked);
+          const float name_h = heading->CalcTextSizeA(name_size, FLT_MAX, text_w, text.name).y;
+          const float desc_h = body->CalcTextSizeA(desc_size, FLT_MAX, text_w, text.description).y;
+          const float h = std::max(76.0f * s, 28.0f * s + name_h + desc_h);
+          rows.push_back({text, unlocked, h, name_h});
+          content_h += h + row_gap;
           score_total += info.gamerscore;
-          if (am.IsUnlocked(info.id))
+          if (unlocked)
           {
             ++got;
             score += info.gamerscore;
           }
         }
       }
-
-      ImDrawList *dl = ImGui::GetWindowDrawList();
-      const float x0 = mn.x, y0 = mn.y, x1 = mx.x, y1 = mx.y;
-      const float cx0 = x0, cx1 = x1;
-
-      // --- Header: kicker, title, the counts, the progress ---
-      float y = y0;
-      const char *title = L("ACHIEVEMENTS", "ДОСТИЖЕНИЯ");
-      ImVec2 title_size = ui::CapsSize(FontKind::kTitle, title);
-      ui::Caps(dl, FontKind::kTitle, ImVec2(cx0, y), ui::Fade(ui::kAccentLight, a), title);
+      const int total = static_cast<int>(rows.size());
+      ui::FieldPanel(dl, mn, ImVec2(mx.x, mn.y + summary_h), a);
+      const float x = mn.x + 16.0f * s, right = mx.x - 16.0f * s;
+      char status[96];
+      std::snprintf(status, sizeof(status), L("%d/%d UNLOCKED", "ОТКРЫТО %d ИЗ %d"), got, total);
+      ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(x, mn.y + 16.0f * s), ui::Fade(ui::kPaper, a), status, 0.07f);
+      std::snprintf(status, sizeof(status), "%u / %u G", unsigned(score), unsigned(score_total));
+      const float score_w = ui::TextSize(FontKind::kDisplaySmall, status).x;
+      ui::Text(dl, FontKind::kDisplaySmall, ImVec2(right - score_w, mn.y + 16.0f * s), ui::Fade(ui::kEmber, a), status);
+      const float bar_y = mn.y + 54.0f * s;
+      constexpr int ticks = 32;
+      const float pitch = (right - x) / ticks;
+      for (int i = 0; i < ticks; ++i)
       {
-        char status[64];
-        std::snprintf(status, sizeof(status), "%d/%d  ·  %u/%u G", got, total, unsigned(score), unsigned(score_total));
-        ImVec2 ss = ui::CapsSize(FontKind::kLabel, status);
-        float chip_h = ss.y + 12.0f * s;
-        ImVec2 cmx(cx1, y + (title_size.y + chip_h) * 0.5f);
-        ImVec2 cmn(cmx.x - ss.x - 28.0f * s, cmx.y - chip_h);
-        dl->AddRectFilled(cmn, cmx, ui::Fade(kGold, 0.12f * a));
-        dl->AddRect(cmn, cmx, ui::Fade(kGold, 0.55f * a), 0.0f, ImDrawFlags_None, 1.0f * s);
-        ui::Caps(dl, FontKind::kLabel, ImVec2(cmn.x + 14.0f * s, cmn.y + 6.0f * s), ui::Fade(kGoldLight, a), status);
+        const float fill = ui::Clamp01(float(got * ticks) / total - i);
+        const float left = x + pitch * i;
+        dl->AddRectFilled(ImVec2(left, bar_y), ImVec2(left + pitch - 2.0f * s, bar_y + 12.0f * s),
+                          ui::Fade(ui::kPaper, 0.12f * a));
+        if (fill > 0.0f)
+        {
+          dl->AddRectFilled(ImVec2(left, bar_y), ImVec2(left + (pitch - 2.0f * s) * fill, bar_y + 12.0f * s),
+                            ui::Fade(ui::kEmber, a));
+        }
       }
-      y += title_size.y + 16.0f * s;
-      float bar_h = 4.0f * s;
-      dl->AddRectFilled(ImVec2(cx0, y), ImVec2(cx1, y + bar_h), ui::Fade(ui::kWhite, 0.10f * a));
-      float frac = total ? float(got) / float(total) : 0.0f;
-      dl->AddRectFilled(ImVec2(cx0, y), ImVec2(cx0 + (cx1 - cx0) * frac * ui::EaseOutCubic(a), y + bar_h),
-                        ui::Fade(kGold, a));
-      y += bar_h + 22.0f * s;
 
-      // --- The list's area ---
-      const float list_top = y;
-      const float list_bottom = y1;
-      const float list_h = list_bottom - list_top;
-      const float row_h = 76.0f * s, gap = 8.0f * s;
-      const float head_h = ui::FontSize(FontKind::kLabel) + 14.0f * s;
-      float content_h = 0.0f;
-      for (const Group &g : groups)
-      {
-        content_h += head_h + float(g.items.size()) * (row_h + gap) + 14.0f * s;
-      }
-      float max_scroll = std::max(0.0f, content_h - list_h);
+      const float max_scroll = std::max(0.0f, content_h - list_h);
       scroll_target += g_scroll_by;
       g_scroll_by = 0.0f;
       if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows))
       {
-        const ImGuiIO &io = ImGui::GetIO();
-        scroll_target -= io.MouseWheel * 90.0f * s;
-        float step = (row_h + gap);
+        if (ImGui::IsMouseHoveringRect(mn, mx))
+        {
+          scroll_target -= ImGui::GetIO().MouseWheel * 88.0f * s;
+        }
         if (ImGui::IsKeyPressed(ImGuiKey_DownArrow, true))
         {
-          scroll_target += step;
+          scroll_target += 81.0f * s;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true))
         {
-          scroll_target -= step;
+          scroll_target -= 81.0f * s;
         }
         if (ImGui::IsKeyPressed(ImGuiKey_PageDown, true))
         {
@@ -991,121 +1020,80 @@ namespace
         }
       }
       scroll_target = std::clamp(scroll_target, 0.0f, max_scroll);
-      scroll = ui::Approach(scroll, scroll_target, 18.0f);
+      scroll = ui::Approach(std::min(scroll, max_scroll), scroll_target, 18.0f);
 
-      const float sb_w = 4.0f * s;
-      const float rx0 = cx0, rx1 = max_scroll > 0.0f ? cx1 - sb_w - 10.0f * s : cx1;
-      dl->PushClipRect(ImVec2(x0 + 1.0f, list_top), ImVec2(x1 - 1.0f, list_bottom), true);
-      y = list_top - scroll;
+      dl->PushClipRect(ImVec2(mn.x, list_top), mx, true);
+      float y = list_top - scroll;
+      size_t index = 0;
       for (const Group &g : groups)
       {
-        int unlocked = 0;
-        for (const auto &info : g.items)
+        const int unlocked = static_cast<int>(std::count_if(rows.begin() + index, rows.begin() + index + g.items.size(),
+                                                            [](const Row &row) { return row.unlocked; }));
+        const char *label = SectionTitle(g.section);
+        const std::string count = std::to_string(unlocked) + "/" + std::to_string(g.items.size());
+        const float count_x = list_right - 8.0f * s - ui::TextSize(FontKind::kDisplaySmall, count.c_str()).x;
+        ui::Spaced(dl, FontKind::kDisplaySmall, ImVec2(mn.x + 7.0f * s, y), ui::Fade(ui::kEmber, a), label, 0.10f);
+        ui::Text(dl, FontKind::kDisplaySmall, ImVec2(count_x, y), ui::Fade(ui::kDust, a), count.c_str());
+        const float line_x = mn.x + 18.0f * s + ui::SpacedSize(FontKind::kDisplaySmall, label, 0.10f).x;
+        const float line_y = y + ui::FontSize(FontKind::kDisplaySmall) * 0.57f;
+        if (line_x < count_x - 10.0f * s)
         {
-          unlocked += am.IsUnlocked(info.id) ? 1 : 0;
-        }
-        {
-          const char *label = SectionTitle(g.section);
-          ui::Caps(dl, FontKind::kLabel, ImVec2(rx0, y), ui::Fade(ui::kMuted, a), label);
-          float lx = rx0 + ui::CapsSize(FontKind::kLabel, label).x + 10.0f * s;
-          std::string n = std::to_string(unlocked) + "/" + std::to_string(g.items.size());
-          ui::Caps(dl, FontKind::kLabel, ImVec2(lx, y), ui::Fade(ui::kAccent, a), n.c_str());
-          lx += ui::CapsSize(FontKind::kLabel, n.c_str()).x + 10.0f * s;
-          float ly = y + ui::FontSize(FontKind::kLabel) * 0.65f;
-          dl->AddLine(ImVec2(lx, ly), ImVec2(rx1, ly), ui::Fade(ui::kWhite, 0.10f * a), 1.0f * s);
+          dl->AddLine(ImVec2(line_x, line_y), ImVec2(count_x - 10.0f * s, line_y), ui::Fade(ui::kPaper, 0.16f * a));
         }
         y += head_h;
         for (const auto &info : g.items)
         {
-          if (y + row_h >= list_top && y <= list_bottom)
+          const Row &row = rows[index++];
+          if (y + row.height >= list_top && y <= mx.y)
           {
-            DrawRow(dl, info, am.IsUnlocked(info.id), am.GetUnlockTime(info.id), ImVec2(rx0, y), ImVec2(rx1, y + row_h),
-                    a);
+            const ImVec2 start(mn.x, y), end(list_right, y + row.height);
+            ui::FieldPanel(dl, start, end, a);
+            const ImU32 tone = row.unlocked ? ui::kEmber : ui::kDust;
+            dl->AddRectFilled(start, ImVec2(start.x + 3.0f * s, end.y), ui::Fade(tone, (row.unlocked ? 1.0f : 0.35f) * a));
+            const ImVec2 icon_min(start.x + 14.0f * s, y + 12.0f * s), icon_max(icon_min.x + 50.0f * s, icon_min.y + 50.0f * s);
+            if (auto *icon = row.text.secret ? nullptr : IconOf(info))
+            {
+              dl->AddImage(reinterpret_cast<ImTextureID>(icon), icon_min, icon_max, ImVec2(0, 0), ImVec2(1, 1),
+                           ui::Fade(ui::kWhite, (row.unlocked ? 1.0f : 0.42f) * a));
+            }
+            else
+            {
+              dl->AddRectFilled(icon_min, icon_max, ui::Fade(ui::kPaper, 0.07f * a));
+              const ImVec2 q = ui::TextSize(FontKind::kHeading, "?");
+              ui::Text(dl, FontKind::kHeading, ImVec2(icon_min.x + (50.0f * s - q.x) * 0.5f,
+                                                     icon_min.y + (50.0f * s - q.y) * 0.5f), ui::Fade(tone, a), "?");
+            }
+            ui::Corners(dl, icon_min, icon_max, 8.0f * s, 1.0f * s, ui::Fade(tone, 0.7f * a));
+            const float tx = mn.x + text_pad;
+            dl->AddText(heading, name_size, ImVec2(tx, y + 12.0f * s), ui::Fade(ui::kPaper, a), row.text.name, nullptr, text_w);
+            dl->AddText(body, desc_size, ImVec2(tx, y + 17.0f * s + row.name_height), ui::Fade(ui::kDust, a),
+                        row.text.description, nullptr, text_w);
+            char points[24];
+            std::snprintf(points, sizeof(points), "%u G", unsigned(info.gamerscore));
+            const float edge = end.x - 13.0f * s;
+            ui::Text(dl, FontKind::kDisplaySmall,
+                     ImVec2(edge - ui::TextSize(FontKind::kDisplaySmall, points).x, y + 12.0f * s), ui::Fade(tone, a), points);
+            std::string detail = row.unlocked ? DateOf(am.GetUnlockTime(info.id)) : L("Locked", "Закрыто");
+            if (detail.empty())
+            {
+              detail = L("Unlocked", "Открыто");
+            }
+            ui::Text(dl, FontKind::kSmall, ImVec2(edge - ui::TextSize(FontKind::kSmall, detail.c_str()).x, y + 42.0f * s),
+                     ui::Fade(ui::kDust, a), detail.c_str());
           }
-          y += row_h + gap;
+          y += row.height + row_gap;
         }
-        y += 14.0f * s;
+        y += group_gap;
       }
       dl->PopClipRect();
-
       if (max_scroll > 0.0f)
       {
-        float tx = cx1 - sb_w;
-        float thumb_h = std::max(30.0f * s, list_h * list_h / content_h);
-        float thumb_y = list_top + (list_h - thumb_h) * (scroll / max_scroll);
-        dl->AddRectFilled(ImVec2(tx, list_top), ImVec2(tx + sb_w, list_bottom), ui::Fade(ui::kWhite, 0.06f * a));
-        dl->AddRectFilled(ImVec2(tx, thumb_y), ImVec2(tx + sb_w, thumb_y + thumb_h), ui::Fade(ui::kAccent, 0.7f * a));
+        const float tx = mx.x - 4.0f * s;
+        const float h = std::min(list_h, std::max(24.0f * s, list_h * list_h / content_h));
+        const float top = list_top + (list_h - h) * scroll / max_scroll;
+        dl->AddRectFilled(ImVec2(tx, list_top), mx, ui::Fade(ui::kPaper, 0.08f * a));
+        dl->AddRectFilled(ImVec2(tx, top), ImVec2(mx.x, top + h), ui::Fade(ui::kEmber, 0.8f * a));
       }
-
-    }
-
-    // One row in [mn, mx]; `a` is the menu's fade.
-    static void DrawRow(ImDrawList *dl, const rex::system::AchievementInfo &info, bool unlocked, uint64_t when,
-                        ImVec2 mn, ImVec2 mx, float a)
-    {
-      namespace ui = ao2::ui;
-      using ui::FontKind;
-      float s = ui::Scale();
-      bool secret = !(info.flags & 0x8) && !unlocked;
-      float h = mx.y - mn.y;
-      dl->AddRectFilled(mn, mx, ui::Fade(unlocked ? kGold : ui::kWhite, (unlocked ? 0.07f : 0.035f) * a));
-      dl->AddRect(mn, mx, ui::Fade(unlocked ? kGold : ui::kWhite, (unlocked ? 0.28f : 0.08f) * a), 0.0f,
-                  ImDrawFlags_None, 1.0f * s);
-      dl->AddRectFilled(mn, ImVec2(mn.x + 2.0f * s, mx.y), ui::Fade(unlocked ? kGold : ui::kMuted, a));
-
-      float isz = h - 24.0f * s;
-      ImVec2 imn(mn.x + 16.0f * s, mn.y + 12.0f * s), imx(imn.x + isz, imn.y + isz);
-      rex::ui::ImmediateTexture *icon = secret ? nullptr : IconOf(info);
-      if (icon)
-      {
-        dl->AddImageRounded(reinterpret_cast<ImTextureID>(icon), imn, imx, ImVec2(0, 0), ImVec2(1, 1),
-                            ui::Fade(ui::kWhite, (unlocked ? 1.0f : 0.35f) * a), isz * 0.2f);
-      }
-      else
-      {
-        dl->AddRectFilled(imn, imx, ui::Fade(ui::kWhite, 0.06f * a), isz * 0.2f);
-        ImVec2 q = ui::TextSize(FontKind::kHeading, "?");
-        ui::Text(dl, FontKind::kHeading, ImVec2(imn.x + (isz - q.x) * 0.5f, imn.y + (isz - q.y) * 0.5f),
-                 ui::Fade(ui::kMuted, a), "?");
-      }
-      if (unlocked)
-      {
-        dl->AddRect(imn, imx, ui::Fade(kGold, 0.8f * a), isz * 0.2f, ImDrawFlags_None, 1.5f * s);
-      }
-
-      // The score pill and the date, at the right.
-      char score[16];
-      std::snprintf(score, sizeof(score), "%u G", info.gamerscore);
-      ImVec2 ss = ui::TextSize(FontKind::kSmall, score);
-      float pill_h = ss.y + 4.0f * s, pill_w = ss.x + 18.0f * s;
-      ImVec2 pmn(mx.x - 16.0f * s - pill_w, mn.y + 12.0f * s), pmx(pmn.x + pill_w, pmn.y + pill_h);
-      ImU32 tone = unlocked ? kGold : ui::kMuted;
-      dl->AddRectFilled(pmn, pmx, ui::Fade(tone, 0.16f * a), pill_h * 0.5f);
-      dl->AddRect(pmn, pmx, ui::Fade(tone, 0.6f * a), pill_h * 0.5f, ImDrawFlags_None, 1.0f * s);
-      ui::Text(dl, FontKind::kSmall, ImVec2(pmn.x + 9.0f * s, pmn.y + 2.0f * s),
-               ui::Fade(unlocked ? kGoldLight : ui::kMuted, a), score);
-      if (unlocked)
-      {
-        std::string date = DateOf(when);
-        if (!date.empty())
-        {
-          ImVec2 ds = ui::TextSize(FontKind::kSmall, date.c_str());
-          ui::Text(dl, FontKind::kSmall, ImVec2(mx.x - 16.0f * s - ds.x, pmx.y + 8.0f * s), ui::Fade(ui::kMuted, a),
-                   date.c_str());
-        }
-      }
-
-      // The name and the description, clipped before the pill.
-      float tx = imx.x + 16.0f * s;
-      dl->PushClipRect(ImVec2(tx, mn.y), ImVec2(pmn.x - 12.0f * s, mx.y), true);
-      const std::string &name = secret ? std::string(L("Secret achievement", "Секретное достижение")) : info.label;
-      ui::Text(dl, FontKind::kHeading, ImVec2(tx, mn.y + 12.0f * s), ui::Fade(unlocked ? ui::kText : ui::kMuted, a),
-               name.c_str());
-      const std::string &desc =
-          !unlocked && !info.unachieved_description.empty() ? info.unachieved_description : info.description;
-      ui::Text(dl, FontKind::kSmall, ImVec2(tx, mn.y + 14.0f * s + ui::FontSize(FontKind::kHeading)),
-               ui::Fade(ui::kMuted, a), desc.c_str());
-      dl->PopClipRect();
     }
   };
 } // namespace
@@ -1208,7 +1196,7 @@ namespace ao2::ach
     g_scroll_by += pixels;
   }
 
-  void DrawTab(ImVec2 min, ImVec2 max, bool appearing)
+  void DrawTab(ImVec2 min, ImVec2 max, bool appearing, float alpha)
   {
     static std::unique_ptr<AchievementsMenu> tab;
     auto *ks = rex::system::kernel_state();
@@ -1223,6 +1211,6 @@ namespace ao2::ach
       tab = std::make_unique<AchievementsMenu>(ks->achievements().ListAchievements());
       tab->scroll = tab->scroll_target = scroll;
     }
-    tab->Draw(min, max);
+    tab->Draw(min, max, alpha);
   }
 } // namespace ao2::ach

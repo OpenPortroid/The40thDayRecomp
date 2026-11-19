@@ -985,20 +985,8 @@ namespace AO40Launcher
               "Dieser Build hat noch keine Versionen", "Esta compilación aún no tiene versiones", "Questa build non ha ancora versioni");
             a("{0} is already installed", "{0} уже установлена", "{0} est déjà installée", "{0} ist bereits installiert", "{0} ya está instalada",
               "{0} è già installata");
-            a("Skip cutscenes", "Пропуск роликов", "Passer les cinématiques", "Zwischensequenzen überspringen",
-              "Saltar cinemáticas", "Salta filmati");
-            a("Skip unskippable ones", "Пропускать непропускаемые", "Même non passables", "Auch nicht überspringbare",
-              "Saltar las no saltables", "Anche quelli non saltabili");
-            a("Also allow skipping the cutscenes the original game does not let you skip.",
-              "Разрешить пропуск и тех роликов, которые оригинальная игра пропускать не даёт.",
-              "Permet aussi de passer les cinématiques que le jeu original ne laisse pas passer.",
-              "Auch Zwischensequenzen überspringen, die das Originalspiel nicht überspringen lässt.",
-              "Permite saltar también las cinemáticas que el juego original no deja saltar.",
-              "Permette di saltare anche i filmati che il gioco originale non lascia saltare.");
             a("God mode (cheat)", "Бессмертие (чит)", "Mode dieu (triche)", "Gottmodus (Cheat)", "Modo dios (truco)",
               "Modalità dio (trucco)");
-            a("Classic appearance", "Прежнее оформление", "Apparence classique", "Klassisches Design", "Aspecto clásico", "Aspetto classico");
-            a("Restore the previous launcher appearance.", "Вернуть прежний вид лаунчера.", "Rétablir l’apparence précédente du lanceur.", "Das vorherige Launcher-Design verwenden.", "Recupera el aspecto anterior del lanzador.", "Ripristina l’aspetto precedente del launcher.");
             a("Close the launcher", "Закрывать лаунчер", "Fermer le lanceur", "Launcher schließen", "Cerrar el lanzador",
               "Chiudi il launcher");
             a("Close this window once the game has started.", "Закрывать это окно после запуска игры.",
@@ -1094,6 +1082,18 @@ namespace AO40Launcher
             // --- Installation ---
             a("GAME INSTALLATION", "УСТАНОВКА ИГРЫ", "INSTALLATION DU JEU", "SPIELINSTALLATION", "INSTALACIÓN DEL JUEGO",
               "INSTALLAZIONE DEL GIOCO");
+            a("INSTALLATION FILES", "ФАЙЛЫ ДЛЯ УСТАНОВКИ", "FICHIERS D’INSTALLATION", "INSTALLATIONSDATEIEN",
+              "ARCHIVOS DE INSTALACIÓN", "FILE DI INSTALLAZIONE");
+            a("Use your own Xbox 360 copy of Army of Two: The 40th Day and Title Update 3.",
+              "Используйте свою копию Army of Two: The 40th Day для Xbox 360 и обновление Title Update 3.",
+              "Utilisez votre copie Xbox 360 d’Army of Two: The 40th Day et la mise à jour Title Update 3.",
+              "Verwende deine Xbox-360-Kopie von Army of Two: The 40th Day und Title Update 3.",
+              "Usa tu copia de Army of Two: The 40th Day para Xbox 360 y la actualización Title Update 3.",
+              "Usa la tua copia Xbox 360 di Army of Two: The 40th Day e l’aggiornamento Title Update 3.");
+            a("READY TO INSTALL", "ГОТОВО К УСТАНОВКЕ", "PRÊT À INSTALLER", "BEREIT ZUR INSTALLATION",
+              "LISTO PARA INSTALAR", "PRONTO PER L’INSTALLAZIONE");
+            a("{0} free on {1}", "Свободно {0} на {1}", "{0} libres sur {1}", "{0} frei auf {1}",
+              "{0} libres en {1}", "{0} liberi su {1}");
             a("Game", "Игра", "Jeu", "Spiel", "Juego", "Gioco");
             a("game", "игра", "jeu", "Spiel", "juego", "gioco");
             a("installed", "установлено", "installé", "installiert", "instalado", "installato");
@@ -1277,12 +1277,6 @@ namespace AO40Launcher
               "Sprache des Spiels und dieses Launchers. Auto folgt der Sprache von Windows.",
               "Idioma del juego y de este lanzador. Auto sigue el idioma de Windows.",
               "Lingua del gioco e di questo launcher. Auto segue la lingua di Windows.");
-            a("Enter or Space skips movies and in-engine cutscenes. In online co-op only movies can be skipped, for both players.",
-              "Enter или Пробел пропускают ролики и сцены на движке. В сетевом кооперативе пропускаются только ролики, сразу у обоих игроков.",
-              "Entrée ou Espace passe les vidéos et les cinématiques. En coop en ligne, seules les vidéos se passent, pour les deux joueurs.",
-              "Enter oder Leertaste überspringt Videos und Zwischensequenzen. Im Online-Koop nur Videos, für beide Spieler.",
-              "Intro o Espacio salta vídeos y cinemáticas. En cooperativo en línea solo se saltan los vídeos, para ambos jugadores.",
-              "Invio o Spazio salta filmati e scene di intermezzo. Nella cooperativa online si saltano solo i filmati, per entrambi i giocatori.");
             a("The player takes no damage. Single player only.",
               "Игрок не получает урона. Только в одиночной игре.",
               "Le joueur ne subit aucun dégât. Solo uniquement.",

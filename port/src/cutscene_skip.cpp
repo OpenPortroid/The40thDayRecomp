@@ -58,10 +58,6 @@
 #include "game_constants.h"
 #include "ue3_reflect.h"
 
-REXCVAR_DEFINE_BOOL(ao2_skip_cutscenes, true, "Input", "Enter or Space skips the playing cutscene or movie");
-REXCVAR_DEFINE_BOOL(ao2_skip_unskippable, true, "Input",
-                    "The skip key also ends in-engine cinematics the game itself does not let skip");
-
 REXCVAR_DEFINE_BOOL(ao2_skip_fires_events, true, "Input",
                     "A skipped in-engine cinematic still fires the events it would have fired up to its end (level "
                     "streaming, mesh swaps)");
@@ -154,14 +150,14 @@ namespace
   bool TakeRequest()
   {
     int64_t request = g_request.exchange(0, std::memory_order_relaxed);
-    return request && REXCVAR_GET(ao2_skip_cutscenes) && Within(request, kRequestLifetime);
+    return Within(request, kRequestLifetime);
   }
 
   // The partner's skip (movies only).
   bool TakeRemote()
   {
     int64_t request = g_remote.exchange(0, std::memory_order_relaxed);
-    return request && REXCVAR_GET(ao2_skip_cutscenes) && Within(request, kRemoteLifetime);
+    return Within(request, kRemoteLifetime);
   }
 
   // Calls a guest function (r3..r5) on this thread; the context is restored
@@ -330,7 +326,7 @@ namespace
         continue;
       }
       ++playing;
-      if (!(flags & kInterpSkippable) && REXCVAR_GET(ao2_skip_unskippable))
+      if (!(flags & kInterpSkippable))
       {
         StoreU32(base, object + kInterpFlags, flags | kInterpSkippable);
         marked.push_back(object);

@@ -1,10 +1,15 @@
 // subtitles.h - Subtitles for the voice lines (see subtitles.cpp).
 #pragma once
 
+#include <string_view>
+
 struct ImFontAtlas;
 
 namespace ao2::subs
 {
+  // Configured language (auto, ru or en), including migrated legacy values.
+  std::string_view LanguageSetting();
+
   // Inside a drawer's font setup (perf_overlay.cpp ConfigureFonts): the subtitles' font.
   void AddFonts(ImFontAtlas *atlas);
 

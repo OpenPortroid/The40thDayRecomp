@@ -183,9 +183,12 @@ endif()
 
 # The subtitles (subtitles.cpp reads subtitles\<language>.tsv next to the exe).
 add_custom_command(TARGET ao40recomp POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CMAKE_CURRENT_SOURCE_DIR}/subtitles"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:ao40recomp>/subtitles"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/subtitles/en.tsv"
+            "${CMAKE_CURRENT_SOURCE_DIR}/subtitles/ru.tsv"
             "$<TARGET_FILE_DIR:ao40recomp>/subtitles"
+    COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE_DIR:ao40recomp>/subtitles/ru_mat.tsv"
     COMMENT "Copying the subtitles next to ao40recomp.exe")
 
 # The Russian text (game_language.cpp reads localization/rus/*.int next to the exe).

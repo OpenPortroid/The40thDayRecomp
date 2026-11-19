@@ -1914,10 +1914,8 @@ namespace
     return out;
   }
 
-  // The players window (UI thread, inside an ImGui frame): a full screen overlay in the look of the F1 menu
-  // (debug_menu.cpp): the game darkened, a rounded sheet with a sheen, the title, two sections as a segmented
-  // track (Players / Open rooms), the content in rounded groups of rows, the keys under the sheet. Each section
-  // starts with three steps that say how to use it.
+  // F8 co-op uses the same panels and colours as Recomp Settings.
+  // Invitations and the current lobby appear above player search and discovery.
   //
   // Players: invites to this player, this player's game (its two seats), the players on the LAN / VPN (found by
   // themselves), the recent partners (kept in recent_players.txt, asked for on the OpenPortroid server) and a
@@ -1947,7 +1945,6 @@ namespace
     double closing = -1.0;
     double tab_changed = 0.0;
     int tab_dir = 1;
-    float mark_x = -1.0f, mark_w = -1.0f;
     std::map<std::string, double> row_shown; // when each row came in
     std::map<std::string, double> row_flash; // when that player was invited
     std::atomic<bool> close_requested = false; // the players key, from any thread
@@ -1984,7 +1981,7 @@ namespace
     static float Caption(ImDrawList *dl, float x, float y, const char *label, int count, float a)
     {
       float s = ui::Scale();
-      ui::Caps(dl, FontKind::kLabel, ImVec2(x + 4.0f * s, y), ui::Fade(ui::kMuted, a), label);
+      ui::Caps(dl, FontKind::kLabel, ImVec2(x + 4.0f * s, y), ui::Fade(ui::kEmber, a), label);
       if (count > 0)
       {
         std::string n = std::to_string(count);
@@ -1994,14 +1991,12 @@ namespace
       return y + ui::FontSize(FontKind::kLabel) + 12.0f * s;
     }
 
-    // The rounded back that `rows` rows of `row_h` share, with hairlines between them.
+    // A panel shared by the rows, with hairlines between them.
     static void Group(ImDrawList *dl, float x0, float x1, float y, int rows, float row_h, float a)
     {
       float s = ui::Scale();
       ImVec2 mn(x0, y), mx(x1, y + row_h * float(rows));
-      float gr = 16.0f * s;
-      dl->AddRectFilled(mn, mx, ui::Fade(ui::kWhite, 0.035f * a), gr);
-      dl->AddRect(mn, mx, ui::Fade(ui::kWhite, 0.07f * a), gr, ImDrawFlags_None, 1.0f * s);
+      ui::FieldPanel(dl, mn, mx, a);
       for (int i = 1; i < rows; ++i)
       {
         float ly = y + row_h * float(i);
@@ -2018,7 +2013,7 @@ namespace
       if (h > 0.01f)
       {
         dl->AddRectFilled(ImVec2(mn.x + 4.0f * s, mn.y + 4.0f * s), ImVec2(mx.x - 4.0f * s, mx.y - 4.0f * s),
-                          ui::Fade(ui::kWhite, 0.05f * h * a), 12.0f * s);
+                          ui::Fade(ui::kPaper, 0.08f * h * a));
       }
       return hovered;
     }
@@ -2040,50 +2035,6 @@ namespace
     {
       ImVec2 ts = ui::CapsSize(FontKind::kLabel, text);
       ui::Caps(dl, FontKind::kLabel, ImVec2(right - ts.x, mid - ts.y * 0.5f), ui::Fade(col, a), text);
-    }
-
-    // How to use the section: a rounded card with numbered steps; returns the y under it.
-    static float Steps(ImDrawList *dl, float x0, float x1, float y, const char *title,
-                       std::initializer_list<const char *> steps, float a)
-    {
-      float s = ui::Scale();
-      float pad = 20.0f * s, num = 24.0f * s;
-      float text_x = x0 + pad + num + 14.0f * s;
-      float text_w = x1 - pad - text_x;
-      ImFont *font = ui::Font(FontKind::kBody);
-      float fs = ui::FontSize(FontKind::kBody);
-      float h = pad + ui::FontSize(FontKind::kLabel) + 14.0f * s;
-      std::vector<float> heights;
-      for (const char *step : steps)
-      {
-        float th = std::max(num, font->CalcTextSizeA(fs, FLT_MAX, text_w, step).y);
-        heights.push_back(th);
-        h += th + 10.0f * s;
-      }
-      h += pad - 10.0f * s;
-      ImVec2 mn(x0, y), mx(x1, y + h);
-      float gr = 16.0f * s;
-      dl->AddRectFilled(mn, mx, ui::Fade(ui::kAccent, 0.07f * a), gr);
-      dl->AddRect(mn, mx, ui::Fade(ui::kAccent, 0.30f * a), gr, ImDrawFlags_None, 1.0f * s);
-      float cy = y + pad;
-      ui::Caps(dl, FontKind::kLabel, ImVec2(x0 + pad, cy), ui::Fade(ui::kAccentLight, a), title);
-      cy += ui::FontSize(FontKind::kLabel) + 14.0f * s;
-      int i = 0;
-      for (const char *step : steps)
-      {
-        ImVec2 c(x0 + pad + num * 0.5f, cy + num * 0.5f);
-        dl->AddCircleFilled(c, num * 0.5f, ui::Fade(ui::kAccent, a));
-        char n[4];
-        std::snprintf(n, sizeof(n), "%d", i + 1);
-        ImVec2 ns = ui::TextSize(FontKind::kSmall, n);
-        ui::Text(dl, FontKind::kSmall, ImVec2(c.x - ns.x * 0.5f, c.y - ns.y * 0.5f - 1.0f * s), ui::Fade(ui::kOnAccent, a), n);
-        float ty = cy + (num - fs) * 0.5f - 1.0f * s;
-        dl->AddText(font, fs, ImVec2(std::floor(text_x), std::floor(std::min(ty, cy))), ui::Fade(ui::kText, a), step,
-                    nullptr, text_w);
-        cy += heights[size_t(i)] + 10.0f * s;
-        ++i;
-      }
-      return y + h + 26.0f * s;
     }
 
     // One line of small print; returns the y under it.
@@ -2280,11 +2231,12 @@ namespace
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
       ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
       ImGui::PushStyleColor(ImGuiCol_NavCursor, IM_COL32(0, 0, 0, 0));
-      ImGui::Begin("##players", nullptr,
+      ImGui::Begin("Online Co-op##players", nullptr,
                    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove |
                        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse);
       ImGui::PopStyleVar(2);
-      if (live && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || close_requested))
+      if (live && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) ||
+                   close_requested))
       {
         BeginClose();
       }
@@ -2298,7 +2250,8 @@ namespace
         {
           SetTab(1, now);
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
+        if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) ||
+            ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false))
         {
           SetTab(1 - g_players_tab, now);
         }
@@ -2315,123 +2268,58 @@ namespace
         dl->AddRectFilledMultiColor(ImVec2(p0.x, p1.y - band), p1, none, none, edge, edge);
       }
 
-      // --- The sheet ---
-      const float pad = 32.0f * s, gap = 14.0f * s, keys_h = 28.0f * s;
-      const float pw = std::min(1480.0f * s, vp->Size.x - 80.0f * s);
-      const float ph = std::min(880.0f * s, vp->Size.y - 48.0f * s - keys_h - gap);
-      ImVec2 center = vp->GetCenter();
-      float rest_top = center.y - (ph + gap + keys_h) * 0.5f;
-      float x0 = center.x - pw * 0.5f, y0 = rest_top + (1.0f - a) * 30.0f * s;
-      float x1 = x0 + pw, y1 = y0 + ph;
-      float cx0 = x0 + pad, cx1 = x1 - pad;
-      float r = 24.0f * s;
-      for (int k = 1; k <= 12; ++k)
-      {
-        float o = float(k) * 2.0f * s;
-        dl->AddRect(ImVec2(x0 - o, y0 - o + 6.0f * s), ImVec2(x1 + o, y1 + o + 6.0f * s),
-                    ui::Fade(ui::kInk, 0.05f * (1.0f - float(k) / 13.0f) * a), r + o, ImDrawFlags_None, 2.0f * s);
-      }
-      dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), ui::Fade(ui::kPanel, 0.96f * a), r);
-      constexpr int kSheenLayers = 24;
-      for (int k = 1; k <= kSheenLayers; ++k)
-      {
-        dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + r + (150.0f * s - r) * float(k) / float(kSheenLayers)),
-                          ui::Fade(ui::kAccent, 0.05f * a / float(kSheenLayers)), r, ImDrawFlags_RoundCornersTop);
-      }
-      dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), ui::Fade(ui::kWhite, 0.12f * a), r, ImDrawFlags_None, 1.0f * s);
+      const float pad = 26.0f * s, gap = 12.0f * s, keys_h = 28.0f * s;
+      const float pw = std::min(1220.0f * s, vp->Size.x - 40.0f * s);
+      const float ph = std::min(870.0f * s, vp->Size.y - 36.0f * s - keys_h - gap);
+      const ImVec2 center = vp->GetCenter();
+      const float x0 = center.x - pw * 0.5f, y0 = center.y - (ph + gap + keys_h) * 0.5f + (1.0f - a) * 20.0f * s;
+      const float x1 = x0 + pw, y1 = y0 + ph;
+      const float cx0 = x0 + pad, cx1 = x1 - pad;
+      ui::FieldPanel(dl, ImVec2(x0, y0), ImVec2(x1, y1), a);
+      ui::Corners(dl, ImVec2(x0, y0), ImVec2(x1, y1), 16.0f * s, 1.0f * s, ui::Fade(ui::kDust, 0.65f * a));
+      dl->AddRectFilled(ImVec2(cx0, y0), ImVec2(cx0 + 56.0f * s, y0 + 3.0f * s), ui::Fade(ui::kBlood, a));
 
-      // --- Header: the kicker, the section's name, this player's game ---
-      int tab = g_players_tab;
-      float y = y0 + 26.0f * s;
-      ui::Caps(dl, FontKind::kLabel, ImVec2(cx0, y), ui::Fade(ui::kMuted, a),
-               Tr("ARMY OF TWO: THE 40TH DAY  ·  CO-OP", "ARMY OF TWO: THE 40TH DAY  ·  КООП"));
+      const int tab = g_players_tab;
+      const float title_y = y0 + 22.0f * s;
+      ui::Spaced(dl, FontKind::kTitle, ImVec2(cx0, title_y), ui::Fade(ui::kPaper, a),
+                 Tr("ONLINE CO-OP", "ОНЛАЙН-КООПЕРАТИВ"), 0.06f);
+      float y = title_y + ui::FontSize(FontKind::kTitle) + 16.0f * s;
+      std::string status = Tr("NO ACTIVE LOBBY", "НЕТ АКТИВНОГО ЛОББИ");
+      if (in_game)
       {
-        std::string status;
-        ImU32 dot = ui::kMuted;
-        if (in_game)
-        {
-          status = Tr("IN A CO-OP GAME", "В КООПЕРАТИВНОЙ ИГРЕ");
-          dot = ui::kGreen;
-        }
-        else if (hosting)
-        {
-          char buf[96];
-          std::snprintf(buf, sizeof(buf), "%s  ·  %d/2",
-                        game.is_private ? Tr("YOUR GAME: PRIVATE", "ВАША ИГРА: ЗАКРЫТАЯ") : Tr("YOUR GAME: OPEN", "ВАША ИГРА: ОТКРЫТАЯ"),
-                        std::max(1, game.players));
-          status = buf;
-          dot = ui::kGreen;
-        }
-        else
-        {
-          status = Tr("YOU HOST NO GAME", "ВЫ НЕ ВЕДЁТЕ ИГРУ");
-        }
-        ImVec2 ss = ui::CapsSize(FontKind::kLabel, status.c_str());
-        float sx = cx1 - ss.x;
-        ui::Caps(dl, FontKind::kLabel, ImVec2(sx, y), ui::Fade(ui::kText, a), status.c_str());
-        ImVec2 dc(sx - 12.0f * s, y + ss.y * 0.5f);
-        Dot(dl, dc, dot, hosting || in_game, pulse, a);
+        status = Tr("IN A CO-OP GAME", "В КООПЕРАТИВНОЙ ИГРЕ");
       }
-      y += ui::FontSize(FontKind::kLabel) + 8.0f * s;
-      const char *title = tab == 0 ? Tr("PLAYERS", "ИГРОКИ") : Tr("OPEN ROOMS", "ОТКРЫТЫЕ КОМНАТЫ");
-      ImVec2 title_size = ui::CapsSize(FontKind::kTitle, title);
-      ui::Caps(dl, FontKind::kTitle, ImVec2(cx0, y), ui::Fade(ui::kText, a), title);
-      // The two sections, on a track at the title's right.
+      else if (hosting)
       {
-        const char *names[2] = {Tr("Players", "Игроки"), Tr("Open rooms", "Открытые комнаты")};
-        int counts[2] = {players_count, int(rooms.size())};
-        const float chip_h = 36.0f * s, track = 3.0f * s, cgap = 2.0f * s;
-        std::string labels[2];
-        float widths[2], total = 0.0f;
-        for (int i = 0; i < 2; ++i)
+        status = std::string(game.is_private ? Tr("PRIVATE LOBBY", "ЗАКРЫТОЕ ЛОББИ")
+                                              : Tr("PUBLIC LOBBY", "ОТКРЫТОЕ ЛОББИ")) +
+                 "  ·  " + std::to_string(std::max(1, game.players)) + "/2";
+      }
+      const bool compact = pw < 730.0f * s;
+      const float status_y = compact ? y - 8.0f * s : title_y + 9.0f * s;
+      const float status_x = compact ? cx0 : cx1 - ui::CapsSize(FontKind::kLabel, status.c_str()).x - 19.0f * s;
+      ui::Caps(dl, FontKind::kLabel, ImVec2(status_x + 15.0f * s, status_y), ui::Fade(ui::kDust, a), status.c_str());
+      Dot(dl, ImVec2(status_x + 4.0f * s, status_y + ui::FontSize(FontKind::kLabel) * 0.55f),
+          hosting || in_game ? ui::kGreen : ui::kDust, hosting || in_game, pulse, a);
+      y += compact ? 21.0f * s : 0.0f;
+
+      const float tab_h = 40.0f * s, tab_gap = 8.0f * s;
+      const float tab_w = std::min(252.0f * s, (cx1 - cx0 - tab_gap) * 0.5f);
+      const char *names[] = {Tr("PLAYERS", "ИГРОКИ"), Tr("OPEN ROOMS", "ОТКРЫТЫЕ КОМНАТЫ")};
+      const int counts[] = {players_count, static_cast<int>(rooms.size())};
+      for (int i = 0; i < 2; ++i)
+      {
+        const ImVec2 pos(cx0 + (tab_w + tab_gap) * i, y);
+        const std::string label = std::string(names[i]) + "  " + std::to_string(counts[i]);
+        if (ui::Button(i == 0 ? "players_tab" : "rooms_tab", pos, ImVec2(tab_w, tab_h), label.c_str(),
+                       i == tab ? ui::ButtonStyle::kPrimary : ui::ButtonStyle::kOutline, live, a))
         {
-          labels[i] = names[i];
-          if (counts[i] > 0)
-          {
-            labels[i] += "  " + std::to_string(counts[i]);
-          }
-          widths[i] = ui::TextSize(FontKind::kSmall, labels[i].c_str()).x + 40.0f * s;
-          total += widths[i] + (i ? cgap : 0.0f);
-        }
-        float tx = cx1 - track - total, ty = y + (title_size.y - chip_h) * 0.5f + 2.0f * s;
-        dl->AddRectFilled(ImVec2(tx - track, ty - track), ImVec2(tx + total + track, ty + chip_h + track),
-                          ui::Fade(ui::kInk, 0.55f * a), chip_h * 0.32f + track);
-        float mt = tab == 0 ? tx : tx + widths[0] + cgap, mw = widths[tab];
-        mark_x = mark_x < 0.0f ? mt : ui::Approach(mark_x, mt, 18.0f);
-        mark_w = mark_w < 0.0f ? mw : ui::Approach(mark_w, mw, 18.0f);
-        dl->AddRectFilled(ImVec2(mark_x, ty), ImVec2(mark_x + mark_w, ty + chip_h), ui::Fade(ui::kAccent, a), chip_h * 0.32f);
-        float px = tx;
-        for (int i = 0; i < 2; ++i)
-        {
-          ImVec2 mn(px, ty), mx(px + widths[i], ty + chip_h);
-          ImGui::SetCursorScreenPos(mn);
-          ImGui::PushID(i);
-          bool clicked = ImGui::InvisibleButton("##section", ImVec2(widths[i], chip_h)) && live;
-          bool hovered = live && ImGui::IsItemHovered();
-          ImGui::PopID();
-          if (clicked)
-          {
-            SetTab(i, now);
-          }
-          if (hovered)
-          {
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-          }
-          float h = Eased("section" + std::to_string(i), hovered && i != tab, 20.0f);
-          if (h > 0.01f)
-          {
-            dl->AddRectFilled(mn, mx, ui::Fade(ui::kWhite, 0.08f * h * a), chip_h * 0.32f);
-          }
-          ImVec2 ls = ui::TextSize(FontKind::kSmall, labels[i].c_str());
-          ui::Text(dl, FontKind::kSmall, ImVec2(px + (widths[i] - ls.x) * 0.5f, ty + (chip_h - ls.y) * 0.5f - 1.0f * s),
-                   ui::Fade(i == tab ? ui::kOnAccent : ui::Mix(ui::kText, ui::kAccentLight, h), a), labels[i].c_str());
-          px += widths[i] + cgap;
+          SetTab(i, now);
         }
       }
-      y += title_size.y + 12.0f * s;
-      dl->AddLine(ImVec2(cx0, y), ImVec2(cx1, y), ui::Fade(ui::kWhite, 0.13f * a), 1.0f * s);
-      dl->AddRectFilled(ImVec2(cx0, y - 1.0f * s), ImVec2(cx0 + 56.0f * s, y + 1.0f * s), ui::Fade(ui::kAccent, a));
-      y += 18.0f * s;
+      y += tab_h + 10.0f * s;
+      dl->AddLine(ImVec2(cx0, y), ImVec2(cx1, y), ui::Fade(ui::kPaper, 0.18f * a));
+      y += 13.0f * s;
 
       // --- The keys, under the sheet ---
       {
@@ -2447,16 +2335,10 @@ namespace
         fx += ui::KeyCap(dl, ImVec2(fx, footer_y), kh, "TAB", a) + 6.0f * s;
         legend(Tr("SECTIONS", "РАЗДЕЛЫ"));
         std::string accept_key = REXCVAR_GET(ao2_invite_accept_key);
-        if (!accept_key.empty())
+        if (!compact && !accept_key.empty())
         {
           fx += ui::KeyCap(dl, ImVec2(fx, footer_y), kh, accept_key.c_str(), a) + 6.0f * s;
           legend(Tr("ACCEPT AN INVITE", "ПРИНЯТЬ ПРИГЛАШЕНИЕ"));
-        }
-        std::string players_key = REXCVAR_GET(ao2_players_key);
-        if (!players_key.empty())
-        {
-          fx += ui::KeyCap(dl, ImVec2(fx, footer_y), kh, players_key.c_str(), a) + 6.0f * s;
-          legend(Tr("THIS WINDOW", "ЭТО ОКНО"));
         }
         const char *label = Tr("CLOSE", "ЗАКРЫТЬ");
         float label_w = ui::CapsSize(FontKind::kLabel, label).x;
@@ -2486,7 +2368,7 @@ namespace
       ImGui::SetCursorScreenPos(cmn);
       ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
       ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 6.0f * s);
-      ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 3.0f * s);
+      ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.0f);
       ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ui::Fade(ui::kWhite, 0.04f));
       ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ui::Fade(ui::kAccent, 0.45f));
       ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ui::Fade(ui::kAccent, 0.7f));
@@ -2563,43 +2445,6 @@ namespace
     {
       float s = ui::Scale();
       auto &st = state();
-      std::string accept_key = REXCVAR_GET(ao2_invite_accept_key);
-
-      // How it goes, for whoever opens this the first time.
-      if (in_game)
-      {
-        y = Steps(dl, x0, x1, y, Tr("YOU ARE IN A CO-OP GAME", "ВЫ В КООПЕРАТИВНОЙ ИГРЕ"),
-                  {Tr("Your partner is with you. Invites wait until you are back in the menu.",
-                      "Напарник уже с вами. Приглашения подождут, пока вы не вернётесь в меню."),
-                   Tr("The players you played with are kept under Recent partners.",
-                      "Те, с кем вы играли, сохраняются в «Недавних напарниках».")},
-                  a);
-      }
-      else if (hosting)
-      {
-        y = Steps(dl, x0, x1, y, Tr("YOUR GAME IS READY: CALL YOUR PARTNER", "ВАША ИГРА СОЗДАНА: ПОЗОВИТЕ НАПАРНИКА"),
-                  {Tr("Press INVITE next to your friend below: on your network, a recent partner, or find them by name.",
-                      "Нажмите «Пригласить» рядом с другом ниже: в вашей сети, из недавних или найдите его по нику."),
-                   (std::string(Tr("Your friend accepts with ", "Друг принимает клавишей ")) + accept_key +
-                    Tr(" (or in their own players window) and comes into your lobby.",
-                       " (или в своём окне игроков) и попадает в ваше лобби."))
-                       .c_str(),
-                   Tr("Both press Ready, then you press Start Game.", "Оба нажимаете «Готов», затем вы - «Начать игру».")},
-                  a);
-      }
-      else
-      {
-        y = Steps(dl, x0, x1, y, Tr("HOW TO PLAY WITH A FRIEND", "КАК ПОИГРАТЬ С ДРУГОМ"),
-                  {Tr("Create a game: Campaign → Online Private Co-op → a save slot → character and difficulty.",
-                      "Создайте игру: «Кампания» → «Закрытый онлайн-кооператив» → слот сохранения → персонаж и сложность."),
-                   Tr("In the lobby press Invite Friend (or open this window): press INVITE next to your friend.",
-                      "В лобби нажмите «Пригласить друга» (откроется это окно) и нажмите «Пригласить» рядом с другом."),
-                   (std::string(Tr("Invited? A notice comes up: press ", "Вас пригласили? Появится уведомление: нажмите ")) +
-                    accept_key + Tr(" or ACCEPT below.", " или «Принять» ниже."))
-                       .c_str()},
-                  a);
-      }
-
       // --- Invites to this player ---
       if (!received.empty())
       {
@@ -2608,21 +2453,24 @@ namespace
         for (const ReceivedInvite &inv : received)
         {
           ImVec2 mn(x0, y), mx(x1, y + ih);
-          float gr = 16.0f * s;
-          dl->AddRectFilled(mn, mx, ui::Fade(ui::kAccent, 0.10f * a), gr);
-          dl->AddRect(mn, mx, ui::Fade(ui::kAccent, (0.30f + 0.40f * pulse) * a), gr, ImDrawFlags_None, 1.0f * s);
+          ui::FieldPanel(dl, mn, mx, a);
+          dl->AddRectFilled(mn, ImVec2(mn.x + 3.0f * s, mx.y), ui::Fade(ui::kBlood, a));
+          const float gr = 12.0f * s;
+          const float bw = 150.0f * s, bh = 38.0f * s, by = mn.y + (ih - bh) * 0.5f;
+          const float accept_x = mx.x - 28.0f * s - 2.0f * bw;
           Dot(dl, ImVec2(mn.x + 26.0f * s, mn.y + ih * 0.5f), ui::kAccentLight, true, pulse, a);
+          dl->PushClipRect(mn, ImVec2(accept_x - 9.0f * s, mx.y), true);
           ui::Text(dl, FontKind::kHeading, ImVec2(mn.x + 46.0f * s, mn.y + 12.0f * s), ui::Fade(ui::kText, a), inv.name.c_str());
           std::string sub = inv.is_private ? Tr("invites you to a private co-op game", "зовёт в закрытую кооперативную игру")
                                            : Tr("invites you to a co-op game", "зовёт в кооперативную игру");
           ui::Text(dl, FontKind::kSmall, ImVec2(mn.x + 46.0f * s, mn.y + 44.0f * s), ui::Fade(ui::kMuted, a), sub.c_str());
+          dl->PopClipRect();
           float frac = ui::Clamp01(1.0f - std::chrono::duration<float>(Clock::now() - inv.received).count() /
                                               std::chrono::duration<float>(kInviteLifetime).count());
           dl->AddRectFilled(ImVec2(mn.x + gr, mx.y - 3.0f * s), ImVec2(mn.x + gr + (mx.x - mn.x - 2.0f * gr) * frac, mx.y - 1.0f * s),
                             ui::Fade(ui::kAccent, 0.8f * a), 1.0f * s);
-          float bw = 150.0f * s, bh = 38.0f * s, by = mn.y + (ih - bh) * 0.5f;
           std::string id = std::to_string(inv.id);
-          if (ui::Button(("accept" + id).c_str(), ImVec2(mx.x - 18.0f * s - 2.0f * bw - 10.0f * s, by), ImVec2(bw, bh),
+          if (ui::Button(("accept" + id).c_str(), ImVec2(accept_x, by), ImVec2(bw, bh),
                          Tr("ACCEPT", "ПРИНЯТЬ"), ui::ButtonStyle::kPrimary, live, a))
           {
             Answer(inv, true);
@@ -2655,10 +2503,11 @@ namespace
         float sgap = 14.0f * s, cw = (x1 - x0 - sgap) * 0.5f, ch = 78.0f * s;
         auto seat = [&](float sx, const char *label, std::string name, int mode) { // 0 ready, 1 joining, 2 waiting
           ImVec2 mn(sx, y), mx(sx + cw, y + ch);
-          float gr = 16.0f * s;
-          dl->AddRectFilled(mn, mx, ui::Fade(ui::kWhite, 0.035f * a), gr);
-          dl->AddRect(mn, mx, mode == 2 ? ui::Fade(ui::kAccent, (0.15f + 0.30f * pulse) * a) : ui::Fade(ui::kWhite, 0.07f * a),
-                      gr, ImDrawFlags_None, 1.0f * s);
+          ui::FieldPanel(dl, mn, mx, a);
+          if (mode == 2)
+          {
+            ui::Corners(dl, mn, mx, 10.0f * s, 1.0f * s, ui::Fade(ui::kEmber, (0.3f + 0.3f * pulse) * a));
+          }
           if (mode == 2)
           {
             name = Tr("WAITING", "ОЖИДАНИЕ") + std::string(size_t(int(now * 2.5) % 4), '.');
@@ -2733,6 +2582,137 @@ namespace
       auto peer_dot = [](const Peer &p) {
         return p.state == "game" ? ui::kGreen : p.state == "lobby" ? ui::kAccentLight : ui::kMuted;
       };
+
+      // --- By name (or address) ---
+      {
+        // A name search that finished: the player is reached and listed under Found.
+        std::lock_guard lock(search->mutex);
+        if (search->done)
+        {
+          search->done = false;
+          if (search->result == "online")
+          {
+            ao2::opnet::Connect(search->vip);
+            Address addr{search->vip, Port()};
+            std::lock_guard slock(st.mutex);
+            if (std::find(st.manual.begin(), st.manual.end(), addr) == st.manual.end())
+            {
+              st.manual.push_back(addr);
+            }
+            if (std::none_of(st.found.begin(), st.found.end(), [&](const std::string &n) { return Lower(n) == Lower(search->name); }))
+            {
+              st.found.push_back(search->name);
+            }
+            st.recent_status[Lower(search->name)] = {true, search->vip};
+            st.next_beacon = Clock::now();
+            error.clear();
+            note = search->name + Tr(" is online.", " в сети.");
+          }
+          else
+          {
+            note.clear();
+            error = search->result == "offline"   ? search->name + Tr(" is offline now.", " сейчас не в сети.")
+                    : search->result == "unknown" ? std::string(Tr("No player is called ", "Игрока с ником ")) + search->name +
+                                                        Tr(".", " нет.")
+                                                  : std::string(Tr("The server did not answer, try again.",
+                                                                   "Сервер не ответил, попробуйте ещё раз."));
+          }
+        }
+      }
+      y = Caption(dl, x0, y, by_name ? Tr("FIND BY NAME", "НАЙТИ ПО НИКУ") : Tr("FIND BY ADDRESS", "НАЙТИ ПО АДРЕСУ"),
+                  int(found_only.size()), a);
+      int rows = int(found_only.size()) + 1;
+      Group(dl, x0, x1, y, rows, row_h, a);
+      for (const std::string &n : found_only)
+      {
+        auto op = online_by_name.find(Lower(n));
+        if (op != online_by_name.end())
+        {
+          player_row("found" + Lower(n), op->second.address, op->second.name, peer_dot(op->second), op->second.hosting,
+                     state_sub(op->second, Tr("found by name", "найден по нику")), true);
+        }
+        else
+        {
+          auto it = recent_status.find(Lower(n));
+          uint32_t vip = it != recent_status.end() ? it->second.vip : 0;
+          player_row("found" + Lower(n), Address{vip, Port()}, n, ui::kMuted, false,
+                     Tr("found by name  ·  connecting…", "найден по нику  ·  соединяюсь…"), vip != 0);
+        }
+      }
+      // The field and its button, in the group's last row.
+      {
+        ImGui::PushFont(ui::Font(FontKind::kBody), ui::FontSize(FontKind::kBody));
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, a);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f * s, 9.0f * s));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * s);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ui::Fade(ui::kInk, 0.55f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ui::Fade(ui::kInk, 0.70f));
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ui::Fade(ui::kInk, 0.80f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ui::Fade(ui::kWhite, 0.10f));
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::kText);
+        ImGui::PushStyleColor(ImGuiCol_TextDisabled, ui::kMuted);
+        ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ui::Fade(ui::kAccent, 0.45f));
+        float bw = 180.0f * s;
+        float field_w = std::min(420.0f * s, x1 - x0 - bw - 54.0f * s);
+        const bool search_status_inline = x1 - x0 - field_w - bw >= 225.0f * s;
+        float fh = ui::FontSize(FontKind::kBody) + 18.0f * s;
+        ImGui::SetCursorScreenPos(ImVec2(x0 + 18.0f * s, y + (row_h - fh) * 0.5f));
+        ImGui::SetNextItemWidth(field_w);
+        bool enter = ImGui::InputTextWithHint("##address", by_name ? Tr("Friend's name or IP", "Ник друга или IP")
+                                                                   : Tr("IP or IP:port", "IP или IP:порт"),
+                                              address, sizeof(address), ImGuiInputTextFlags_EnterReturnsTrue);
+        float field_h = ImGui::GetItemRectSize().y;
+        ImGui::PopStyleColor(7);
+        ImGui::PopStyleVar(4);
+        ImGui::PopFont();
+        float by = y + (row_h - field_h) * 0.5f;
+        if ((ui::Button("find", ImVec2(x0 + 18.0f * s + field_w + 12.0f * s, by), ImVec2(bw, field_h),
+                        Tr("FIND", "НАЙТИ"), ui::ButtonStyle::kOutline, live, a) ||
+             enter) &&
+            live)
+        {
+          Find(by_name);
+        }
+        bool searching_name = false;
+        {
+          std::lock_guard lock(search->mutex);
+          searching_name = search->busy;
+        }
+        float mid = y + row_h * 0.5f;
+        y += row_h;
+        if (searching_name)
+        {
+          if (!search_status_inline)
+          {
+            mid = y + 13.0f * s;
+            y += 26.0f * s;
+          }
+          ui::Spinner(dl, ImVec2(x1 - 30.0f * s, mid), 8.0f * s, 2.5f * s, ui::Fade(ui::kAccent, a));
+          RightCaps(dl, Tr("SEARCHING", "ИЩУ"), ui::kText, x1 - 48.0f * s, mid, a);
+        }
+      }
+      y += 8.0f * s;
+      if (!error.empty())
+      {
+        y = Small(dl, x0 + 4.0f * s, x1, y, ui::kRed, error.c_str(), a) + 6.0f * s;
+      }
+      else if (!note.empty())
+      {
+        y = Small(dl, x0 + 4.0f * s, x1, y, ui::kAccentLight, note.c_str(), a) + 6.0f * s;
+      }
+      std::string you = std::string(Tr("Your name is ", "Ваш ник: ")) + LocalName() +
+                        (by_name ? Tr(" - a friend finds you by it. Strangers do not see you in their lists.",
+                                      " - по нему вас найдёт друг. Посторонние в своих списках вас не видят.")
+                                 : Tr(".", "."));
+      y = Small(dl, x0 + 4.0f * s, x1, y, ui::kMuted, you.c_str(), a) + 10.0f * s;
+      if (!hosting && !in_game && received.empty())
+      {
+        y = Small(dl, x0 + 4.0f * s, x1, y, ui::kDust,
+                  Tr("To invite a friend, create an online co-op lobby from Campaign.",
+                     "Чтобы пригласить друга, создайте онлайн-лобби в меню «Кампания»."), a) + 12.0f * s;
+      }
+      y += 10.0f * s;
 
       // --- The LAN / VPN ---
       y = Caption(dl, x0, y, Tr("ON YOUR NETWORK  ·  LAN AND VPN", "В ВАШЕЙ СЕТИ  ·  ЛОКАЛЬНАЯ СЕТЬ И VPN"), int(lan.size()), a);
@@ -2810,123 +2790,6 @@ namespace
       }
       y += 26.0f * s;
 
-      // --- By name (or address) ---
-      {
-        // A name search that finished: the player is reached and listed under Found.
-        std::lock_guard lock(search->mutex);
-        if (search->done)
-        {
-          search->done = false;
-          if (search->result == "online")
-          {
-            ao2::opnet::Connect(search->vip);
-            Address addr{search->vip, Port()};
-            std::lock_guard slock(st.mutex);
-            if (std::find(st.manual.begin(), st.manual.end(), addr) == st.manual.end())
-            {
-              st.manual.push_back(addr);
-            }
-            if (std::none_of(st.found.begin(), st.found.end(), [&](const std::string &n) { return Lower(n) == Lower(search->name); }))
-            {
-              st.found.push_back(search->name);
-            }
-            st.recent_status[Lower(search->name)] = {true, search->vip};
-            st.next_beacon = Clock::now();
-            error.clear();
-            note = search->name + Tr(" is online: invite them below.", " в сети: пригласите его ниже.");
-          }
-          else
-          {
-            note.clear();
-            error = search->result == "offline"   ? search->name + Tr(" is offline now.", " сейчас не в сети.")
-                    : search->result == "unknown" ? std::string(Tr("No player is called ", "Игрока с ником ")) + search->name +
-                                                        Tr(".", " нет.")
-                                                  : std::string(Tr("The server did not answer, try again.",
-                                                                   "Сервер не ответил, попробуйте ещё раз."));
-          }
-        }
-      }
-      y = Caption(dl, x0, y, by_name ? Tr("FIND BY NAME", "НАЙТИ ПО НИКУ") : Tr("FIND BY ADDRESS", "НАЙТИ ПО АДРЕСУ"),
-                  int(found_only.size()), a);
-      int rows = int(found_only.size()) + 1;
-      Group(dl, x0, x1, y, rows, row_h, a);
-      for (const std::string &n : found_only)
-      {
-        auto op = online_by_name.find(Lower(n));
-        if (op != online_by_name.end())
-        {
-          player_row("found" + Lower(n), op->second.address, op->second.name, peer_dot(op->second), op->second.hosting,
-                     state_sub(op->second, Tr("found by name", "найден по нику")), true);
-        }
-        else
-        {
-          auto it = recent_status.find(Lower(n));
-          uint32_t vip = it != recent_status.end() ? it->second.vip : 0;
-          player_row("found" + Lower(n), Address{vip, Port()}, n, ui::kMuted, false,
-                     Tr("found by name  ·  connecting…", "найден по нику  ·  соединяюсь…"), vip != 0);
-        }
-      }
-      // The field and its button, in the group's last row.
-      {
-        ImGui::PushFont(ui::Font(FontKind::kBody), ui::FontSize(FontKind::kBody));
-        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, a);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14.0f * s, 9.0f * s));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f * s);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 10.0f * s);
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ui::Fade(ui::kInk, 0.55f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ui::Fade(ui::kInk, 0.70f));
-        ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ui::Fade(ui::kInk, 0.80f));
-        ImGui::PushStyleColor(ImGuiCol_Border, ui::Fade(ui::kWhite, 0.10f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ui::kText);
-        ImGui::PushStyleColor(ImGuiCol_TextDisabled, ui::kMuted);
-        ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ui::Fade(ui::kAccent, 0.45f));
-        float bw = 180.0f * s;
-        float field_w = std::min(420.0f * s, x1 - x0 - bw - 54.0f * s);
-        float fh = ui::FontSize(FontKind::kBody) + 18.0f * s;
-        ImGui::SetCursorScreenPos(ImVec2(x0 + 18.0f * s, y + (row_h - fh) * 0.5f));
-        ImGui::SetNextItemWidth(field_w);
-        bool enter = ImGui::InputTextWithHint("##address", by_name ? Tr("Friend's name or IP", "Ник друга или IP")
-                                                                   : Tr("IP or IP:port", "IP или IP:порт"),
-                                              address, sizeof(address), ImGuiInputTextFlags_EnterReturnsTrue);
-        float field_h = ImGui::GetItemRectSize().y;
-        ImGui::PopStyleColor(7);
-        ImGui::PopStyleVar(4);
-        ImGui::PopFont();
-        float by = y + (row_h - field_h) * 0.5f;
-        if ((ui::Button("find", ImVec2(x0 + 18.0f * s + field_w + 12.0f * s, by), ImVec2(bw, field_h),
-                        Tr("FIND", "НАЙТИ"), ui::ButtonStyle::kOutline, live, a) ||
-             enter) &&
-            live)
-        {
-          Find(by_name);
-        }
-        bool searching_name = false;
-        {
-          std::lock_guard lock(search->mutex);
-          searching_name = search->busy;
-        }
-        float mid = y + row_h * 0.5f;
-        if (searching_name)
-        {
-          ui::Spinner(dl, ImVec2(x1 - 30.0f * s, mid), 8.0f * s, 2.5f * s, ui::Fade(ui::kAccent, a));
-          RightCaps(dl, Tr("SEARCHING", "ИЩУ"), ui::kText, x1 - 48.0f * s, mid, a);
-        }
-        y += row_h;
-      }
-      y += 8.0f * s;
-      if (!error.empty())
-      {
-        y = Small(dl, x0 + 4.0f * s, x1, y, ui::kRed, error.c_str(), a) + 6.0f * s;
-      }
-      else if (!note.empty())
-      {
-        y = Small(dl, x0 + 4.0f * s, x1, y, ui::kAccentLight, note.c_str(), a) + 6.0f * s;
-      }
-      std::string you = std::string(Tr("Your name is ", "Ваш ник: ")) + LocalName() +
-                        (by_name ? Tr(" - a friend finds you by it. Strangers do not see you in their lists.",
-                                      " - по нему вас найдёт друг. Посторонние в своих списках вас не видят.")
-                                 : Tr(".", "."));
-      y = Small(dl, x0 + 4.0f * s, x1, y, ui::kMuted, you.c_str(), a) + 10.0f * s;
       return y;
     }
 
@@ -2996,19 +2859,6 @@ namespace
                     const std::vector<RoomT> &rooms)
     {
       float s = ui::Scale();
-      y = Steps(dl, x0, x1, y, Tr("HOW TO JOIN SOMEONE'S GAME", "КАК ЗАЙТИ В ЧУЖУЮ ИГРУ"),
-                {Tr("A room is an open co-op game someone created. Pick one and press JOIN.",
-                    "Комната - это открытая кооперативная игра другого игрока. Выберите её и нажмите «Войти»."),
-                 Tr("The host's game sends you an invite and yours takes it by itself; it asks for a save slot "
-                    "and goes to the host's lobby.",
-                    "Игра хозяина пришлёт приглашение, ваша примет его сама: спросит слот сохранения и перейдёт в лобби хозяина."),
-                 Tr("Your own room: Campaign → Online Public Co-op → a save slot → Continue. It shows up here for others; "
-                    "a friend you invite by name on the Players page.",
-                    "Своя комната: «Кампания» → «Открытый онлайн-кооператив» → слот → «Продолжить». Она появится здесь у других, "
-                    "а друга позовите по нику на странице «Игроки».")},
-                a);
-
-      y = Caption(dl, x0, y, Tr("OPEN ROOMS", "ОТКРЫТЫЕ КОМНАТЫ"), int(rooms.size()), a);
       if (rooms.empty())
       {
         // Radar: rings, a turning sweep with a fading trail (the list fills by itself).
@@ -3031,11 +2881,11 @@ namespace
         dl->AddCircleFilled(rc, 3.0f * s, ui::Fade(ui::kAccent, a));
         float tx = x0 + 150.0f * s;
         const char *head = !by_name || rooms_known ? Tr("No open rooms yet", "Открытых комнат пока нет")
-                                                   : Tr("Asking the server…", "Спрашиваю сервер…");
+                                                   : Tr("Checking for rooms…", "Поиск комнат…");
         ui::Text(dl, FontKind::kHeading, ImVec2(tx, y + 30.0f * s), ui::Fade(ui::kText, a), head);
         Small(dl, tx, x1 - 20.0f * s, y + 66.0f * s, ui::kMuted,
-              Tr("The list refreshes by itself every few seconds. Create your own room and wait here, or invite a friend by name.",
-                 "Список обновляется сам каждые несколько секунд. Создайте свою комнату и ждите, или позовите друга по нику."),
+              Tr("To host a room, choose Campaign → Online Public Co-op.",
+                 "Чтобы создать комнату, выберите «Кампания» → «Открытый онлайн-кооператив»."),
               a);
         return y + rh + 20.0f * s;
       }

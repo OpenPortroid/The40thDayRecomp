@@ -127,7 +127,6 @@ namespace AO40Launcher
 
         float scale = 1;
         Bitmap bgMainSrc, bgDimSrc, logo;
-        bool ClassicStyle { get { return S.Bool("classic_style"); } }
         Font fReading;
         Bitmap bgMain, bgDim;
         FontFamily famCond, famReg;
@@ -1218,8 +1217,8 @@ namespace AO40Launcher
                 new Row
                 {
                     Kind = RowKind.Choice, Label = "Aspect ratio", Key = "aspect_ratio",
-                    Values = new[] { "auto", "5:4", "4:3", "3:2", "16:10", "16:9", "2:1", "21:9", "32:9" },
-                    Names = new[] { "AUTO", "5:4", "4:3", "3:2", "16:10", "16:9", "2:1", "21:9", "32:9" },
+                    Values = Settings.AspectRatios,
+                    Names = new[] { "AUTO", "16:10", "16:9", "21:9" },
                     Desc = "Shape of the picture. Auto follows the window (the monitor in fullscreen), " +
                            "with no black bars. 16:9 is what the console had."
                 },
@@ -1512,11 +1511,6 @@ namespace AO40Launcher
                     Names = new[] { "AUTO", "ENGLISH", "РУССКИЙ", "FRANÇAIS", "DEUTSCH", "ESPAÑOL", "ITALIANO" },
                     Desc = "Language of the game and this launcher. Auto follows the language of Windows.",
                 },
-                Toggle("Skip cutscenes", "skip_cutscenes",
-                    "Enter or Space skips movies and in-engine cutscenes. In online co-op only movies can be skipped, for both players."),
-                Toggle("Skip unskippable ones", "skip_unskippable",
-                    "Also allow skipping the cutscenes the original game does not let you skip.",
-                    "NO", "YES"),
                 Toggle("God mode (cheat)", "god_mode", "The player takes no damage. Single player only."),
             };
 
@@ -1526,7 +1520,6 @@ namespace AO40Launcher
                 Toggle("Enable logging", "enable_logging", "Write game logs to files."),
                 Toggle("Co-op log", "coop_debug",
                     "Writes coop_debug.log in the game folder: the online co-op lobby, for investigating connection problems."),
-                Toggle("Classic appearance", "classic_style", "Restore the previous launcher appearance.", "NO", "YES"),
                 Toggle("Close the launcher", "close_on_launch", "Close this window once the game has started.", "NO", "YES"),
                 new Row
                 {
@@ -2810,17 +2803,14 @@ namespace AO40Launcher
                 new { Id = "achievements", Sel = 3, Text = L.T("ACHIEVEMENTS"), Font = fMenu, H = 36f, Side = achTotal > 0 ? achGot + " / " + achTotal : "" },
                 new { Id = "exit", Sel = 2, Text = L.T("EXIT"), Font = fMenu, H = 36f, Side = "" },
             };
-            if (!ClassicStyle)
+            using (var path = new GraphicsPath())
             {
-                using (var path = new GraphicsPath())
+                path.AddEllipse(-240, 335, 710, 300);
+                using (var shade = new PathGradientBrush(path))
                 {
-                    path.AddEllipse(-240, 335, 710, 300);
-                    using (var shade = new PathGradientBrush(path))
-                    {
-                        shade.CenterColor = Color.FromArgb(140, InkDeep);
-                        shade.SurroundColors = new[] { Color.Transparent };
-                        g.FillPath(shade, path);
-                    }
+                    shade.CenterColor = Color.FromArgb(140, InkDeep);
+                    shade.SurroundColors = new[] { Color.Transparent };
+                    g.FillPath(shade, path);
                 }
             }
             float y = 382;
@@ -2958,7 +2948,7 @@ namespace AO40Launcher
             }
             // The mark's block: the tag's left end.
             var block = new RectangleF(r.X, r.Y, iconW + d, r.Height);
-            FillSkew(g, hv ? Color.FromArgb(120, 6, 6) : ClassicStyle ? Blood : Color.FromArgb(59, 50, 46), block);
+            FillSkew(g, hv ? Color.FromArgb(120, 6, 6) : Color.FromArgb(59, 50, 46), block);
             const float icon = 21;
             GraphicsState state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -3243,8 +3233,8 @@ namespace AO40Launcher
             string sub = achievements ? (achTotal > 0 ? L.F("{0} OF {1} UNLOCKED", achGot, achTotal) : "") : L.T("LAUNCHER SETTINGS");
             Caps(g, sub, fSection, TextDim, new RectangleF(SideX + 2, 40 + stamp.Height + 8, 400, 16), 3f, StringAlignment.Near);
 
-            // Under it the sections, as the game's options list: slanted, the current one on the red bar with a
-            // white dot; hairlines between the groups. The achievements are not in it (the main menu's item).
+            // A slanted red marker identifies the current section. Hairlines separate the groups.
+            // Achievements open from the main menu.
             float ty = 132;
             for (int i = 0; i < AchievementsTab && !achievements; i++)
             {
@@ -3252,17 +3242,9 @@ namespace AO40Launcher
                 bool on = i == tab;
                 bool hv = IsHover("tab" + i);
                 var bar = new RectangleF(r.X + (on ? 6 : 0), r.Y + 2, r.Width, r.Height - 4);
-                if (on && !ClassicStyle)
+                if (on)
                 {
                     FillSkew(g, Blood, new RectangleF(bar.X + 8, r.Y + 10, 11, 12));
-                }
-                else if (on)
-                {
-                    HighlightBar(g, bar, true);
-                    using (var white = new SolidBrush(Color.White))
-                    {
-                        g.FillEllipse(white, bar.X + 14, r.Y + r.Height / 2 - 3, 6, 6);
-                    }
                 }
                 Color tc = on ? Color.White : hv ? PaperHi : TextDim;
                 Caps(g, L.T(tabNames[i]), fNav, tc, new RectangleF(bar.X + 28, r.Y, r.Width - 30, r.Height), 1.2f, StringAlignment.Near);
@@ -3303,7 +3285,7 @@ namespace AO40Launcher
                 }
                 else if (cur.Desc != null)
                 {
-                    Note(g, aside, ClassicStyle ? cur.Caption : null, L.T(cur.Desc), RowMeta(cur), aside.Height);
+                    Note(g, aside, null, L.T(cur.Desc), RowMeta(cur), aside.Height);
                 }
             }
             DrawHints(g);
@@ -3396,21 +3378,10 @@ namespace AO40Launcher
                     }
                     int i = Array.IndexOf(r.Values, S[r.Key]);
                     string text = Sentence(i >= 0 ? r.ChoiceName(i) : S[r.Key]);
-                    // As the game's options: "◂ VALUE ▸" in capitals (on / off too); a list's ▾ instead of ▸.
+                    // Choices have left and right arrows, or a dropdown indicator for lists.
                     AddHot(rr, id, () => Change(r, r.Drop ? 0 : 1), index);
                     var tr = new RectangleF(vx + 18, r.Y, ValueW - 36, r.H);
-                    if (!ClassicStyle)
-                    {
-                        DrawText(g, text, fReading, valColor, tr, CenterFmt());
-                    }
-                    else if (CapsWidth(g, text, fValue, 1.2f) > tr.Width)
-                    {
-                        DrawText(g, text.ToUpper(), fValue, valColor, tr, CenterFmt());
-                    }
-                    else
-                    {
-                        Caps(g, text, fValue, valColor, tr, 1.2f);
-                    }
+                    DrawText(g, text, fReading, valColor, tr, CenterFmt());
                     Color dim = selected ? Color.White : Color.FromArgb(110, Paper);
                     if (r.Drop && enabled)
                     {
@@ -3440,14 +3411,11 @@ namespace AO40Launcher
                     Color off = selected ? Color.FromArgb(110, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255);
                     Meter(g, track, t, on, off);
                     var number = new RectangleF(track.Right + 8, r.Y, vr.Right - track.Right - 8, r.H);
-                    if (ClassicStyle)
-                        Caps(g, r.Format(v), fValue, valColor, number, 0.6f, StringAlignment.Far);
-                    else
-                        using (var fmt = CenterFmt())
-                        {
-                            fmt.Alignment = StringAlignment.Far;
-                            DrawText(g, r.Format(v), fReading, valColor, number, fmt);
-                        }
+                    using (var fmt = CenterFmt())
+                    {
+                        fmt.Alignment = StringAlignment.Far;
+                        DrawText(g, r.Format(v), fReading, valColor, number, fmt);
+                    }
                     AddHot(rr, id, null, index);
                     if (enabled)
                     {

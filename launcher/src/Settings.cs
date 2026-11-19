@@ -12,6 +12,9 @@ namespace AO40Launcher
     // which take precedence over the toml files.
     sealed class Settings
     {
+        public static readonly string[] AspectRatios = { "auto", "16:10", "16:9", "21:9" };
+        static readonly string[] RemovedAspectRatios = { "5:4", "4:3", "3:2", "2:1", "32:9" };
+
         public static readonly Dictionary<string, string> Defaults = new Dictionary<string, string>
         {
             { "fullscreen", "1" },
@@ -35,8 +38,6 @@ namespace AO40Launcher
             { "mouse_zoom", "1" },
             { "invert_y", "0" },
             { "stick_sens", "1" },
-            { "skip_cutscenes", "1" },
-            { "skip_unskippable", "1" },
             { "god_mode", "0" },
             { "ach_notices", "1" },
             { "net_mode", "openportroid" },
@@ -55,7 +56,6 @@ namespace AO40Launcher
             { "desktop_shortcut", "1" },
             { "game_path", "" },
             { "tab", "0" },
-            { "classic_style", "0" },
             { "launcher_width", "0" },
             { "game_data_root", "" },
             { "binds_version", BindsVersion },
@@ -133,7 +133,7 @@ namespace AO40Launcher
                     string key = line.Substring(0, eq).Trim();
                     if (Defaults.ContainsKey(key))
                     {
-                        values[key] = line.Substring(eq + 1).Trim();
+                        this[key] = line.Substring(eq + 1).Trim();
                     }
                     if (key == "net_mode" && (values[key] == "lan" || (values[key] == "steam" && !Game.SteamAvailable)))
                     {
@@ -188,7 +188,8 @@ namespace AO40Launcher
             }
             set
             {
-                values[key] = value ?? "";
+                values[key] = key == "aspect_ratio" && Array.IndexOf(RemovedAspectRatios, value) >= 0
+                    ? Defaults[key] : value ?? "";
             }
         }
 

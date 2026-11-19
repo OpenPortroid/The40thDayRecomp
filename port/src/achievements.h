@@ -22,9 +22,8 @@ namespace ao2::ach
   void TestNotice();
 
   // UI thread, inside an ImGui window (the F1 menu's section): the
-  // achievements' counts and list in [min, max]; `appearing` starts it over (its fade-in,
-  // the scroll at the top).
-  void DrawTab(ImVec2 min, ImVec2 max, bool appearing);
+  // achievements' counts and list in [min, max]; `appearing` refreshes the catalog.
+  void DrawTab(ImVec2 min, ImVec2 max, bool appearing, float alpha);
   // Moves the list (the next DrawTab takes it).
   void ScrollBy(float pixels);
 } // namespace ao2::ach

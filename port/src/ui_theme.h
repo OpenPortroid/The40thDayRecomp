@@ -75,6 +75,8 @@ namespace ao2::ui
   void Spaced(ImDrawList *dl, FontKind kind, ImVec2 pos, ImU32 col, const char *text, float tracking);
   // Military corner brackets around a rectangle.
   void Corners(ImDrawList *dl, ImVec2 min, ImVec2 max, float length, float thickness, ImU32 col);
+  // Square-edged surface shared by the settings, achievements and co-op screens.
+  void FieldPanel(ImDrawList *dl, ImVec2 min, ImVec2 max, float alpha);
   // Diagonal hazard stripes filling a rectangle, scrolled by `offset` px.
   void Stripes(ImDrawList *dl, ImVec2 min, ImVec2 max, float width, float offset, ImU32 col);
   // A spinning arc (busy).

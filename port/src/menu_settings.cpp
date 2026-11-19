@@ -285,7 +285,7 @@ namespace
   }
 
   // The launcher's aspect ratios (ao2_aspect_ratio): a choice's value is the index.
-  constexpr const char *kAspects[] = {"auto", "5:4", "4:3", "3:2", "16:10", "16:9", "2:1", "21:9", "32:9"};
+  constexpr const char *kAspects[] = {"auto", "16:10", "16:9", "21:9"};
   constexpr int kAspectCount = int(sizeof(kAspects) / sizeof(kAspects[0]));
 
 #define AO2_GET(cvar) [] { return double(REXCVAR_GET(cvar)); }
@@ -337,9 +337,7 @@ namespace
             return 0.0;
           },
           [](double v) { REXCVAR_SET(ao2_aspect_ratio, std::string(kAspects[std::clamp(int(v), 0, kAspectCount - 1)])); },
-          {0, 1, 2, 3, 4, 5, 6, 7, 8},
-          {{"AUTO", "АВТО"}, {"5:4", "5:4"}, {"4:3", "4:3"}, {"3:2", "3:2"}, {"16:10", "16:10"}, {"16:9", "16:9"},
-           {"2:1", "2:1"}, {"21:9", "21:9"}, {"32:9", "32:9"}});
+          {0, 1, 2, 3}, {{"AUTO", "АВТО"}, {"16:10", "16:10"}, {"16:9", "16:9"}, {"21:9", "21:9"}});
       p[kDisplay] = Page{
           "DISPLAY", "ЭКРАН", "DISPLAY SETTINGS", "НАСТРОЙКИ ЭКРАНА",
           {Choice("RENDER RESOLUTION", "РАЗРЕШЕНИЕ РЕНДЕРА",
