@@ -100,8 +100,9 @@ look and code, with this game's executable, files, settings and art.
     archive after running it) and, for a new launcher, `release_json.py launcher --version <Updates.Version> --exe
     bin\ArmyOfTwo40thDayLauncher.exe --url <asset url>`; commit and push `versions.json`. `Updates.Version` must be
     the version written for the launcher. Publish launcher updates separately and mark them **Latest**. Publish game releases
-    without changing Latest. For a private repository, launch with `AO40_GITHUB_TOKEN` set to a GitHub token with access
-    to the repository and read permission for Contents. The launcher reads it from the process environment.
+    without changing Latest. For a private repository, sign in with `gh auth login` using an account with repository access.
+    The launcher uses the active GitHub CLI login if anonymous access is denied. It also accepts an explicit
+    `AO40_GITHUB_TOKEN` with repository read access and Contents permission.
   - Debug: `--manifest=<file or url>` (download URLs may be `file:///`), `--pretend-version=<ver>`,
     `--pretend-no-avx2`, `--check-update=<out>` (what the launcher would do), `--update-game=<log> [--branch=]
     [--version=]` (install without the window), `--update-ui=downloading|installing|failed[:<0..1>]` with `--snapshot`.

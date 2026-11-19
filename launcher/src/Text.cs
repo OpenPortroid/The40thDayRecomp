@@ -64,6 +64,12 @@ namespace AO40Launcher
             a("PLAY", "ИГРАТЬ", "JOUER", "SPIELEN", "JUGAR", "GIOCA");
             a("INSTALL", "УСТАНОВИТЬ", "INSTALLER", "INSTALLIEREN", "INSTALAR", "INSTALLA");
             a("LOOKING FOR A HOST…", "ПОИСК ХОСТА…", "RECHERCHE D'UN HÔTE…", "SUCHE HOST…", "BUSCANDO ANFITRIÓN…", "RICERCA HOST…");
+            a("Sign in with gh auth login, then retry.",
+              "Войдите через gh auth login и повторите попытку.",
+              "Connectez-vous avec gh auth login, puis réessayez.",
+              "Melde dich mit gh auth login an und versuche es erneut.",
+              "Inicia sesión con gh auth login y vuelve a intentarlo.",
+              "Accedi con gh auth login e riprova.");
             a("Could not load GitHub releases. Check your connection and repository access.",
               "Не удалось загрузить релизы GitHub. Проверьте подключение и доступ к репозиторию.",
               "Impossible de charger les versions GitHub. Vérifiez votre connexion et l’accès au dépôt.",

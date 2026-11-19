@@ -89,6 +89,12 @@ namespace AO40Launcher
         public static Data Fetch()
         {
             Error = null;
+            AccessDenied = false;
+            return Fetch(true);
+        }
+
+        static Data Fetch(bool tryGitHubCli)
+        {
             var manifest = FetchManifest();
             if (Source != null)
             {
@@ -99,7 +105,22 @@ namespace AO40Launcher
             {
                 ReleaseCatalog.AddTo(data);
                 Error = null;
+                AccessDenied = false;
                 return data;
+            }
+            catch (WebException ex)
+            {
+                using (var response = ex.Response as HttpWebResponse)
+                {
+                    AccessDenied = response != null && (response.StatusCode == HttpStatusCode.Unauthorized ||
+                        response.StatusCode == HttpStatusCode.Forbidden || response.StatusCode == HttpStatusCode.NotFound);
+                }
+                if (AccessDenied && tryGitHubCli && ReleaseCatalog.TryGitHubCli())
+                {
+                    return Fetch(false);
+                }
+                Error = ex.Message;
+                return manifest;
             }
             catch (Exception ex)
             {
@@ -160,6 +181,7 @@ namespace AO40Launcher
 
         // Why the last Fetch returned null.
         public static string Error;
+        public static bool AccessDenied;
 
         public static Data Parse(string json)
         {

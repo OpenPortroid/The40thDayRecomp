@@ -287,7 +287,9 @@ namespace AO40Launcher
             {
                 if (gameExe == null && !NoAutoUpdate)
                 {
-                    ShowToast(L.T("Could not load GitHub releases. Check your connection and repository access."), true);
+                    ShowToast(L.T(Manifest.AccessDenied
+                        ? "Sign in with gh auth login, then retry."
+                        : "Could not load GitHub releases. Check your connection and repository access."), true);
                 }
                 return;
             }

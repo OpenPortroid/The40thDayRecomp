@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -14,8 +15,71 @@ namespace AO40Launcher
         const string GameArchive = "ArmyOfTwo40thDay-v";
         public const string ManifestUrl = Api + "/contents/versions.json?ref=main";
 
-        static string Token { get { return Environment.GetEnvironmentVariable("AO40_GITHUB_TOKEN"); } }
+        static string cliToken;
+
+        static string Token
+        {
+            get
+            {
+                string configured = Environment.GetEnvironmentVariable("AO40_GITHUB_TOKEN");
+                return string.IsNullOrWhiteSpace(configured) ? cliToken : configured;
+            }
+        }
         public static bool HasToken { get { return !string.IsNullOrWhiteSpace(Token); } }
+
+        // Only used after GitHub denies an anonymous request. The active CLI login is kept in memory.
+        public static bool TryGitHubCli()
+        {
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AO40_GITHUB_TOKEN"))) return false;
+            cliToken = null;
+            try
+            {
+                string program = FindGitHubCli();
+                if (program == null) return false;
+                var start = new ProcessStartInfo(program, "auth token --hostname github.com")
+                {
+                    WorkingDirectory = Path.GetDirectoryName(program),
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                };
+                start.EnvironmentVariables["GH_PROMPT_DISABLED"] = "1";
+                using (var process = Process.Start(start))
+                {
+                    if (process == null) return false;
+                    var output = process.StandardOutput.ReadToEndAsync();
+                    var errors = process.StandardError.ReadToEndAsync();
+                    if (!process.WaitForExit(5000))
+                    {
+                        process.Kill();
+                        return false;
+                    }
+                    if (process.ExitCode != 0 || !output.Wait(1000) || !errors.Wait(1000)) return false;
+                    cliToken = output.Result.Trim();
+                    return HasToken;
+                }
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        static string FindGitHubCli()
+        {
+            string installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GitHub CLI", "gh.exe");
+            if (File.Exists(installed)) return installed;
+            foreach (string entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+            {
+                string directory = entry.Trim().Trim('"');
+                if (directory.Length < 3 || !char.IsLetter(directory[0]) || directory[1] != ':' ||
+                    (directory[2] != '\\' && directory[2] != '/')) continue;
+                string candidate = Path.Combine(directory, "gh.exe");
+                if (File.Exists(candidate)) return candidate;
+            }
+            return null;
+        }
 
         public static HttpWebRequest CreateRequest(string url, string accept, int timeout)
         {

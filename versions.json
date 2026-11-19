@@ -1,8 +1,8 @@
 {
   "launcher": {
-    "version": "1.0.1",
-    "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/launcher-v1.0.1/ArmyOfTwo40thDayLauncher.exe",
-    "sha256": "e31dc082b6f4a4c5e7e180de608b334340371f5dd9ebc7d0aaf67e063e9f43aa"
+    "version": "1.0.2",
+    "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/launcher-v1.0.2/ArmyOfTwo40thDayLauncher.exe",
+    "sha256": "71d97a11ee3d7480ca4b1d1c543627373de417ec151e941fd71d05d7c7f212c7"
   },
   "branches": [
     {
