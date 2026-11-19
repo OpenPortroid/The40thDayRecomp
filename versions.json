@@ -31,13 +31,6 @@
           "sha256": "1ccf0972015804c79b19ccebe2771440f709613cca4488d3000746f0b931dae4"
         }
       ]
-    },
-    {
-      "id": "experimental",
-      "name": "Experimental",
-      "requires": "avx2",
-      "description": "Changes before they reach Main.",
-      "versions": []
     }
   ]
 }
