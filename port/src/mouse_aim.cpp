@@ -499,51 +499,6 @@ namespace
     g_pitch_asked_to = std::remainder(pitch, 65536.0f) + turn;
   }
 
-  // The game steering the look itself. Sprinting it turns the look at its
-  // own pace toward where the character runs (about 132 units a step, pitch
-  // held at 0) and throws the mouse's turn away; scripted moments and
-  // cutscenes hold the look or move the camera on their own. The drawn view
-  // must then not get the mouse's turn: it would look where the game never
-  // turns and spring back. Each step of the local player is checked against
-  // the last: the game must not have undone the mouse's turn, and the camera
-  // (CameraCache.POV) must look where the look is (or was a step ago). The
-  // look itself may move between steps: aiming and shooting, recoil lifts it
-  // every shot and the mouse pulls it back, and requiring the look to start
-  // where the last step left it turned the prediction off and on all the
-  // time (a jerk each time). The prediction comes back after kCleanSteps
-  // clean steps in a row.
-  //
-  // The camera may trail the look by a few steps: online the turns reach the
-  // look in lockstep frames, unevenly (after a wait for the partner one frame
-  // carries all the mouse moved meanwhile), and the aiming camera eases after
-  // such a jump over several steps. Requiring it within one step of the look
-  // took that for the game's camera, and online the prediction going off
-  // drops the whole input delay's turn from the view at once.
-  constexpr float kUndoneTurn = 64.0f;      // rotation units; smaller undone turns are not worth a jerk
-  constexpr float kCameraTolerance = 96.0f; // ... plus a tenth of the turn (the camera's smoothing)
-  constexpr int kCleanSteps = 15;
-  constexpr int kCameraLagSteps = 4; // the camera may still look where the look was this many steps ago
-  struct LookTrack
-  {
-    uint32_t controller = 0;
-    uint32_t step = 0;
-    bool has = false;
-    float start[2] = {}; // look (pitch, yaw) as the step began
-    float end[2] = {};   // ... after UpdateLookingAction
-    float past[kCameraLagSteps][2] = {}; // look as the steps before that began, the latest first
-    int past_count = 0;
-  };
-  LookTrack g_track;
-  int g_clean_steps = 0;
-  std::atomic<bool> g_steered{true};
-  constexpr int kStoryFreeTurns = 30;
-  int g_story_free_turns = 0;
-  // How much of the predicted turn the view gets (0..1), eased over
-  // kPredictEase seconds when the prediction goes off or on (PredictedTurn).
-  constexpr double kPredictEase = 0.15;
-  double g_predict_blend = 0.0;
-  clock::time_point g_predict_blend_at;
-
   bool CameraRotation(const uint8_t *base, uint32_t controller, float out[2])
   {
     uint32_t camera = ao2::guest::LoadU32(base, controller + kPlayerCamera);
@@ -554,127 +509,6 @@ namespace
     out[0] = LoadF32(base, camera + kCameraRotation);
     out[1] = LoadF32(base, camera + kCameraRotation + 4);
     return true;
-  }
-
-  // The local player's step begins (before the mouse's turn); after
-  // LearnPitchLimits, whose limits it uses. `game_steers`: known to be the
-  // game's (a sprint, which leaves the look alone while the mouse rests and
-  // cuts its turns when it moves again).
-  void NoteLookStart(const uint8_t *base, uint32_t controller, uint32_t holder, bool game_steers)
-  {
-    uint32_t step = ao2::decouple::WorldStep();
-    if (g_track.has && g_track.controller == controller && g_track.step == step)
-    {
-      return; // called again within the step
-    }
-    float start[2] = {LoadF32(base, holder + kLookRotation), LoadF32(base, holder + kLookRotation + 4)};
-    float camera[2] = {};
-    bool has_camera = CameraRotation(base, controller, camera);
-    bool clean = false;
-    bool turned = false; // the mouse turned the look on the last step
-    const char *why = "no track";
-    auto off = [](float a, float b) { return std::remainder(a - b, 65536.0f); };
-    bool follows = has_camera && g_track.has && g_track.controller == controller && g_track.step + 1 == step;
-    if (!follows)
-    {
-      g_track.past_count = 0;
-    }
-    if (follows)
-    {
-      why = nullptr;
-      turned = std::fabs(off(g_track.end[1], g_track.start[1])) > 1.0f;
-      float pitch = std::remainder(start[0], 65536.0f);
-      bool pitch_free = pitch > g_pitch_bottom + 2.0f && pitch < g_pitch_top - 2.0f;
-      clean = true;
-      for (int i = 0; i < 2 && clean; i++)
-      {
-        // The game threw the mouse's turn of the last step away: the look is
-        // back where that step began. Moves of the look added to the turn
-        // (recoil, the aim settling) leave it in place and are fine: the
-        // drawn view still gets the mouse's turn on top of them.
-        float mouse_turn = off(g_track.end[i], g_track.start[i]);
-        float look_turn = off(start[i], g_track.start[i]);
-        if ((i == 1 || pitch_free) && std::fabs(mouse_turn) > kUndoneTurn &&
-            std::fabs(look_turn) <= 0.5f * std::fabs(mouse_turn))
-        {
-          clean = false;
-          why = i ? "yaw undone" : "pitch undone";
-        }
-      }
-      for (int i = 0; i < 2 && clean; i++)
-      {
-        // The camera looks where the look is, or still where it was up to
-        // kCameraLagSteps steps ago (it eases after the look), or between.
-        float lo = 0.0f, hi = 0.0f;
-        int count = std::min(g_track.past_count + 1, kCameraLagSteps);
-        for (int k = 0; k < count; k++)
-        {
-          float was = off(k == 0 ? g_track.start[i] : g_track.past[k - 1][i], start[i]);
-          lo = std::min(lo, was);
-          hi = std::max(hi, was);
-        }
-        float camera_off = off(camera[i], start[i]);
-        float tolerance = kCameraTolerance + 0.1f * (hi - lo);
-        clean = camera_off >= lo - tolerance && camera_off <= hi + tolerance;
-        if (!clean)
-        {
-          why = i ? "yaw camera" : "pitch camera";
-        }
-      }
-    }
-    // A matinee of the level's story sequence plays (cutscene_skip.cpp): a
-    // cutscene, whose camera may take the mouse's turn for a step before the
-    // checks above see it. Some such matinees play in the background of a
-    // level though: one under which the mouse turned look and camera alike
-    // for kStoryFreeTurns steps is not taken for a cutscene.
-    if (!ao2::skip::StoryMatineePlaying())
-    {
-      g_story_free_turns = 0;
-    }
-    else if (g_story_free_turns < kStoryFreeTurns)
-    {
-      g_story_free_turns = clean && turned ? g_story_free_turns + 1 : g_story_free_turns;
-      game_steers = game_steers || g_story_free_turns < kStoryFreeTurns;
-    }
-    g_clean_steps = clean && !game_steers ? std::min(g_clean_steps + 1, kCleanSteps) : 0;
-    bool was_steered = g_steered.load(std::memory_order_relaxed);
-    g_steered.store(g_clean_steps < kCleanSteps, std::memory_order_relaxed);
-    if (REXCVAR_GET(ao2_mouse_debug) && DebugLog() && (!clean || was_steered != (g_clean_steps < kCleanSteps)))
-    {
-      std::fprintf(DebugLog(), "look step %u %s%s%s look %.1f %.1f cam %.1f %.1f last %.1f %.1f -> %.1f %.1f%s\n", step,
-                   clean ? "clean" : "not clean: ", clean ? "" : (why ? why : "?"), game_steers ? " (game steers)" : "",
-                   start[0], start[1], camera[0], camera[1], g_track.start[0], g_track.start[1], g_track.end[0],
-                   g_track.end[1], g_clean_steps < kCleanSteps ? " steered" : "");
-      std::fflush(DebugLog());
-    }
-    if (follows)
-    {
-      for (int k = kCameraLagSteps - 1; k > 0; k--)
-      {
-        g_track.past[k][0] = g_track.past[k - 1][0];
-        g_track.past[k][1] = g_track.past[k - 1][1];
-      }
-      g_track.past[0][0] = g_track.start[0];
-      g_track.past[0][1] = g_track.start[1];
-      g_track.past_count = std::min(g_track.past_count + 1, kCameraLagSteps);
-    }
-    g_track.controller = controller;
-    g_track.step = step;
-    g_track.has = has_camera;
-    for (int i = 0; i < 2; i++)
-    {
-      g_track.start[i] = g_track.end[i] = start[i];
-    }
-  }
-
-  // ... and its UpdateLookingAction is over.
-  void NoteLookEnd(const uint8_t *base, uint32_t controller, uint32_t holder)
-  {
-    if (g_track.controller == controller)
-    {
-      g_track.end[0] = LoadF32(base, holder + kLookRotation);
-      g_track.end[1] = LoadF32(base, holder + kLookRotation + 4);
-    }
   }
 
   // Rotation units per mouse count at the camera's field of view.
@@ -996,7 +830,6 @@ namespace ao2::mouse
     pitch = yaw = 0.0f;
     if (!REXCVAR_GET(ao2_mouse_aim) || !REXCVAR_GET(ao2_predict_camera) || !controller || !NativeActive())
     {
-      g_predict_blend = 0.0;
       return false;
     }
     bool lockstep = ao2::coop::InNetworkGame(base);
@@ -1006,47 +839,6 @@ namespace ao2::mouse
     }
     uint32_t holder = ao2::guest::LoadU32(base, controller + kHolder);
     if (!holder || ao2::guest::LoadU32(base, controller + kPawn) != holder)
-    {
-      g_predict_blend = 0.0;
-      return false;
-    }
-    // A cutscene's camera is not the player's: the mouse must not turn it.
-    // The game's cutscenes leave Controller.bCinematicMode clear and keep
-    // the view target (the game's own AO2CameraActor), but the player's
-    // camera looks where the character looks (within a few units) and a
-    // cutscene camera does not: the camera's last view (PlayerCamera's
-    // CameraCache.POV rotation, floats) far from the look rotation turns the
-    // prediction off.
-    uint32_t camera = ao2::guest::LoadU32(base, controller + kPlayerCamera);
-    if (camera < 0x40000000 || camera >= 0x80000000 || (camera & 3))
-    {
-      return false;
-    }
-    constexpr float kMaxCameraOff = 4096.0f; // rotation units (22.5 degrees)
-    for (uint32_t i = 0; i < 2; i++)
-    {
-      float off = std::remainder(LoadF32(base, camera + kCameraRotation + 4 * i) -
-                                     LoadF32(base, holder + kLookRotation + 4 * i),
-                                 65536.0f);
-      if (!(std::fabs(off) <= kMaxCameraOff))
-      {
-        g_predict_blend = 0.0; // a cut: nothing to ease
-        return false;
-      }
-    }
-    // Where the game steers the look (NoteLookStart), and sprinting, where
-    // the game cuts the turn (DashYawTurn) from its first step, the view
-    // gets no turn. Online the turn is the input delay's worth of mouse
-    // movement, so it eases out and back in rather than jumping.
-    bool want = !g_steered.load(std::memory_order_relaxed) && !Dashing(base, controller);
-    {
-      auto now = clock::now();
-      double dt = std::clamp(std::chrono::duration<double>(now - g_predict_blend_at).count(), 0.0, 0.1);
-      g_predict_blend_at = now;
-      double step_by = dt / kPredictEase;
-      g_predict_blend = want ? std::min(1.0, g_predict_blend + step_by) : std::max(0.0, g_predict_blend - step_by);
-    }
-    if (g_predict_blend <= 0.0)
     {
       return false;
     }
@@ -1086,9 +878,8 @@ namespace ao2::mouse
       ahead_yaw += (1.0 - alpha) * g_applied_yaw;
       ahead_pitch += (1.0 - alpha) * g_applied_pitch;
     }
-    double weight = g_predict_blend * g_predict_blend * (3.0 - 2.0 * g_predict_blend);
-    yaw = float(ahead_yaw * weight);
-    pitch = std::clamp(float(ahead_pitch * weight), -kMaxPitchStep, kMaxPitchStep);
+    yaw = float(ahead_yaw);
+    pitch = std::clamp(float(ahead_pitch), -kMaxPitchStep, kMaxPitchStep);
     return yaw != 0.0f || pitch != 0.0f;
   }
 } // namespace ao2::mouse
@@ -1181,7 +972,6 @@ static void UpdateLookingAction(PPCContext &ctx, uint8_t *base)
       g_local_controller.store(controller, std::memory_order_relaxed);
       g_native_seen.store(clock::now().time_since_epoch().count(), std::memory_order_relaxed);
       LearnPitchLimits(base, holder, LoadF32(base, holder + kLookRotation));
-      NoteLookStart(base, controller, holder, Dashing(base, controller));
       NoteApplied(controller, 0.0f, 0.0f);
     }
     auto it = g_pending.find(controller);
@@ -1211,10 +1001,6 @@ static void UpdateLookingAction(PPCContext &ctx, uint8_t *base)
       }
     }
     __imp__sub_82467AC0(ctx, base);
-    if (local)
-    {
-      NoteLookEnd(base, controller, holder);
-    }
     return;
   }
   if (!REXCVAR_GET(ao2_mouse_aim) || !on_foot || !takes)
@@ -1230,7 +1016,6 @@ static void UpdateLookingAction(PPCContext &ctx, uint8_t *base)
   float pitch = LoadF32(base, rotation);
   float yaw = LoadF32(base, rotation + 4);
   LearnPitchLimits(base, holder, pitch);
-  NoteLookStart(base, controller, holder, Dashing(base, controller));
   double units = TurnUnits(base, controller);
   double yaw_step = DashYawTurn(base, controller, holder, dx * units, ctx.f1.f64);
   if (yaw_step != 0.0 || dy != 0.0f)
@@ -1251,18 +1036,16 @@ static void UpdateLookingAction(PPCContext &ctx, uint8_t *base)
   bool log = REXCVAR_GET(ao2_mouse_debug) && (dx != 0.0f || dy != 0.0f);
   double dt = ctx.f1.f64;
   __imp__sub_82467AC0(ctx, base);
-  NoteLookEnd(base, controller, holder);
   if (REXCVAR_GET(ao2_mouse_debug) && DebugLog())
   {
     float camera[2] = {};
     CameraRotation(base, controller, camera);
-    std::fprintf(DebugLog(), "step %u turn %.1f look %.1f %.1f -> %.1f %.1f cam %.1f %.1f pawn %d dash %d story %d ign %u/%u%s\n",
+    std::fprintf(DebugLog(), "step %u turn %.1f look %.1f %.1f -> %.1f %.1f cam %.1f %.1f pawn %d dash %d story %d ign %u/%u\n",
                  ao2::decouple::WorldStep(), dx * TurnUnits(base, controller), pitch, yaw,
                  LoadF32(base, rotation), LoadF32(base, rotation + 4), camera[0], camera[1],
                  int32_t(ao2::guest::LoadU32(base, holder + 256)),
                  Dashing(base, controller) ? 1 : 0, ao2::skip::StoryMatineePlaying() ? 1 : 0,
-                 unsigned(base[controller + 1296]), unsigned(base[controller + 1297]),
-                 g_steered.load(std::memory_order_relaxed) ? " steered" : "");
+                 unsigned(base[controller + 1296]), unsigned(base[controller + 1297]));
   }
   if (log && DebugLog())
   {
