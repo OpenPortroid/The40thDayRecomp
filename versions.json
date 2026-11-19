@@ -12,6 +12,12 @@
       "description": "The regular build (processors with AVX2).",
       "versions": [
         {
+          "version": "1.0.1",
+          "date": "2026-11-19",
+          "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/v1.0.1/ArmyOfTwo40thDay-v1.0.1.zip",
+          "sha256": "fd39063a89473875aeaf5eb11fdc4746888333e8becdc2b82663599be14582d7"
+        },
+        {
           "version": "1.0.0",
           "date": "2026-11-19",
           "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/v1.0.0/ArmyOfTwo40thDay-v1.0.0.zip",
@@ -24,6 +30,12 @@
       "name": "AVX1",
       "description": "The same game for processors without AVX2.",
       "versions": [
+        {
+          "version": "1.0.1",
+          "date": "2026-11-19",
+          "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/v1.0.1/ArmyOfTwo40thDay-v1.0.1-avx1.zip",
+          "sha256": "761c46c9c767fc7be12d39f731909ce8e7f911e95e9405c0deff62768f8a6396"
+        },
         {
           "version": "1.0.0",
           "date": "2026-11-19",
