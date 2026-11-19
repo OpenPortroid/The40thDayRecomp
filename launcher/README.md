@@ -74,12 +74,12 @@ look and code, with this game's executable, files, settings and art.
   applies `assets\default.xexp` as it loads the executable), and the DLC needs it. The install screen has a row for it:
   the package `TU_12K226O_0000008000000.00000000000O2` (or a `default.xexp` taken out of it, checked by SHA-1). Its
   `.xexp` files go to `assets`; without them Play is replaced by the install screen. Another title update is refused.
-- **Updates** (`src\Updates.cs`, `src\Manifest.cs`): by `versions.json` at the repository root, read on start from
-  `raw.githubusercontent.com/OpenPortroid/The40thDayRecomp/main/versions.json` (off the UI thread, 6 s timeout; offline
-  nothing changes). The file names the launcher's version and the game's builds by branch (`main`, `avx1`,
-  `experimental`...), each a list of versions with a `.zip`, its SHA-256 and a date; a branch with `"requires": "avx2"`
-  is not offered on a CPU without AVX2.
-  - **The launcher** is always the version of the file, newer or older: on start it downloads that
+- **Updates** (`src\ReleaseCatalog.cs`, `src\Manifest.cs`, `src\Updates.cs`): the launcher reads GitHub Releases and
+  `versions.json` off the UI thread. Keep the standalone launcher release (`launcher-v<version>`) marked **Latest**.
+  Stable game tags (`v<version>`) supply `ArmyOfTwo40thDay-v<version>.zip` for AVX2 and
+  `ArmyOfTwo40thDay-v<version>-avx1.zip` for AVX. Discovered assets use GitHub's SHA-256 digest.
+  `versions.json` remains available for fallback and other branches such as Experimental.
+  - **The launcher** follows the release marked Latest, with `versions.json` as fallback. When its version differs, it downloads
     `ArmyOfTwo40thDayLauncher.exe` to `update.tmp`, checks the SHA-256, renames itself to `<exe>.old` (removed by the
     next start), puts the new one in place and starts it with `--after-update=<ver>`. A launcher started that way does
     not replace itself again on that start (no restart loop when the file and the build disagree). On a failure:
@@ -89,8 +89,8 @@ look and code, with this game's executable, files, settings and art.
     `ao40recomp.version` next to the game (`branch = ...`, `version = ...`). When it is not the latest of the branch, a
     window offers the update; LATER sets `game_update_muted` and the launcher does not ask again until the game is the
     latest of its branch, while the version at the top right keeps `! v0.1 · Main · new: v0.2` (click: the window).
-    Without `ao40recomp.exe` next to the launcher the window offers to download the game program every start. UPDATE
-    downloads the branch's `.zip`, checks the SHA-256, unpacks it and copies it over the folder: the user's
+    The first start without `ao40recomp.exe` automatically downloads the newest game build for the CPU, then opens the
+    game-file import screen. UPDATE downloads the branch's `.zip`, checks the SHA-256, unpacks it and copies it over the folder: the user's
     `settings\*.toml` and the launcher itself are kept, the disc's game files (`assets`) are not in the archive.
     Settings → Advanced: Game build, Game version (the latest or an older one: going back is the same installation; a
     build chosen older than the latest is not asked about) and INSTALL. A game found elsewhere (`game_path`, the
@@ -99,7 +99,9 @@ look and code, with this game's executable, files, settings and art.
     --version 0.2 --zip <zip> --url <asset url>` (it first writes `ao40recomp.version` into the archive, so upload the
     archive after running it) and, for a new launcher, `release_json.py launcher --version <Updates.Version> --exe
     bin\ArmyOfTwo40thDayLauncher.exe --url <asset url>`; commit and push `versions.json`. `Updates.Version` must be
-    the version written for the launcher. The repository must be public for launchers to read the file and assets.
+    the version written for the launcher. Publish launcher updates separately and mark them **Latest**. Publish game releases
+    without changing Latest. For a private repository, launch with `AO40_GITHUB_TOKEN` set to a GitHub token with access
+    to the repository and read permission for Contents. The launcher reads it from the process environment.
   - Debug: `--manifest=<file or url>` (download URLs may be `file:///`), `--pretend-version=<ver>`,
     `--pretend-no-avx2`, `--check-update=<out>` (what the launcher would do), `--update-game=<log> [--branch=]
     [--version=]` (install without the window), `--update-ui=downloading|installing|failed[:<0..1>]` with `--snapshot`.

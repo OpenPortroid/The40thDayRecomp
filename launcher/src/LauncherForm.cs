@@ -163,6 +163,7 @@ namespace AO40Launcher
         Manifest.Data manifest;     // versions.json; null until known (or offline)
         Manifest.GameBuild gameNew; // the newer build of the game's branch; null when it is the latest (or unknown)
         Manifest.GameBuild gameTarget; // what the update window installs
+        bool checkingUpdates;
         bool updLauncher;           // the update window replaces the launcher (not the game)
         bool updatePrompt;          // the update window is open
         int promptSel;              // in it: 0 = download, 1 = later
@@ -255,9 +256,11 @@ namespace AO40Launcher
             CheckNotes();
         }
 
-        // Reads versions.json off the UI thread (a local file, --manifest, at once).
+        // Reads the release catalog off the UI thread (a local --manifest fixture is read at once).
         void CheckForUpdate()
         {
+            if (checkingUpdates) return;
+            checkingUpdates = true;
             if (Manifest.Source != null && Manifest.Source.IndexOf("://", StringComparison.Ordinal) < 0)
             {
                 OnManifest(Manifest.Fetch());
@@ -275,9 +278,18 @@ namespace AO40Launcher
         // The launcher first: another version than versions.json's is replaced at once (no question). Then the game.
         void OnManifest(Manifest.Data m)
         {
-            if (IsDisposed || Disposing || m == null)
+            checkingUpdates = false;
+            if (IsDisposed || Disposing)
             {
-                return; // offline: everything as it is
+                return;
+            }
+            if (m == null)
+            {
+                if (gameExe == null && !NoAutoUpdate)
+                {
+                    ShowToast(L.T("Could not load GitHub releases. Check your connection and repository access."), true);
+                }
+                return;
             }
             manifest = m;
             if (Updates.LauncherMismatch(m))
@@ -313,11 +325,12 @@ namespace AO40Launcher
                 return;
             }
             Updates.Installed inst = Updates.InstalledGame();
-            Manifest.Branch br = GameBranch();
-            if (br == null && manifest.Branches.Count > 0)
+            Manifest.Branch br = gameExe == null ? null : GameBranch();
+            if (br == null || !br.Runs)
             {
-                // The first start (or a branch that is gone): the installed build's branch, else by the CPU.
-                br = (inst != null ? manifest.Find(inst.Branch) : null) ?? manifest.DefaultBranch();
+                // An existing installation keeps its branch if the CPU supports it. A fresh install follows the CPU.
+                br = gameExe != null && inst != null ? manifest.Find(inst.Branch) : null;
+                if (br == null || !br.Runs) br = manifest.DefaultBranch();
                 if (br != null)
                 {
                     S["game_branch"] = br.Id;
@@ -328,6 +341,10 @@ namespace AO40Launcher
             Manifest.GameBuild top = br == null ? null : br.Latest;
             if (top == null)
             {
+                if (ask && gameExe == null && !NoAutoUpdate)
+                {
+                    ShowToast(L.T("No compatible game build was found in GitHub releases."), true);
+                }
                 return;
             }
             bool current = gameExe != null && inst != null && string.Equals(inst.Branch, br.Id, StringComparison.OrdinalIgnoreCase) &&
@@ -342,10 +359,10 @@ namespace AO40Launcher
                 return;
             }
             gameNew = top;
-            // Without the game program there is nothing to start: asked every time.
             if (ask && (gameExe == null || !S.Bool("game_update_muted")))
             {
                 OpenGamePrompt(top);
+                if (gameExe == null && !NoAutoUpdate) StartUpdate();
             }
             Invalidate();
         }
@@ -875,9 +892,11 @@ namespace AO40Launcher
             S.Save();
             updatePrompt = false;
             updState = UpdState.Ask;
+            bool firstInstall = gameExe == null;
             gameExe = Game.Find(S);
             Game.ImportGameSettings(S, gameExe);
-            InitInstall();
+            RefreshInstalled();
+            if (firstInstall && gameExe != null && !Installed) SetScreen(UiScreen.Install);
             RefreshStats();
             CheckGame(false);
             ShowToast(L.F("Game updated to {0}", "v" + gameTarget.Version), false);
@@ -2018,8 +2037,17 @@ namespace AO40Launcher
             if (gameExe == null || !File.Exists(gameExe))
             {
                 gameExe = Game.Find(S);
-                if (gameExe == null && !BrowseGame())
+                if (gameExe == null)
                 {
+                    if (gameNew != null)
+                    {
+                        OpenGamePrompt(gameNew);
+                        StartUpdate();
+                    }
+                    else
+                    {
+                        CheckForUpdate();
+                    }
                     return;
                 }
             }
@@ -2810,7 +2838,7 @@ namespace AO40Launcher
 
         void DrawMain(Graphics g)
         {
-            bool install = gameExe != null && !Installed;
+            bool install = !Installed;
 
             // Bottom left, with the lit item on the red slanted bar.
             const float mx = 46;

@@ -14,7 +14,7 @@ namespace AO40Launcher
     static class Updates
     {
         // This launcher's version: the one versions.json names once it is released.
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         // The version compared with versions.json: Version, or --pretend-version=<ver> (debug: test an update).
         public static string Current = Version;
         public const string Repo = "OpenPortroid/The40thDayRecomp";
@@ -79,11 +79,9 @@ namespace AO40Launcher
             try
             {
                 ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-                var req = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + Repo + "/releases/tags/v" + version.TrimStart('v', 'V'));
-                req.UserAgent = "ArmyOfTwo40thDayLauncher/" + Current;
-                req.Accept = "application/vnd.github+json";
-                req.Timeout = 6000;
-                req.ReadWriteTimeout = 6000;
+                var req = ReleaseCatalog.CreateRequest("https://api.github.com/repos/" + Repo + "/releases/tags/v" +
+                    Uri.EscapeDataString(version.TrimStart('v', 'V')), "application/vnd.github+json", 6000);
+                req.AllowAutoRedirect = false;
                 string json;
                 using (var resp = (HttpWebResponse)req.GetResponse())
                 using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
@@ -187,7 +185,7 @@ namespace AO40Launcher
                 http.ReadWriteTimeout = 30000;
             }
             req.Timeout = 15000;
-            using (WebResponse resp = req.GetResponse())
+            using (WebResponse resp = ReleaseCatalog.IsAssetUrl(url) ? ReleaseCatalog.Download(url) : req.GetResponse())
             using (Stream src = resp.GetResponseStream())
             using (var dst = new FileStream(file, FileMode.Create, FileAccess.Write))
             using (var sha = SHA256.Create())

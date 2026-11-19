@@ -64,6 +64,18 @@ namespace AO40Launcher
             a("PLAY", "ИГРАТЬ", "JOUER", "SPIELEN", "JUGAR", "GIOCA");
             a("INSTALL", "УСТАНОВИТЬ", "INSTALLER", "INSTALLIEREN", "INSTALAR", "INSTALLA");
             a("LOOKING FOR A HOST…", "ПОИСК ХОСТА…", "RECHERCHE D'UN HÔTE…", "SUCHE HOST…", "BUSCANDO ANFITRIÓN…", "RICERCA HOST…");
+            a("Could not load GitHub releases. Check your connection and repository access.",
+              "Не удалось загрузить релизы GitHub. Проверьте подключение и доступ к репозиторию.",
+              "Impossible de charger les versions GitHub. Vérifiez votre connexion et l’accès au dépôt.",
+              "GitHub-Releases konnten nicht geladen werden. Prüfe die Verbindung und den Repository-Zugriff.",
+              "No se pudieron cargar las versiones de GitHub. Comprueba la conexión y el acceso al repositorio.",
+              "Impossibile caricare le versioni di GitHub. Controlla la connessione e l’accesso al repository.");
+            a("No compatible game build was found in GitHub releases.",
+              "В релизах GitHub нет подходящей сборки игры.",
+              "Aucune version compatible du jeu n’a été trouvée sur GitHub.",
+              "In den GitHub-Releases wurde keine kompatible Spielversion gefunden.",
+              "No se encontró una versión compatible del juego en GitHub.",
+              "Nessuna versione compatibile del gioco è stata trovata su GitHub.");
             a("Game not found — click to locate ao40recomp.exe",
               "Игра не найдена — нажмите, чтобы указать ao40recomp.exe",
               "Jeu introuvable — cliquez pour indiquer ao40recomp.exe",

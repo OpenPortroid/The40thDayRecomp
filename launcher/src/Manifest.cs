@@ -55,7 +55,7 @@ namespace AO40Launcher
             // This CPU runs the branch's builds.
             public bool Runs
             {
-                get { return !NeedsAvx2 || Cpu.HasAvx2(); }
+                get { return NeedsAvx2 ? Cpu.HasAvx2() : !string.Equals(Id, "avx1", StringComparison.OrdinalIgnoreCase) || Cpu.HasAvx(); }
             }
 
             public GameBuild Find(string version)
@@ -78,6 +78,9 @@ namespace AO40Launcher
             // AVX2, avx1 without), else the first that runs at all.
             public Branch DefaultBranch()
             {
+                Branch main = Find("main"), avx1 = Find("avx1");
+                if (main != null && main.Runs && main.Latest != null) return main;
+                if (avx1 != null && avx1.Runs && avx1.Latest != null) return avx1;
                 return Branches.Find(b => b.Runs && b.Latest != null) ?? Branches.Find(b => b.Runs);
             }
         }
@@ -85,11 +88,43 @@ namespace AO40Launcher
         // The file, or null when it could not be fetched or read. Blocks: call off the UI thread.
         public static Data Fetch()
         {
+            Error = null;
+            var manifest = FetchManifest();
+            if (Source != null)
+            {
+                return manifest;
+            }
+            var data = manifest ?? new Data();
+            try
+            {
+                ReleaseCatalog.AddTo(data);
+                Error = null;
+                return data;
+            }
+            catch (Exception ex)
+            {
+                Error = ex.Message;
+                return manifest;
+            }
+        }
+
+        static Data FetchManifest()
+        {
             try
             {
                 string src = Source ?? DefaultUrl;
                 string json;
-                if (src.IndexOf("://", StringComparison.Ordinal) < 0)
+                if (Source == null && ReleaseCatalog.HasToken)
+                {
+                    var request = ReleaseCatalog.CreateRequest(ReleaseCatalog.ManifestUrl, "application/vnd.github.raw+json", 6000);
+                    request.AllowAutoRedirect = false;
+                    using (var response = request.GetResponse())
+                    using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                    {
+                        json = reader.ReadToEnd();
+                    }
+                }
+                else if (src.IndexOf("://", StringComparison.Ordinal) < 0)
                 {
                     json = File.ReadAllText(src, Encoding.UTF8);
                 }
@@ -178,7 +213,7 @@ namespace AO40Launcher
         }
 
         // Newest first by number; a list with a version that is not a number keeps the file's order (newest first).
-        static void SortNewestFirst(List<GameBuild> list)
+        internal static void SortNewestFirst(List<GameBuild> list)
         {
             bool numeric = list.TrueForAll(v => Updates.Parse(v.Version) != null);
             if (numeric)
@@ -204,7 +239,7 @@ namespace AO40Launcher
             return o.TryGetValue(key, out v) ? v as IDictionary<string, object> : null;
         }
 
-        static IEnumerable<IDictionary<string, object>> Arr(IDictionary<string, object> o, string key)
+        internal static IEnumerable<IDictionary<string, object>> Arr(IDictionary<string, object> o, string key)
         {
             object v;
             var list = o.TryGetValue(key, out v) ? v as IEnumerable : null;
@@ -222,7 +257,7 @@ namespace AO40Launcher
             }
         }
 
-        static string Str(IDictionary<string, object> o, string key)
+        internal static string Str(IDictionary<string, object> o, string key)
         {
             object v;
             return o.TryGetValue(key, out v) && v != null ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture).Trim() : "";
@@ -236,11 +271,19 @@ namespace AO40Launcher
         static extern bool IsProcessorFeaturePresent(int feature);
 
         const int PF_SSE4_2_INSTRUCTIONS_AVAILABLE = 38;
+        const int PF_AVX_INSTRUCTIONS_AVAILABLE = 39;
         const int PF_AVX2_INSTRUCTIONS_AVAILABLE = 40;
 
         // Debug: --pretend-no-avx2.
         public static bool PretendNoAvx2;
         static bool? avx2;
+        static bool? avx;
+
+        public static bool HasAvx()
+        {
+            if (avx == null) avx = IsProcessorFeaturePresent(PF_AVX_INSTRUCTIONS_AVAILABLE);
+            return avx.Value;
+        }
 
         // AVX2 usable (CPU and OS). Every such CPU also has the rest of x86-64-v3 (BMI2, MOVBE, FMA...).
         public static bool HasAvx2()
@@ -274,7 +317,7 @@ namespace AO40Launcher
             catch
             {
             }
-            // Windows can't tell: the build without AVX2, which runs everywhere.
+            // Windows could not confirm usable AVX2.
             return false;
         }
     }
