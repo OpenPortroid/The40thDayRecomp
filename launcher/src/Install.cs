@@ -25,6 +25,7 @@ namespace AO40Launcher
         public string Kind;      // game, tu, dlc
         public bool Folder;
         public bool Iso;         // a disc image, read by the launcher itself (Xdvdfs)
+        public bool BuiltInTitleUpdate;
         public uint Title;
         public string Name = "";
         public long Bytes;
@@ -59,6 +60,8 @@ namespace AO40Launcher
         const string XexpSha1 = "4de5c80bdfe2b546d7005e1ae206858268c9045b";
         const string XexpName = "default.xexp";
         const string SkipDir = "$SystemUpdate";
+        const int Tu3PackageSize = 3985408;
+        const string Tu3PackageSha256 = "f8dd588f120c27c524d961cb9a93ce18dc923b04da88c91ffe254aefc68bdfc0";
 
         public static string Size(long bytes)
         {
@@ -159,6 +162,54 @@ namespace AO40Launcher
             catch
             {
                 return false;
+            }
+        }
+
+        // This exact retail TU3 is a read-only STFS package with two contiguous patch files.
+        // Verify the entire package before relying on its layout. Other containers use the external reader.
+        static byte[] ReadTu3Package(string path)
+        {
+            try
+            {
+                using (var stream = File.OpenRead(path))
+                {
+                    if (stream.Length != Tu3PackageSize) return null;
+                    using (var reader = new BinaryReader(stream))
+                    using (var sha = SHA256.Create())
+                    {
+                        byte[] package = reader.ReadBytes(Tu3PackageSize);
+                        string digest = string.Concat(sha.ComputeHash(package).Select(b => b.ToString("x2")));
+                        return digest == Tu3PackageSha256 ? package : null;
+                    }
+                }
+            }
+            catch (IOException ex)
+            {
+                throw new InstallException(ex.Message);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new InstallException(ex.Message);
+            }
+        }
+
+        static void WriteTu3Patch(byte[] package, string path, int block, int length, Func<bool> cancelled)
+        {
+            const int blockSize = 0x1000;
+            const int headerSize = 0xB000;
+            const int blocksPerHashTable = 170;
+            using (var output = File.Create(path))
+            {
+                while (length > 0)
+                {
+                    if (cancelled != null && cancelled()) throw new OperationCanceledException();
+                    // One level-0 hash block per group and one level-1 block once the first group is passed.
+                    int hashBlocks = block / blocksPerHashTable + 1 + (block >= blocksPerHashTable ? 1 : 0);
+                    int count = Math.Min(length, blockSize);
+                    output.Write(package, headerSize + (block + hashBlocks) * blockSize, count);
+                    length -= count;
+                    block++;
+                }
             }
         }
 
@@ -335,6 +386,14 @@ namespace AO40Launcher
                     throw new InstallException(WrongUpdate(name));
                 }
                 return new InstallSource { Path = path, Kind = "tu", Name = "Title Update 3", Bytes = new FileInfo(path).Length };
+            }
+            if (File.Exists(path) && ReadTu3Package(path) != null)
+            {
+                return new InstallSource
+                {
+                    Path = path, Kind = "tu", Name = "Title Update 3", Title = TitleId,
+                    Bytes = Tu3PackageSize, BuiltInTitleUpdate = true,
+                };
             }
 
             using (Xdvdfs iso = Xdvdfs.TryOpen(path))
@@ -579,6 +638,12 @@ namespace AO40Launcher
             Action<string, double> report, Func<bool> cancelled)
         {
             string assets = AssetsDir(gameDir);
+            if (game != null && game.Folder &&
+                string.Equals(Path.GetFullPath(game.Path).TrimEnd('\\', '/'), Path.GetFullPath(assets).TrimEnd('\\', '/'),
+                    StringComparison.OrdinalIgnoreCase) && GameInstalled(gameDir))
+            {
+                game = null;
+            }
             string temp = assets + ".tmp";
             long total = (game != null ? game.Bytes : 0) + (update != null ? update.Bytes : 0) + dlc.Sum(d => d.Bytes);
             long before = 0;
@@ -623,6 +688,14 @@ namespace AO40Launcher
                         if (update.Path.EndsWith(".xexp", StringComparison.OrdinalIgnoreCase))
                         {
                             File.Copy(update.Path, Path.Combine(utemp, XexpName));
+                        }
+                        else if (update.BuiltInTitleUpdate)
+                        {
+                            byte[] package = ReadTu3Package(update.Path);
+                            if (package == null) throw new InstallException(WrongUpdate(Path.GetFileName(update.Path)));
+                            report("Title Update 3", total > 0 ? before / (double)total : 0);
+                            WriteTu3Patch(package, Path.Combine(utemp, XexpName), 371, 2392064, cancelled);
+                            WriteTu3Patch(package, Path.Combine(utemp, "AO3MPGame-XeReleaseLTCG.xexp"), 1, 1513472, cancelled);
                         }
                         else
                         {

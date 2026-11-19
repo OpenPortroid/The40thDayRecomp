@@ -72,8 +72,8 @@ look and code, with this game's executable, files, settings and art.
   installs without the window.
   **Title Update 3 is required**: the build is recompiled from the disc's `default.xex` patched by TU3 (the runtime
   applies `assets\default.xexp` as it loads the executable), and the DLC needs it. The install screen has a row for it:
-  the package `TU_12K226O_0000008000000.00000000000O2` (or a `default.xexp` taken out of it, checked by SHA-1). Its
-  `.xexp` files go to `assets`; without them Play is replaced by the install screen. Another title update is refused.
+  the retail package `TU_12K226O_0000008000000.00000000000O2` (SHA-256 checked) or its extracted `default.xexp`
+  (SHA-1 checked). The launcher reads both directly. The patches go to `assets`. Another title update is refused.
 - **Updates** (`src\ReleaseCatalog.cs`, `src\Manifest.cs`, `src\Updates.cs`): the launcher reads GitHub Releases and
   `versions.json` off the UI thread. Keep the standalone launcher release (`launcher-v<version>`) marked **Latest**.
   Stable game tags (`v<version>`) supply `ArmyOfTwo40thDay-v<version>.zip` for AVX2 and
