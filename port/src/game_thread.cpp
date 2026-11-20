@@ -11,6 +11,7 @@
 #include "cheats.h"
 #include "cinematic_masks.h"
 #include "console_cmd.h"
+#include "coop.h"
 #include "cutscene_skip.h"
 #include "debug_menu.h"
 #include "menu_mouse.h"
@@ -19,6 +20,7 @@
 extern "C" REX_FUNC(__imp__sub_8276EB90);
 extern "C" REX_FUNC(sub_8276EB90)
 {
+  ao2::coop::UpdateNetworkStats(base);
   ao2::aspect::Tick(ctx, base);
   ao2::menumouse::GameThreadTick();
   ao2::skip::GameThreadTick(ctx, base);

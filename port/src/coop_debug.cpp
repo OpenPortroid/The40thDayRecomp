@@ -6,6 +6,7 @@
 // retail game installs no output device, so the text is formatted and dropped.
 // --ao2_coop_debug=true writes it to coop_debug.log in the working directory.
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cstdarg>
 #include <cstring>
@@ -16,6 +17,7 @@
 #include <windows.h>
 
 #include "log_files.h"
+#include "coop.h"
 
 #include <rex/cvar.h>
 #include <rex/ppc.h>
@@ -25,6 +27,8 @@ REXCVAR_DEFINE_BOOL(ao2_coop_debug, false, "Debug", "Log the online co-op lobby 
 namespace
 {
   std::mutex g_log_mutex;
+  std::atomic<bool> g_network_stats_active{false};
+  std::atomic<uint32_t> g_desync_count{0};
 
   void Log(const char *fmt, ...)
   {
@@ -303,12 +307,37 @@ extern "C" REX_FUNC(sub_824F6990)
 extern "C" REX_FUNC(__imp__sub_82C91BC8);
 extern "C" REX_FUNC(sub_82C91BC8)
 {
-  static uint32_t count = 0;
-  if (++count <= 20 || count % 1000 == 0)
+  ao2::coop::UpdateNetworkStats(base);
+  if (ao2::coop::NetworkStatsActive())
   {
-    Log("DESYNC #%u: checksum %d differs on frame %d", count, ctx.r4.s32, ctx.r5.s32);
+    const uint32_t count = ++g_desync_count;
+    if (count <= 20 || count % 1000 == 0)
+      Log("DESYNC #%u: checksum %d differs on frame %d", count, ctx.r4.s32, ctx.r5.s32);
   }
   __imp__sub_82C91BC8(ctx, base);
+}
+
+namespace ao2::coop
+{
+  void UpdateNetworkStats(const uint8_t *base)
+  {
+    const bool active = InNetworkGame(base);
+    if (active != g_network_stats_active.load())
+    {
+      g_desync_count = 0;
+      g_network_stats_active = active;
+    }
+  }
+
+  bool NetworkStatsActive()
+  {
+    return g_network_stats_active.load();
+  }
+
+  uint32_t DesyncCount()
+  {
+    return g_desync_count.load();
+  }
 }
 
 // The lockstep's barrier (sub_82C99FA0, r3 = the barrier object [0x837BD7D4]):

@@ -64,6 +64,9 @@ namespace ao2::invite
   // A player in this network game who does not host it has `s` in effect.
   bool PartnerHasInEffect(const SimSettings &s);
 
+  // Round trip to the active partner, in milliseconds. -1 while unavailable.
+  int PartnerPingMs();
+
   // Any thread: there is an invite to answer / accept the newest one.
   bool HasPendingInvite();
   void AcceptPendingInvite();

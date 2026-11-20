@@ -47,8 +47,10 @@
 #include <rex/ui/window_listener.h>
 #include <rex/ui/windowed_app_context.h>
 
+#include "coop.h"
 #include "coop_invite.h"
 #include "debug_menu.h"
+#include "game_language.h"
 #include "gpu/native/overlay.h"
 #include "perf_overlay.h"
 #include "subtitles.h"
@@ -142,6 +144,33 @@ namespace
     }
   }
 
+  void DrawNetworkStats()
+  {
+    if (!ao2::coop::NetworkStatsActive())
+      return;
+
+    const bool russian = ao2::lang::Russian();
+    const float right = ImGui::GetIO().DisplaySize.x - 8.0f;
+    ImGui::SetNextWindowPos(ImVec2(right, 8.0f), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##coop_network_stats", nullptr, flags))
+    {
+      const int ping = ao2::invite::PartnerPingMs();
+      const char *label = russian ? "Пинг" : "Ping";
+      if (ping >= 0)
+        ImGui::Text("%s  %d %s", label, ping, russian ? "мс" : "ms");
+      else
+        ImGui::Text("%s  —", label);
+      const uint32_t desyncs = ao2::coop::DesyncCount();
+      const ImVec4 color = desyncs ? ImVec4(1.0f, 0.65f, 0.44f, 1.0f) : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+      ImGui::TextColored(color, "%s  %u", russian ? "Рассинхроны" : "Desyncs", desyncs);
+    }
+    ImGui::End();
+  }
+
   class PerfDialog final : public rex::ui::ImGuiDialog
   {
   public:
@@ -154,6 +183,7 @@ namespace
       {
         ao2::perf::Draw();
       }
+      DrawNetworkStats();
       ao2::subs::Draw();
       DrawNotice();
     }
@@ -215,7 +245,7 @@ namespace
   void SyncPerfDialog()
   {
     bool on = ao2::perf::GetMode() != ao2::perf::kOff || g_notice_on.load(std::memory_order_relaxed) ||
-              ao2::subs::Active();
+              ao2::subs::Active() || ao2::coop::NetworkStatsActive();
     if (on && !g_dialog)
     {
       g_dialog = std::make_unique<PerfDialog>(g_drawer.get());
@@ -254,7 +284,8 @@ namespace
   void RequestFrame()
   {
     bool wanted = g_frames_wanted.load(std::memory_order_relaxed) || ao2::perf::GetMode() != ao2::perf::kOff ||
-                  g_notice_on.load(std::memory_order_relaxed) || ao2::subs::Active();
+                  g_notice_on.load(std::memory_order_relaxed) || ao2::subs::Active() ||
+                  ao2::coop::NetworkStatsActive();
     if (!wanted || g_frame_queued.exchange(true))
     {
       return;

@@ -46,6 +46,11 @@ namespace ao2::coop
     return SessionPlayers(base) >= 2;
   }
 
+  // Updated on the game thread, read by the network overlay.
+  void UpdateNetworkStats(const uint8_t *base);
+  bool NetworkStatsActive();
+  uint32_t DesyncCount();
+
   // A player's frame record was replayed (sub_82C6FF88): its lockstep frame
   // (record +52, -1 = empty) and frame time (+56, whole milliseconds), the
   // step's length (frame_time.cpp). Game thread.

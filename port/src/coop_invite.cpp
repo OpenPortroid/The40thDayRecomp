@@ -481,6 +481,10 @@ namespace
     ReceivedInvite accepted; // what XInviteGetAcceptedInfo answers
     Clock::time_point next_beacon;
     Clock::time_point next_sim_presence;
+    Address ping_peer;
+    uint64_t ping_id = 0;
+    Clock::time_point ping_sent, ping_received;
+    int ping_ms = -1;
     bool window_open = false;
     // The game this player hosts on a lobby server in another process
     // (GAMEQ / GAME), when its own process runs none.
@@ -1293,6 +1297,27 @@ namespace
       ao2::coop::ResyncPacket(type, uint32_t(std::strtoul(Get(f, "frame").c_str(), nullptr, 10)), Get(f, "a"),
                               Get(f, "b"));
     }
+    else if (type == "PING")
+    {
+      const std::string id = Get(f, "id");
+      if (InNetworkGameNow() && !id.empty() && id.size() <= 20 &&
+          std::all_of(id.begin(), id.end(), [](char c) { return c >= '0' && c <= '9'; }))
+      {
+        SendTo(from, Build("PONG", {{"id", id}, {"iid", InstanceId()}}));
+      }
+    }
+    else if (type == "PONG")
+    {
+      std::lock_guard lock(st.mutex);
+      if (from == st.ping_peer && st.ping_sent != Clock::time_point{} &&
+          Get(f, "id") == std::to_string(st.ping_id))
+      {
+        const auto now = Clock::now();
+        st.ping_ms = int(std::chrono::round<std::chrono::milliseconds>(now - st.ping_sent).count());
+        st.ping_received = now;
+        st.ping_sent = {};
+      }
+    }
     else if (type == "ACK" || type == "ANSWER")
     {
       uint32_t id = uint32_t(std::strtoul(Get(f, "id").c_str(), nullptr, 10));
@@ -1427,6 +1452,51 @@ namespace
         }
       }
       RecordPartner(now);
+      if (sim_presence)
+      {
+        Address target;
+        uint64_t id = 0;
+        const bool in_game = InNetworkGameNow();
+        const bool openportroid = ao2::ea::TunnelActive();
+        {
+          std::lock_guard lock(st.mutex);
+          if (in_game)
+          {
+            std::string partner = st.have_accepted ? st.accepted.name : "";
+            for (auto i = st.sent.rbegin(); partner.empty() && i != st.sent.rend(); ++i)
+            {
+              if (i->state == SentState::kAccepted)
+                partner = i->name;
+            }
+            std::string found;
+            for (const auto &[address, peer] : st.peers)
+            {
+              if (peer.state != "game" || now - peer.seen > std::chrono::seconds(6) ||
+                  (!partner.empty() && peer.name != partner))
+                continue;
+              if (!found.empty() && found != peer.name)
+              {
+                target = {};
+                break;
+              }
+              found = peer.name;
+              if (!target.ip || (openportroid && ao2::opnet::IsVirtual(address.ip)) ||
+                  (!openportroid && ao2::steam::IsVirtual(address.ip)))
+                target = address;
+            }
+          }
+          if (!(target == st.ping_peer))
+          {
+            st.ping_peer = target;
+            st.ping_received = {};
+          }
+          st.ping_sent = target.ip ? Clock::now() : Clock::time_point{};
+          if (target.ip)
+            id = ++st.ping_id;
+        }
+        if (target.ip)
+          SendTo(target, Build("PING", {{"id", std::to_string(id)}, {"iid", InstanceId()}}));
+      }
       if (beacon)
       {
         Beacon();
@@ -3252,6 +3322,13 @@ namespace ao2::invite
     std::lock_guard lock(state().mutex);
     g_sim_own = own;
     g_sim_effective = effective;
+  }
+
+  int PartnerPingMs()
+  {
+    auto &st = state();
+    std::lock_guard lock(st.mutex);
+    return st.ping_peer.ip && Clock::now() - st.ping_received < std::chrono::seconds(3) ? st.ping_ms : -1;
   }
 
   bool HostingGame()
