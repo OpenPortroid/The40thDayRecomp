@@ -107,6 +107,38 @@ namespace
   // wrong limit.
   constexpr float kMaxPitchStep = 8192.0f;
 
+  // The look state published to the render thread. The game thread writes
+  // everything but blend/blend_at; PredictedTurn (render thread) advances the
+  // blend. One lock keeps the snapshot whole.
+  struct PredictState
+  {
+    uint32_t controller = 0;
+    bool live = false;       // the game takes the mouse's turn now
+    bool hard_off = false;   // cinematic / matinee / another camera: no fade
+    bool dashing = false;
+    bool aiming = false;
+    bool accepted = true;    // the last measured turn was kept
+    bool cam_ok = true;      // the camera follows the look
+    bool matinee = false;
+    bool cinematic = false;
+    float blend = 0.0f;
+    clock::time_point blend_at;
+    float debt_yaw = 0.0f;   // accepted, not drawn yet (rotation units)
+    float debt_pitch = 0.0f;
+    float limit_bottom = -9102.0f;
+    float limit_top = 6498.0f;
+    float dash_lo = -910.0f;
+    float dash_hi = 910.0f;
+    uint32_t applied_step = ~0u;
+    uint32_t applied_controller = 0;
+    float applied_yaw = 0.0f;
+    float applied_pitch = 0.0f;
+    clock::time_point live_at;
+    float cam_off = 0.0f;
+    uint32_t view_target = 0;
+    bool view_target_bad = false;
+  };
+
   // AO2PlayerController: the character whose look rotation the camera
   // follows, and the rotation in it.
   constexpr uint32_t kHolder = 2444;
@@ -129,6 +161,28 @@ namespace
   clock::time_point g_last_take;
   std::atomic<int64_t> g_native_seen{0}; // clock ticks of the last camera update
   std::atomic<int64_t> g_player_seen{0}; // ... of the last look update of the player with the keyboard
+
+  // Prediction state (see PredictState). `g_predict` is guarded by g_mutex,
+  // the same lock as g_dx/g_dy: the render thread reads a whole snapshot.
+  PredictState g_predict;
+
+  // The game stops updating the look; prediction is stale after this.
+  constexpr auto kLiveTimeout = std::chrono::milliseconds(200);
+  // The predicted turn fades in/out over this long (seconds).
+  constexpr double kPredictEase = 0.08;
+  // A camera this far from the look (rotation units, 22.5 deg) is not the
+  // player's camera; it must stay there two steps to turn the prediction off.
+  constexpr float kMaxCameraOff = 4096.0f;
+  // A turn smaller than this (rotation units) proves nothing about the game.
+  constexpr float kAcceptMin = 32.0f;
+  // The game keeps at least this part of the asked turn: a clamp or a scale
+  // is still "taken"; a hold (cutscene) leaves almost nothing.
+  constexpr float kAcceptFraction = 0.25f;
+  // The controller's cinematic flag (interp_camera.cpp uses the same).
+  constexpr uint32_t kCinematicFlags = 544, kCinematicMode = 0x80;
+  // The sprint camera may lead the body by the window plus this (the body
+  // follows the look by about 128 units a step).
+  constexpr float kDashSlack = 128.0f;
 
   rex::ui::Window *g_window = nullptr;
 
@@ -338,36 +392,38 @@ namespace
 
   // Sender (game thread): turn of the current lockstep frame (rotation units).
   uint32_t g_send_frame = ~0u;
+  bool g_send_applied = false; // the replay already took this frame's codes
   double g_send_yaw = 0.0, g_send_pitch = 0.0; // this frame + carry
   int g_sent_yaw = 0, g_sent_pitch = 0;        // codes the record holds
   std::atomic<uint32_t> g_local_controller{0}; // this machine's player on foot
   std::atomic<std::thread::id> g_game_thread{};
 
-  // Receiver: turn replayed for a controller (game thread only).
+  // Receiver: turn replayed for a controller (game thread only). `frame` is
+  // the record's lockstep frame (record +52), `sync` the sync frame it is
+  // applied in (the game may hand a finished record over a frame later).
   struct PendingTurn
   {
     uint32_t frame = 0;
+    uint32_t sync = 0;
     int yaw = 0, pitch = 0; // turn codes
   };
   std::map<uint32_t, PendingTurn> g_pending;
 
   // Prediction (game thread). Turns this machine's player sent (codes of
   // finished lockstep frames) that the replay has not applied yet, oldest
-  // first; lost ones age out.
+  // first; lost ones age out. The frame number is the identity: a replay of
+  // frame F is done with everything sent up to F, whatever the codes were.
   struct SentTurn
   {
+    uint32_t frame = 0;
     int yaw = 0, pitch = 0;
     clock::time_point when;
   };
   constexpr auto kSentTurnLife = std::chrono::milliseconds(1500);
   constexpr size_t kMaxSentTurns = 128;
   std::deque<SentTurn> g_unapplied;
-  // The mouse turn the simulation applied on its last step (rotation units),
-  // and for whom: the drawn view between two steps shows only part of it.
-  uint32_t g_applied_step = ~0u;
-  uint32_t g_applied_controller = 0;
-  float g_applied_yaw = 0.0f, g_applied_pitch = 0.0f;
-  uint32_t g_single_controller = 0; // single player: whose camera UpdateLookingAction turned
+  uint32_t g_last_replayed_frame = 0;
+  bool g_have_replayed_frame = false;
 
   void DropOldSent()
   {
@@ -379,35 +435,47 @@ namespace
     }
   }
 
-  void NoteSent(int yaw, int pitch)
+  void NoteSent(uint32_t frame, int yaw, int pitch)
   {
+    if (frame == ~0u)
+    {
+      return;
+    }
+    // The replay may already have passed this frame (it runs after the poll
+    // that finishes the record): its turn is in, do not count it twice.
+    if (g_have_replayed_frame && int32_t(frame - g_last_replayed_frame) <= 0)
+    {
+      return;
+    }
     if (yaw || pitch)
     {
-      g_unapplied.push_back(SentTurn{yaw, pitch, clock::now()});
+      g_unapplied.push_back(SentTurn{frame, yaw, pitch, clock::now()});
       DropOldSent();
     }
   }
 
-  // The replay applied one of this player's turns: it and any older ones
-  // that never made it (frames the camera was not turned on) are done.
-  void NoteReplayed(int yaw, int pitch)
+  // The replay reached `frame`: it and every older turn (including frames
+  // whose camera was not turned, which left no entry) are done.
+  void NoteReplayed(uint32_t frame)
   {
-    for (size_t i = 0; i < g_unapplied.size(); ++i)
+    if (!g_have_replayed_frame || int32_t(frame - g_last_replayed_frame) > 0)
     {
-      if (g_unapplied[i].yaw == yaw && g_unapplied[i].pitch == pitch)
-      {
-        g_unapplied.erase(g_unapplied.begin(), g_unapplied.begin() + i + 1);
-        return;
-      }
+      g_last_replayed_frame = frame;
+      g_have_replayed_frame = true;
+    }
+    while (!g_unapplied.empty() && int32_t(g_unapplied.front().frame - frame) <= 0)
+    {
+      g_unapplied.pop_front();
     }
   }
 
   void NoteApplied(uint32_t controller, float yaw, float pitch)
   {
-    g_applied_step = ao2::decouple::WorldStep();
-    g_applied_controller = controller;
-    g_applied_yaw = yaw;
-    g_applied_pitch = pitch;
+    std::lock_guard lock(g_mutex);
+    g_predict.applied_step = ao2::decouple::WorldStep();
+    g_predict.applied_controller = controller;
+    g_predict.applied_yaw = yaw;
+    g_predict.applied_pitch = pitch;
   }
 
   // The look pitch's limits. The game takes the look back within them later
@@ -415,17 +483,17 @@ namespace
   // within them shows; the drawn view (PredictedTurn) must not add more, or
   // it looks past the limit and springs back. The on-foot limits are the
   // character's (ModePitchLimits); a narrower one (cover, another camera) is
-  // learnt while the game cuts the turns short at it.
-  float g_pitch_top = 6498.0f, g_pitch_bottom = -9102.0f;
-  bool g_pitch_asked = false;    // the last step turned the pitch...
-  float g_pitch_asked_to = 0.0f; // ...to this
+  // learnt the moment the game cuts a turn short at it.
+  float g_pitch_top_cut = 0.0f, g_pitch_bottom_cut = 0.0f;
+  bool g_pitch_top_from_cut = false, g_pitch_bottom_from_cut = false;
+  bool g_last_aiming = false;
 
   // The on-foot look limits of character `holder` (rotation units), from the
   // game's settings: aiming (AO2Character.bWasInPrecisionModeLastFrame) its
   // Precision_Aiming_Min/MaxPitch, otherwise its CameraSettings'
   // Suppression_Minimum/MaximumPitch (degrees). The first game's values
   // while the properties are not found.
-  void ModePitchLimits(const uint8_t *base, uint32_t holder, float &bottom, float &top)
+  void ModePitchLimits(const uint8_t *base, uint32_t holder, bool &aiming, float &bottom, float &top)
   {
     using ao2::guest::LoadU32;
     static int32_t precision = -1, aim_min = -1, aim_max = -1, settings = -1, min = -1, max = -1;
@@ -440,7 +508,7 @@ namespace
       max = ao2::ue3::PropertyOffset(base, "AO2CameraSettings", "Suppression_MaximumPitch");
     }
     constexpr float kUnitsPerDegree = 65536.0f / 360.0f;
-    bool aiming = precision >= 0 && precision_mask && (LoadU32(base, holder + precision) & precision_mask);
+    aiming = precision >= 0 && precision_mask && (LoadU32(base, holder + precision) & precision_mask);
     uint32_t camera = settings >= 0 ? LoadU32(base, holder + settings) : 0;
     if (aiming && aim_min >= 0 && aim_max >= 0)
     {
@@ -464,39 +532,18 @@ namespace
     }
   }
 
-  // The local player's pitch as a step starts, before its turn: a turn the
-  // game cut short twice in a row at the same pitch marks the limit there,
-  // otherwise the character's hold. (A single short turn is not a limit: a
-  // shot's recoil lifts the view while the mouse pulls it down.)
-  float g_cut_top_at = NAN, g_cut_bottom_at = NAN; // where the last step's turn was cut short
-
-  void LearnPitchLimits(const uint8_t *base, uint32_t holder, float pitch)
-  {
-    float bottom, top;
-    ModePitchLimits(base, holder, bottom, top);
-    pitch = std::remainder(pitch, 65536.0f);
-    bool cut_top = g_pitch_asked && pitch > 0.0f && g_pitch_asked_to > pitch + 1.0f;
-    bool cut_bottom = g_pitch_asked && pitch < 0.0f && g_pitch_asked_to < pitch - 1.0f;
-    g_pitch_top = cut_top && std::fabs(pitch - g_cut_top_at) <= 1.0f ? pitch : top;
-    g_pitch_bottom = cut_bottom && std::fabs(pitch - g_cut_bottom_at) <= 1.0f ? pitch : bottom;
-    g_cut_top_at = cut_top ? pitch : NAN;
-    g_cut_bottom_at = cut_bottom ? pitch : NAN;
-    g_pitch_asked = false;
-  }
-
   // Of a pitch turn from `pitch`, the part within the limits.
-  float KeptPitch(float pitch, float turn)
+  float KeptPitch(float pitch, float turn, float bottom, float top)
   {
     float now = std::remainder(pitch, 65536.0f);
-    float lo = std::min(g_pitch_bottom, now), hi = std::max(g_pitch_top, now);
+    float lo = std::min(bottom, now), hi = std::max(top, now);
     return std::clamp(now + turn, lo, hi) - now;
   }
 
-  // The local player's pitch turned by `turn` from `pitch` in this step.
-  void NotePitchTurn(float pitch, float turn)
+  // A rotation difference in [-32768, 32768).
+  float Wrap(float v)
   {
-    g_pitch_asked = turn != 0.0f;
-    g_pitch_asked_to = std::remainder(pitch, 65536.0f) + turn;
+    return std::remainder(v, 65536.0f);
   }
 
   bool CameraRotation(const uint8_t *base, uint32_t controller, float out[2])
@@ -588,33 +635,342 @@ namespace
     }
     float lo, hi;
     DashYawWindow(base, holder, lo, hi);
-    // The body turns after the look by about 128 units a step: room for it.
-    constexpr float kSlack = 128.0f;
     float body = float(int32_t(ao2::guest::LoadU32(base, holder + kPawnRotation + 4)));
     float lead = std::remainder(LoadF32(base, holder + kLookRotation + 4) + float(in_flight) - body, 65536.0f);
     // Within the window only; never a turn the mouse did not make (a lead
     // already outside the window is the game's to bring back).
-    double low = std::min(0.0, double(lo - kSlack - lead)), high = std::max(0.0, double(hi + kSlack - lead));
+    double low = std::min(0.0, double(lo - kDashSlack - lead)), high = std::max(0.0, double(hi + kDashSlack - lead));
     g_dash_pending = std::clamp(g_dash_pending + turn, low, high);
     double take = g_dash_pending * (1.0 - std::exp(-std::clamp(dt, 0.0, 0.25) / kDashEase));
     g_dash_pending -= take;
     return take;
   }
 
-  // A replayed turn code of a controller id for this lockstep frame (set,
+  // ---------------------------------------------------------------------
+  // Whether the game is taking the look, and what it took
+  // ---------------------------------------------------------------------
+
+  // The camera looks where the look is, or did within the last few steps
+  // (the aiming camera and online turns ease after it).
+  struct CamCheck
+  {
+    bool evidence = false;
+    float off = -1.0f;
+  };
+
+  float g_look_hist[6][2] = {}; // the look at the start of the last steps
+  int g_look_hist_count = 0;
+  uint32_t g_look_hist_controller = 0;
+  uint32_t g_live_controller = 0;
+  uint32_t g_live_holder = 0;
+  bool g_accepted = true;
+  bool g_cam_ok = true;
+  int g_cam_bad = 0;
+
+  void NoteLookStart(uint32_t controller, float pitch, float yaw)
+  {
+    if (controller != g_look_hist_controller)
+    {
+      g_look_hist_controller = controller;
+      g_look_hist_count = 0;
+    }
+    for (int i = 5; i > 0; --i)
+    {
+      g_look_hist[i][0] = g_look_hist[i - 1][0];
+      g_look_hist[i][1] = g_look_hist[i - 1][1];
+    }
+    g_look_hist[0][0] = pitch;
+    g_look_hist[0][1] = yaw;
+    g_look_hist_count = std::min(g_look_hist_count + 1, 6);
+  }
+
+  CamCheck CheckCamera(const uint8_t *base, uint32_t controller, float after_pitch, float after_yaw)
+  {
+    CamCheck c;
+    float cam[2];
+    if (!CameraRotation(base, controller, cam) || g_look_hist_count == 0)
+    {
+      return c;
+    }
+    c.evidence = true;
+    // The camera follows the look with a lag: the look of this step (after
+    // the turn) or of one of the last few steps.
+    c.off = std::max(std::fabs(Wrap(cam[0] - after_pitch)), std::fabs(Wrap(cam[1] - after_yaw)));
+    for (int i = 0; i < g_look_hist_count; ++i)
+    {
+      float off = std::max(std::fabs(Wrap(cam[0] - g_look_hist[i][0])),
+                           std::fabs(Wrap(cam[1] - g_look_hist[i][1])));
+      c.off = std::min(c.off, off);
+    }
+    return c;
+  }
+
+  // The camera's view target is not the player's pawn or its camera actor.
+  // An unknown owner (0) does not turn the prediction off: the camera check
+  // above covers that case.
+  bool ViewTargetBad(const uint8_t *base, uint32_t controller, uint32_t holder, uint32_t &target_out)
+  {
+    static int32_t view_target = -2, owner = -2, instigator = -2;
+    if (view_target == -2)
+    {
+      view_target = ao2::ue3::PropertyOffset(base, "Camera", "ViewTarget");
+      owner = ao2::ue3::PropertyOffset(base, "Actor", "Owner");
+      instigator = ao2::ue3::PropertyOffset(base, "Actor", "Instigator");
+    }
+    target_out = 0;
+    if (view_target < 0)
+    {
+      return false;
+    }
+    uint32_t camera = ao2::guest::LoadU32(base, controller + kPlayerCamera);
+    if (camera < 0x40000000 || camera >= 0x80000000 || (camera & 3))
+    {
+      return false;
+    }
+    uint32_t target = ao2::guest::LoadU32(base, camera + uint32_t(view_target));
+    target_out = target;
+    if (!target || target == holder || !ao2::ue3::IsLive(base, target))
+    {
+      return false;
+    }
+    auto is_player = [&](uint32_t who) { return who == holder || who == controller; };
+    uint32_t target_owner = owner >= 0 ? ao2::guest::LoadU32(base, target + uint32_t(owner)) : 0;
+    if (is_player(target_owner))
+    {
+      return false;
+    }
+    uint32_t target_instigator = instigator >= 0 ? ao2::guest::LoadU32(base, target + uint32_t(instigator)) : 0;
+    if (is_player(target_instigator))
+    {
+      return false;
+    }
+    // Only a known foreign owner says the camera is not the player's.
+    return target_owner != 0;
+  }
+
+  // What the game did with this step's turn. The recoil velocities are the
+  // game's own (+3184 weapon, +3208 hit, rotation units per second): the
+  // native UpdateLookingAction adds them x dt after our injection, so they
+  // are known exactly and do not count as "the game ignored the mouse".
+  struct Measure
+  {
+    bool evidence = false;
+    bool accepted = true;
+    bool pitch_cut = false;
+    double expected_pitch = 0.0, expected_yaw = 0.0; // within the known limits
+    double kept_pitch = 0.0, kept_yaw = 0.0;         // what the game did with it
+    double mouse_pitch = 0.0, mouse_yaw = 0.0;       // the part of the turn the mouse made
+    float after_pitch = 0.0f;
+  };
+
+  Measure MeasureStep(const uint8_t *base, uint32_t controller, double dt, float before_pitch, float before_yaw,
+                      float injected_pitch, float injected_yaw, float after_pitch, float after_yaw, float bottom,
+                      float top, bool dashing)
+  {
+    Measure m;
+    float weapon[2] = {LoadF32(base, controller + 3184), LoadF32(base, controller + 3188)};
+    float hit[2] = {LoadF32(base, controller + 3208), LoadF32(base, controller + 3212)};
+    double recoil_pitch = (double(weapon[0]) + hit[0]) * dt;
+    double recoil_yaw = (double(weapon[1]) + hit[1]) * dt;
+    double asked_pitch = Wrap(injected_pitch - before_pitch);
+    double asked_yaw = Wrap(injected_yaw - before_yaw);
+    double kept_pitch = Wrap(after_pitch - injected_pitch);
+    double kept_yaw = Wrap(after_yaw - injected_yaw);
+    m.after_pitch = after_pitch;
+    m.kept_pitch = kept_pitch;
+    m.kept_yaw = kept_yaw;
+    // The native takes the look back within the game's limits later in the
+    // step: only the part of the turn within them is expected.
+    m.expected_pitch = KeptPitch(injected_pitch, float(asked_pitch + recoil_pitch), bottom, top);
+    m.expected_yaw = asked_yaw + recoil_yaw;
+    // The game cut a turn short at a limit narrower than the known one (cover,
+    // another camera). A hold (a cutscene) leaves nothing at all and is no cut.
+    m.pitch_cut = (m.expected_pitch > kAcceptMin && kept_pitch > 0.0 && kept_pitch < m.expected_pitch - 1.0) ||
+                  (m.expected_pitch < -kAcceptMin && kept_pitch < 0.0 && kept_pitch > m.expected_pitch + 1.0);
+    auto axis_ok = [](double expected, double kept) {
+      if (std::fabs(expected) < kAcceptMin)
+      {
+        return true;
+      }
+      return kept * (expected > 0 ? 1.0 : -1.0) >= kAcceptFraction * std::fabs(expected);
+    };
+    m.evidence = std::fabs(m.expected_pitch) >= kAcceptMin || std::fabs(m.expected_yaw) >= kAcceptMin;
+    // Sprinting, the yaw window is the game's own and DashYawTurn already
+    // keeps the turn in it; only the pitch is judged.
+    m.accepted = (axis_ok(m.expected_pitch, kept_pitch) || m.pitch_cut) &&
+                 (dashing || axis_ok(m.expected_yaw, kept_yaw));
+    auto mouse_part = [](double asked, double kept, double recoil) {
+      double v = kept - recoil;
+      if (asked > 0)
+      {
+        return std::clamp(v, 0.0, asked);
+      }
+      if (asked < 0)
+      {
+        return std::clamp(v, asked, 0.0);
+      }
+      return 0.0;
+    };
+    m.mouse_pitch = mouse_part(asked_pitch, kept_pitch, recoil_pitch);
+    m.mouse_yaw = mouse_part(asked_yaw, kept_yaw, recoil_yaw);
+    return m;
+  }
+
+  // The accepted turn the drawn view has not got yet: the sprint's pending
+  // yaw, and online the turns sent whose frames the replay has not reached.
+  struct Debt
+  {
+    double yaw = 0.0, pitch = 0.0;
+  };
+
+  Debt CurrentDebt(bool network)
+  {
+    Debt d;
+    if (network)
+    {
+      d.yaw = g_send_yaw;
+      d.pitch = g_send_pitch;
+      for (const SentTurn &t : g_unapplied)
+      {
+        d.yaw += DecodeTurn(t.yaw);
+        d.pitch += DecodeTurn(t.pitch);
+      }
+    }
+    d.yaw += g_dash_pending;
+    return d;
+  }
+
+  // The game's flags and the measurement -> g_predict. Hard cases (a
+  // cinematic, another camera) drop the prediction at once; a measurement
+  // miss fades it out in PredictedTurn.
+  bool UpdateLive(uint32_t controller, uint32_t holder, bool cinematic, bool matinee, bool dashing, bool aiming,
+                  const Measure &m, const CamCheck &cam, bool view_bad, uint32_t view_target, float dash_lo,
+                  float dash_hi, const Debt &debt, float configured_bottom, float configured_top)
+  {
+    bool new_player = controller != g_live_controller || holder != g_live_holder;
+    if (new_player)
+    {
+      g_live_controller = controller;
+      g_live_holder = holder;
+      g_accepted = true;
+      g_cam_ok = true;
+      g_cam_bad = 0;
+      g_last_aiming = aiming;
+      g_pitch_top_from_cut = g_pitch_bottom_from_cut = false;
+    }
+    if (m.evidence)
+    {
+      g_accepted = m.accepted;
+    }
+    if (cam.evidence)
+    {
+      if (cam.off > kMaxCameraOff)
+      {
+        if (++g_cam_bad >= 2)
+        {
+          g_cam_ok = false;
+        }
+      }
+      else
+      {
+        // Within the tolerance it is the player's camera again. (A fixed
+        // offset between the POV and the look, if there is one, must not
+        // leave the prediction off forever.)
+        g_cam_bad = 0;
+        g_cam_ok = true;
+      }
+    }
+    if (aiming != g_last_aiming)
+    {
+      g_last_aiming = aiming;
+      g_pitch_top_from_cut = g_pitch_bottom_from_cut = false;
+    }
+    // A story matinee is a fast "off"; when the look and the camera are
+    // plainly ours (an ambient one), the measurement has the last word.
+    bool hard = cinematic || view_bad || (matinee && !(g_accepted && g_cam_ok));
+    if (!hard)
+    {
+      if (m.pitch_cut)
+      {
+        if (m.expected_pitch > 0.0)
+        {
+          g_pitch_top_cut = m.after_pitch;
+          g_pitch_top_from_cut = true;
+        }
+        else
+        {
+          g_pitch_bottom_cut = m.after_pitch;
+          g_pitch_bottom_from_cut = true;
+        }
+      }
+      else if (g_pitch_top_from_cut && m.mouse_pitch > 0.0 && m.after_pitch > g_pitch_top_cut + 1.0f)
+      {
+        // The game let the mouse's own turn past a learnt limit: it is wider
+        // now (cover ended), so forget it.
+        g_pitch_top_from_cut = false;
+      }
+      else if (g_pitch_bottom_from_cut && m.mouse_pitch < 0.0 && m.after_pitch < g_pitch_bottom_cut - 1.0f)
+      {
+        g_pitch_bottom_from_cut = false;
+      }
+    }
+    float bottom = g_pitch_bottom_from_cut ? g_pitch_bottom_cut : configured_bottom;
+    float top = g_pitch_top_from_cut ? g_pitch_top_cut : configured_top;
+    if (!(bottom < 0.0f && top > 0.0f && top - bottom < 65536.0f))
+    {
+      bottom = configured_bottom;
+      top = configured_top;
+      g_pitch_top_from_cut = g_pitch_bottom_from_cut = false;
+    }
+    bool live = !hard && g_accepted && g_cam_ok;
+    std::lock_guard lock(g_mutex);
+    if (new_player || (live && !g_predict.live))
+    {
+      // Fade in from nothing: the first predicted frame must not jump.
+      g_predict.blend = 0.0f;
+      g_predict.blend_at = clock::now();
+    }
+    g_predict.controller = controller;
+    g_predict.live_at = clock::now();
+    g_predict.live = live;
+    g_predict.hard_off = hard;
+    if (hard)
+    {
+      g_predict.blend = 0.0f;
+    }
+    g_predict.dashing = dashing;
+    g_predict.aiming = aiming;
+    g_predict.accepted = g_accepted;
+    g_predict.cam_ok = g_cam_ok;
+    g_predict.matinee = matinee;
+    g_predict.cinematic = cinematic;
+    g_predict.cam_off = cam.off;
+    g_predict.view_target = view_target;
+    g_predict.view_target_bad = view_bad;
+    g_predict.dash_lo = dash_lo;
+    g_predict.dash_hi = dash_hi;
+    g_predict.debt_yaw = live ? float(debt.yaw) : 0.0f;
+    g_predict.debt_pitch = live ? float(debt.pitch) : 0.0f;
+    g_predict.limit_bottom = bottom;
+    g_predict.limit_top = top;
+    return live;
+  }
+
+
+  // A replayed turn code of a controller id for lockstep frame `frame` (set,
   // not added: a frame's code may arrive more than once).
-  void ReplayedTurn(const uint8_t *base, uint32_t controller_id, bool x, int code)
+  void ReplayedTurn(const uint8_t *base, uint32_t controller_id, uint32_t frame, bool x, int code)
   {
     uint32_t controller = ControllerOf(base, controller_id);
     if (!controller)
     {
       return;
     }
+    uint32_t sync = ao2::coop::SyncFrame(base);
     PendingTurn &p = g_pending[controller];
-    uint32_t frame = ao2::coop::SyncFrame(base);
-    if (p.frame != frame)
+    if (p.sync != sync)
     {
-      p = PendingTurn{frame, 0, 0};
+      p = PendingTurn{frame, sync, 0, 0};
     }
     (x ? p.yaw : p.pitch) = code;
     if (REXCVAR_GET(ao2_mouse_debug) && DebugLog())
@@ -765,11 +1121,20 @@ namespace ao2::mouse
     uint32_t frame = ao2::coop::SyncFrame(base);
     if (frame != g_send_frame)
     {
-      // The finished record's turn is on its way (prediction).
-      NoteSent(g_sent_yaw, g_sent_pitch);
-      // A new record: carry what the old one could not represent.
-      g_send_yaw -= DecodeTurn(g_sent_yaw);
-      g_send_pitch -= DecodeTurn(g_sent_pitch);
+      if (g_send_applied)
+      {
+        // The replay of this frame already took its codes out of g_send_yaw
+        // and the debt; only the carry is left.
+        g_send_applied = false;
+      }
+      else
+      {
+        // The finished record's turn is on its way (prediction).
+        NoteSent(g_send_frame, g_sent_yaw, g_sent_pitch);
+        // A new record: carry what the old one could not represent.
+        g_send_yaw -= DecodeTurn(g_sent_yaw);
+        g_send_pitch -= DecodeTurn(g_sent_pitch);
+      }
       g_sent_yaw = g_sent_pitch = 0;
       g_send_frame = frame;
     }
@@ -780,6 +1145,8 @@ namespace ao2::mouse
     if (!NativeActive() || !controller)
     {
       g_send_yaw = g_send_pitch = 0.0;
+      g_sent_yaw = g_sent_pitch = 0;
+      g_send_applied = false;
       return;
     }
     float dx, dy;
@@ -828,12 +1195,7 @@ namespace ao2::mouse
                      float &pitch, float &yaw)
   {
     pitch = yaw = 0.0f;
-    if (!REXCVAR_GET(ao2_mouse_aim) || !REXCVAR_GET(ao2_predict_camera) || !controller || !NativeActive())
-    {
-      return false;
-    }
-    bool lockstep = ao2::coop::InNetworkGame(base);
-    if (controller != (lockstep ? g_local_controller.load(std::memory_order_relaxed) : g_single_controller))
+    if (!REXCVAR_GET(ao2_mouse_aim) || !REXCVAR_GET(ao2_predict_camera) || !controller)
     {
       return false;
     }
@@ -842,44 +1204,81 @@ namespace ao2::mouse
     {
       return false;
     }
-    // Movement not taken yet, at this player's current zoom.
+    // A cut to another camera or a cinematic is off at once, even when the
+    // game has stopped calling UpdateLookingAction and the snapshot ages.
+    if (ao2::guest::LoadU32(base, controller + kCinematicFlags) & kCinematicMode)
+    {
+      return false;
+    }
+    // One snapshot: the state and the mouse movement not taken yet.
+    PredictState st;
     float dx, dy;
     {
       std::lock_guard lock(g_mutex);
-      bool stale = clock::now() - g_last_take > kStaleDelta;
+      st = g_predict;
+      auto now = clock::now();
+      if (controller != st.controller || now - st.live_at > kLiveTimeout)
+      {
+        g_predict.blend = 0.0f;
+        return false;
+      }
+      bool stale = now - g_last_take > kStaleDelta;
       dx = stale ? 0.0f : g_dx;
       dy = stale ? 0.0f : g_dy;
+      // The blend goes on at once, off over kPredictEase (hard cuts are
+      // already 0). The render thread is its only writer.
+      double dt = std::clamp(std::chrono::duration<double>(now - st.blend_at).count(), 0.0, 0.1);
+      st.blend_at = now;
+      double target = st.live ? 1.0 : 0.0;
+      double step_by = dt / kPredictEase;
+      st.blend = target > st.blend ? std::min(target, st.blend + step_by)
+                                   : std::max(target, st.blend - step_by);
+      if (st.hard_off)
+      {
+        st.blend = 0.0;
+      }
+      g_predict.blend = st.blend;
+      g_predict.blend_at = st.blend_at;
+    }
+    if (st.blend <= 0.0)
+    {
+      return false;
     }
     bool invert = REXCVAR_GET(ao2_mouse_invert_y);
     double units = TurnUnits(base, controller);
-    double ahead_yaw = dx * units;
-    double ahead_pitch = (invert ? dy : -dy) * units;
-    if (lockstep)
+    double ahead_pitch = st.debt_pitch + (invert ? dy : -dy) * units;
+    double ahead_yaw;
+    if (st.dashing)
     {
-      // This frame's turn (with what earlier codes could not carry) and the
-      // finished frames' turns the replay has not reached.
-      ahead_yaw += g_send_yaw;
-      ahead_pitch += g_send_pitch;
-      DropOldSent();
-      for (const SentTurn &t : g_unapplied)
-      {
-        ahead_yaw += DecodeTurn(t.yaw);
-        ahead_pitch += DecodeTurn(t.pitch);
-      }
+      // The sprint's window is the game's own: the debt is already inside
+      // it, only the new delta is clamped, and only in the direction the
+      // mouse moved (a lead outside the window is the game's to bring back).
+      float body = float(int32_t(ao2::guest::LoadU32(base, holder + kPawnRotation + 4)));
+      float look = LoadF32(base, holder + kLookRotation + 4);
+      double base_lead = std::remainder(double(look) + st.debt_yaw - body, 65536.0);
+      double lo = std::min(0.0, double(st.dash_lo) - kDashSlack - base_lead);
+      double hi = std::max(0.0, double(st.dash_hi) + kDashSlack - base_lead);
+      double turn = std::clamp(dx * units, lo, hi);
+      ahead_yaw = st.debt_yaw + turn;
+    }
+    else
+    {
+      ahead_yaw = st.debt_yaw + dx * units;
     }
     // The game keeps the look pitch within its limits; the prediction must
-    // not look past them (it would spring back). The rotation holds all
-    // turns applied so far.
-    ahead_pitch = KeptPitch(LoadF32(base, holder + kLookRotation), float(ahead_pitch));
+    // not look past them (it would spring back).
+    ahead_pitch = KeptPitch(LoadF32(base, holder + kLookRotation), float(ahead_pitch), st.limit_bottom,
+                            st.limit_top);
     // A view between the last two steps shows only alpha of the turn applied
     // on the last one.
-    if (interpolated && g_applied_step == step && g_applied_controller == controller)
+    if (interpolated && st.applied_step == step && st.applied_controller == controller)
     {
-      ahead_yaw += (1.0 - alpha) * g_applied_yaw;
-      ahead_pitch += (1.0 - alpha) * g_applied_pitch;
+      ahead_yaw += (1.0 - alpha) * st.applied_yaw;
+      ahead_pitch += (1.0 - alpha) * st.applied_pitch;
     }
-    yaw = float(ahead_yaw);
-    pitch = std::clamp(float(ahead_pitch), -kMaxPitchStep, kMaxPitchStep);
+    double w = st.blend * st.blend * (3.0 - 2.0 * st.blend);
+    yaw = float(ahead_yaw * w);
+    pitch = std::clamp(float(ahead_pitch * w), -kMaxPitchStep, kMaxPitchStep);
     return yaw != 0.0f || pitch != 0.0f;
   }
 } // namespace ao2::mouse
@@ -902,6 +1301,7 @@ extern "C" REX_FUNC(sub_82C6FF88)
   }
   ao2::coop::NoteReplayedFrameMs(ao2::guest::LoadU32(base, record + 52),
                                  int32_t(ao2::guest::LoadU32(base, record + 56)));
+  uint32_t record_frame = ao2::guest::LoadU32(base, record + 52);
   uint32_t sync = ao2::guest::LoadU32(base, kFrameSync);
   bool network = sync && ao2::guest::Call(ctx, base, kSyncIsNetwork, ao2::guest::ScratchStack(ctx), sync) != 0;
   uint32_t controller_id = ao2::guest::LoadU32(base, record + (network ? 616 : 612));
@@ -917,7 +1317,7 @@ extern "C" REX_FUNC(sub_82C6FF88)
     }
     uint32_t at = record + 260 + i * 8;
     uint32_t value = ao2::guest::LoadU32(base, at);
-    ReplayedTurn(base, controller_id, key == kKeyMouseX,
+    ReplayedTurn(base, controller_id, record_frame, key == kKeyMouseX,
                  std::clamp(int(int32_t(value)), -kTurnCodeMax, kTurnCodeMax));
     ao2::guest::StoreU32(base, at, 0);
     taken_at[taken] = at;
@@ -961,17 +1361,30 @@ static void UpdateLookingAction(PPCContext &ctx, uint8_t *base)
   // Driving or on a turret (the controller's pawn is not the character) the
   // view is that pawn's camera: a turn added here would show nowhere.
   bool on_foot = holder && ao2::guest::LoadU32(base, controller + kPawn) == holder;
+  bool local = takes && on_foot && REXCVAR_GET(ao2_mouse_aim);
+  uint32_t rotation = holder + kLookRotation;
+  bool aiming = false;
+  float bottom = -9102.0f, top = 6498.0f;
+  bool dashing = false;
+  float before_pitch = 0.0f, before_yaw = 0.0f, injected_pitch = 0.0f, injected_yaw = 0.0f;
+  if (local)
+  {
+    g_native_seen.store(clock::now().time_since_epoch().count(), std::memory_order_relaxed);
+    before_pitch = LoadF32(base, rotation);
+    before_yaw = LoadF32(base, rotation + 4);
+    NoteLookStart(controller, before_pitch, before_yaw);
+    ModePitchLimits(base, holder, aiming, bottom, top);
+    dashing = Dashing(base, controller);
+  }
+
   if (ao2::coop::InNetworkGame(base))
   {
     // Online co-op: the turn this controller's player sent for this frame,
     // replayed identically on both machines (see the top of this file) -
     // whatever this machine's own settings are.
-    bool local = takes && on_foot && REXCVAR_GET(ao2_mouse_aim);
     if (local)
     {
       g_local_controller.store(controller, std::memory_order_relaxed);
-      g_native_seen.store(clock::now().time_since_epoch().count(), std::memory_order_relaxed);
-      LearnPitchLimits(base, holder, LoadF32(base, holder + kLookRotation));
       NoteApplied(controller, 0.0f, 0.0f);
     }
     auto it = g_pending.find(controller);
@@ -979,79 +1392,142 @@ static void UpdateLookingAction(PPCContext &ctx, uint8_t *base)
     {
       PendingTurn p = it->second;
       g_pending.erase(it);
-      if (on_foot && p.frame == ao2::coop::SyncFrame(base) && (p.yaw || p.pitch))
+      if (on_foot && p.sync == ao2::coop::SyncFrame(base))
       {
-        uint32_t rotation = holder + kLookRotation;
-        float pitch_step = std::clamp(float(DecodeTurn(p.pitch)), -kMaxPitchStep, kMaxPitchStep);
-        float pitch = LoadF32(base, rotation);
-        StoreF32(base, rotation + 4, LoadF32(base, rotation + 4) + float(DecodeTurn(p.yaw)));
-        StoreF32(base, rotation, pitch + pitch_step);
+        uint32_t applied_frame = p.frame != ~0u ? p.frame : p.sync;
         if (local)
         {
-          NoteReplayed(p.yaw, p.pitch);
-          NoteApplied(controller, float(DecodeTurn(p.yaw)), KeptPitch(pitch, pitch_step));
-          NotePitchTurn(pitch, pitch_step);
+          // The frame's replay is done for this player, turn or no turn:
+          // everything sent up to that frame is in.
+          NoteReplayed(applied_frame);
+          if (applied_frame == g_send_frame)
+          {
+            // The record of the frame still being built was applied after
+            // this frame's poll: its turn is in the look now, not debt. The
+            // rest of g_send_yaw is what a code could not carry.
+            g_send_yaw -= DecodeTurn(p.yaw);
+            g_send_pitch -= DecodeTurn(p.pitch);
+            g_send_applied = true;
+          }
         }
-        if (REXCVAR_GET(ao2_mouse_debug) && DebugLog())
+        if (p.yaw || p.pitch)
         {
-          std::fprintf(DebugLog(), "apply frame=%u ctrl=%08X yaw=%d pitch=%d\n", p.frame, controller, p.yaw,
-                       p.pitch);
-          std::fflush(DebugLog());
+          float pitch_step = std::clamp(float(DecodeTurn(p.pitch)), -kMaxPitchStep, kMaxPitchStep);
+          float pitch = LoadF32(base, rotation);
+          StoreF32(base, rotation + 4, LoadF32(base, rotation + 4) + float(DecodeTurn(p.yaw)));
+          StoreF32(base, rotation, pitch + pitch_step);
+          if (local)
+          {
+            NoteApplied(controller, float(DecodeTurn(p.yaw)), KeptPitch(pitch, pitch_step, bottom, top));
+          }
+          if (REXCVAR_GET(ao2_mouse_debug) && DebugLog())
+          {
+            std::fprintf(DebugLog(), "apply frame=%u ctrl=%08X yaw=%d pitch=%d\n", p.frame, controller, p.yaw,
+                         p.pitch);
+            std::fflush(DebugLog());
+          }
         }
       }
     }
+    if (local)
+    {
+      // What the replay left in the look: the native may still add the
+      // stick, the recoil and its own clamps, and that is what is measured.
+      injected_pitch = LoadF32(base, rotation);
+      injected_yaw = LoadF32(base, rotation + 4);
+    }
+    double dt = ctx.f1.f64;
     __imp__sub_82467AC0(ctx, base);
+    if (local)
+    {
+      float after_pitch = LoadF32(base, rotation);
+      float after_yaw = LoadF32(base, rotation + 4);
+      Measure m = MeasureStep(base, controller, dt, before_pitch, before_yaw, injected_pitch, injected_yaw,
+                              after_pitch, after_yaw, bottom, top, dashing);
+      CamCheck cam = CheckCamera(base, controller, after_pitch, after_yaw);
+      uint32_t target = 0;
+      bool view_bad = ViewTargetBad(base, controller, holder, target);
+      bool cinematic = (ao2::guest::LoadU32(base, controller + kCinematicFlags) & kCinematicMode) != 0;
+      bool matinee = ao2::skip::StoryMatineePlaying();
+      float dash_lo, dash_hi;
+      DashYawWindow(base, holder, dash_lo, dash_hi);
+      Debt debt = CurrentDebt(true);
+      bool live = UpdateLive(controller, holder, cinematic, matinee, dashing, aiming, m, cam, view_bad, target, dash_lo,
+                             dash_hi, debt, bottom, top);
+      if (REXCVAR_GET(ao2_mouse_debug) && DebugLog())
+      {
+        std::fprintf(DebugLog(),
+                     "live %d accepted %d cam %d off %.0f view %08X bad %d dash %d lift %.1f/%.1f debt %.1f/%.1f "
+                     "expected %.1f/%.1f kept %.1f/%.1f limits %.0f..%.0f\n",
+                     live ? 1 : 0, g_accepted ? 1 : 0, g_cam_ok ? 1 : 0, cam.off, target, view_bad ? 1 : 0,
+                     dashing ? 1 : 0, g_send_yaw, g_send_pitch, debt.yaw, debt.pitch, m.expected_pitch, m.expected_yaw,
+                     m.kept_pitch, m.kept_yaw, bottom, top);
+        std::fflush(DebugLog());
+      }
+    }
     return;
   }
-  if (!REXCVAR_GET(ao2_mouse_aim) || !on_foot || !takes)
+
+  if (!local)
   {
     __imp__sub_82467AC0(ctx, base);
     return;
   }
-  g_native_seen.store(clock::now().time_since_epoch().count(), std::memory_order_relaxed);
 
   float dx, dy;
   TakeDelta(dx, dy);
-  uint32_t rotation = holder + kLookRotation;
-  float pitch = LoadF32(base, rotation);
-  float yaw = LoadF32(base, rotation + 4);
-  LearnPitchLimits(base, holder, pitch);
   double units = TurnUnits(base, controller);
   double yaw_step = DashYawTurn(base, controller, holder, dx * units, ctx.f1.f64);
   if (yaw_step != 0.0 || dy != 0.0f)
   {
     bool invert = REXCVAR_GET(ao2_mouse_invert_y);
     float pitch_step = std::clamp(float((invert ? dy : -dy) * units), -kMaxPitchStep, kMaxPitchStep);
-    StoreF32(base, rotation + 4, float(yaw + yaw_step));
-    StoreF32(base, rotation, pitch + pitch_step);
-    NoteApplied(controller, float(yaw_step), KeptPitch(pitch, pitch_step));
-    NotePitchTurn(pitch, pitch_step);
+    StoreF32(base, rotation + 4, float(before_yaw + yaw_step));
+    StoreF32(base, rotation, before_pitch + pitch_step);
+    injected_pitch = before_pitch + pitch_step;
+    injected_yaw = float(before_yaw + yaw_step);
+    NoteApplied(controller, float(yaw_step), KeptPitch(before_pitch, pitch_step, bottom, top));
   }
   else
   {
+    injected_pitch = before_pitch;
+    injected_yaw = before_yaw;
     NoteApplied(controller, 0.0f, 0.0f);
   }
-  g_single_controller = controller;
 
   bool log = REXCVAR_GET(ao2_mouse_debug) && (dx != 0.0f || dy != 0.0f);
   double dt = ctx.f1.f64;
   __imp__sub_82467AC0(ctx, base);
+
+  float after_pitch = LoadF32(base, rotation);
+  float after_yaw = LoadF32(base, rotation + 4);
+  Measure m = MeasureStep(base, controller, dt, before_pitch, before_yaw, injected_pitch, injected_yaw,
+                          after_pitch, after_yaw, bottom, top, dashing);
+  CamCheck cam = CheckCamera(base, controller, after_pitch, after_yaw);
+  uint32_t target = 0;
+  bool view_bad = ViewTargetBad(base, controller, holder, target);
+  bool cinematic = (ao2::guest::LoadU32(base, controller + kCinematicFlags) & kCinematicMode) != 0;
+  bool matinee = ao2::skip::StoryMatineePlaying();
+  float dash_lo, dash_hi;
+  DashYawWindow(base, holder, dash_lo, dash_hi);
+  Debt debt = CurrentDebt(false);
+  bool live = UpdateLive(controller, holder, cinematic, matinee, dashing, aiming, m, cam, view_bad, target, dash_lo,
+                         dash_hi, debt, bottom, top);
+
   if (REXCVAR_GET(ao2_mouse_debug) && DebugLog())
   {
-    float camera[2] = {};
-    CameraRotation(base, controller, camera);
-    std::fprintf(DebugLog(), "step %u turn %.1f look %.1f %.1f -> %.1f %.1f cam %.1f %.1f pawn %d dash %d story %d ign %u/%u\n",
-                 ao2::decouple::WorldStep(), dx * TurnUnits(base, controller), pitch, yaw,
-                 LoadF32(base, rotation), LoadF32(base, rotation + 4), camera[0], camera[1],
-                 int32_t(ao2::guest::LoadU32(base, holder + 256)),
-                 Dashing(base, controller) ? 1 : 0, ao2::skip::StoryMatineePlaying() ? 1 : 0,
-                 unsigned(base[controller + 1296]), unsigned(base[controller + 1297]));
+    std::fprintf(DebugLog(),
+                 "step %u live %d accepted %d cam %d off %.0f view %08X bad %d dash %d debt %.1f/%.1f "
+                 "expected %.1f/%.1f kept %.1f/%.1f limits %.0f..%.0f aiming %d matinee %d cinematic %d\n",
+                 ao2::decouple::WorldStep(), live ? 1 : 0, g_accepted ? 1 : 0, g_cam_ok ? 1 : 0, cam.off, target,
+                 view_bad ? 1 : 0, dashing ? 1 : 0, debt.yaw, debt.pitch, m.expected_pitch, m.expected_yaw,
+                 m.kept_pitch, m.kept_yaw, bottom, top, aiming ? 1 : 0, matinee ? 1 : 0, cinematic ? 1 : 0);
   }
   if (log && DebugLog())
   {
     std::fprintf(DebugLog(), "ctrl=%08X holder=%08X dt=%.4f mouse=(%.1f,%.1f) rot (%.1f,%.1f) -> (%.1f,%.1f,%.1f)\n",
-                 controller, holder, dt, dx, dy, pitch, yaw, LoadF32(base, rotation), LoadF32(base, rotation + 4),
-                 LoadF32(base, rotation + 8));
+                 controller, holder, dt, dx, dy, before_pitch, before_yaw, LoadF32(base, rotation),
+                 LoadF32(base, rotation + 4), LoadF32(base, rotation + 8));
     std::fflush(DebugLog());
   }
 }
