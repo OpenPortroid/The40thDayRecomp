@@ -9,6 +9,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace AO40Launcher
@@ -359,8 +360,17 @@ namespace AO40Launcher
             return p.Length == 2 && int.TryParse(p[0], out w) && int.TryParse(p[1], out h) && w > 0 && h > 0;
         }
 
-        // Starts the game and counts its time played (Playtime).
-        public static void Start(string exe, Settings s, string hostIp)
+        [DllImport("user32.dll")]
+        static extern bool AllowSetForegroundWindow(int processId);
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        static extern bool SetForegroundWindow(IntPtr window);
+
+        // Starts the game, counts its time played and hands off the foreground window.
+        public static async Task Start(string exe, Settings s, string hostIp, IntPtr launcherWindow)
         {
             var psi = new ProcessStartInfo(exe, CommandLine(s, hostIp))
             {
@@ -371,7 +381,26 @@ namespace AO40Launcher
             {
                 if (p != null)
                 {
+                    AllowSetForegroundWindow(p.Id);
                     Playtime.Track(p.Id);
+                    var wait = Stopwatch.StartNew();
+                    while (wait.ElapsedMilliseconds < 15000)
+                    {
+                        p.Refresh();
+                        IntPtr foreground = GetForegroundWindow();
+                        // Windows may briefly report no foreground window during activation.
+                        if (p.HasExited || (foreground != IntPtr.Zero && foreground != launcherWindow))
+                        {
+                            break;
+                        }
+
+                        IntPtr gameWindow = p.MainWindowHandle;
+                        if (gameWindow != IntPtr.Zero)
+                        {
+                            SetForegroundWindow(gameWindow);
+                        }
+                        await Task.Delay(50);
+                    }
                 }
             }
         }

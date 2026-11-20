@@ -301,9 +301,9 @@ namespace AO40Launcher
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
-            if (NotesShown)
+            if (VersionsShown)
             {
-                ScrollNotes(e.Delta > 0 ? -3 : 3);
+                ScrollVersionBrowser(-Math.Sign(e.Delta) * 3);
                 return;
             }
             if (screen != UiScreen.Settings || maxScroll <= 0 || capturing != null)

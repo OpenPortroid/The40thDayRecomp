@@ -10,6 +10,7 @@ namespace AO40Launcher
     {
         public string Title;
         public string Text;
+        public string Destination;
         public string Check;       // the check box's text; null: none
         public bool Checked;
         public string Ok = "OK";
@@ -20,14 +21,14 @@ namespace AO40Launcher
     sealed partial class LauncherForm
     {
         Confirm confirm;
-        int confirmSel; // 0 = OK, 1 = cancel, 2 = the check box
+        int confirmSel; // -1 = no selection, 0 = OK, 1 = cancel, 2 = the check box
 
         void Ask(Confirm c)
         {
             ActiveControl = null;
             CloseDrop();
             confirm = c;
-            confirmSel = 1; // a stray Enter does not confirm
+            confirmSel = c.Destination == null ? 1 : -1;
             LayoutRows(false);
         }
 
@@ -40,7 +41,7 @@ namespace AO40Launcher
         void ConfirmActivate(int i)
         {
             Confirm c = confirm;
-            if (c == null)
+            if (c == null || i < 0)
             {
                 return;
             }
@@ -63,7 +64,14 @@ namespace AO40Launcher
         {
             int[] order = confirm.Check != null ? new[] { 2, 0, 1 } : new[] { 0, 1 };
             int i = Array.IndexOf(order, confirmSel);
-            confirmSel = order[(Math.Max(0, i) + dir + order.Length) % order.Length];
+            if (i < 0)
+            {
+                confirmSel = dir > 0 ? order[0] : order[order.Length - 1];
+            }
+            else
+            {
+                confirmSel = order[(i + dir + order.Length) % order.Length];
+            }
             Invalidate();
         }
 
@@ -117,6 +125,12 @@ namespace AO40Launcher
         {
             Confirm c = confirm;
             Fill(g, Color.FromArgb(190, InkDeep), new RectangleF(0, 0, W, H));
+            if (c.Destination != null)
+            {
+                DrawLinkConfirm(g, c);
+                return;
+            }
+
             bool check = c.Check != null;
             var box = new RectangleF((W - 560) / 2, check ? 170 : 186, 560, check ? 276 : 236);
             Panel(g, box, true);
@@ -146,8 +160,38 @@ namespace AO40Launcher
 
             var ok = new RectangleF(box.X + box.Width / 2 - 10 - 190, box.Bottom - 66, 190, 42);
             var cancel = new RectangleF(box.X + box.Width / 2 + 10, box.Bottom - 66, 190, 42);
+            DrawConfirmButtons(g, c, ok, cancel, true);
+        }
+
+        void DrawLinkConfirm(Graphics g, Confirm c)
+        {
+            const float width = 448, height = 198, inset = 26;
+            var box = new RectangleF((W - width) / 2, (H - height) / 2, width, height);
+            Panel(g, box, true);
+
+            float left = box.X + inset;
+            float contentWidth = width - 2 * inset;
+            Stamp(g, L.T(c.Title), fTag, left, box.Y + 21, -3f, 12, 6, 1.5f);
+            using (var text = new StringFormat { LineAlignment = StringAlignment.Center })
+            {
+                DrawText(g, c.Text, fLabel, TextLight, new RectangleF(left, box.Y + 57, contentWidth, 26), text);
+                var address = new RectangleF(left, box.Y + 88, contentWidth, 32);
+                Fill(g, Color.FromArgb(56, 0, 0, 0), address);
+                Outline(g, Hairline, address);
+                DrawText(g, c.Destination, fTitleSub, PaperHi,
+                    new RectangleF(address.X + 12, address.Y, address.Width - 24, address.Height), text);
+            }
+
+            const float buttonWidth = 132, buttonHeight = 36, gap = 12;
+            var cancel = new RectangleF(box.Right - inset - buttonWidth, box.Bottom - 56, buttonWidth, buttonHeight);
+            var ok = new RectangleF(cancel.X - gap - buttonWidth, cancel.Y, buttonWidth, buttonHeight);
+            DrawConfirmButtons(g, c, ok, cancel, false);
+        }
+
+        void DrawConfirmButtons(Graphics g, Confirm c, RectangleF ok, RectangleF cancel, bool primaryOk)
+        {
             bool onButton = IsHover("cf_ok") || IsHover("cf_cancel");
-            FlatButton(g, ok, L.T(c.Ok), fBtn, true, IsHover("cf_ok") || (!onButton && confirmSel == 0), false);
+            FlatButton(g, ok, L.T(c.Ok), fBtn, primaryOk, IsHover("cf_ok") || (!onButton && confirmSel == 0), false);
             FlatButton(g, cancel, L.T("CANCEL"), fBtn, false, IsHover("cf_cancel") || (!onButton && confirmSel == 1), false);
             AddHot(ok, "cf_ok", () => ConfirmActivate(0));
             AddHot(cancel, "cf_cancel", () => ConfirmActivate(1));

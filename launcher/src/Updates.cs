@@ -8,13 +8,11 @@ using System.Web.Script.Serialization;
 
 namespace AO40Launcher
 {
-    // Updates by versions.json (Manifest.cs). The launcher is its own file and is always the version the manifest
-    // names: on start it replaces itself with that build, newer or older. The game is a package (.zip of a branch's
-    // version) unpacked over the launcher's folder; which one is installed is kept in ao40recomp.version next to it.
+    // The launcher is replaced independently of the game package beside it.
     static class Updates
     {
         // This launcher's version: the one versions.json names once it is released.
-        public const string Version = "1.0.3";
+        public const string Version = "1.0.6";
         // The version compared with versions.json: Version, or --pretend-version=<ver> (debug: test an update).
         public static string Current = Version;
         public const string Repo = "OpenPortroid/The40thDayRecomp";
@@ -94,8 +92,10 @@ namespace AO40Launcher
             }
             catch (WebException ex)
             {
-                var resp = ex.Response as HttpWebResponse;
-                return resp != null && resp.StatusCode == HttpStatusCode.NotFound ? "" : null; // no such release: no notes
+                using (var resp = ex.Response as HttpWebResponse)
+                {
+                    return resp != null && resp.StatusCode == HttpStatusCode.NotFound ? "" : null;
+                }
             }
             catch
             {
@@ -119,11 +119,6 @@ namespace AO40Launcher
         static string OldExe
         {
             get { return System.Windows.Forms.Application.ExecutablePath + ".old"; }
-        }
-
-        public static bool LeftOver
-        {
-            get { return File.Exists(OldExe) || Directory.Exists(TempDir); }
         }
 
         // Leftovers of the previous update: the replaced launcher (removed once it has exited) and update.tmp.
@@ -220,22 +215,18 @@ namespace AO40Launcher
         }
 
         // ------------------------------------------------------------------
-        // The launcher: always the version of versions.json (newer or older than this one).
+        // Launcher self-update.
 
-        // Debug: --after-update=<version>, given to the new launcher by the one it replaced. If it is still not
-        // the version versions.json names (the file was changed meanwhile, or the build has the wrong version),
-        // it does not replace itself again on this start: no endless loop of restarts.
+        // The new launcher receives --after-update=<version> to bypass the startup prompt on that launch.
         public static string AfterUpdate;
 
-        public static bool LauncherMismatch(Manifest.Data m)
+        public static bool LauncherUpdateAvailable(Manifest.Data m)
         {
-            return m != null && m.Launcher != null && m.Launcher.Version.Length > 0 && m.Launcher.Url.Length > 0 &&
-                !Same(m.Launcher.Version, Current);
+            return m != null && m.Launcher != null && Parse(m.Launcher.Version) != null && m.Launcher.Url.Length > 0 &&
+                Newer(m.Launcher.Version, Current);
         }
 
-        // Downloads the launcher of versions.json and puts it in place of this one. The running launcher cannot be
-        // overwritten but can be renamed: it becomes <exe>.old, removed by the next start.
-        public static void UpdateLauncher(Manifest.LauncherBuild b, Action<long, long> progress, Func<bool> cancel)
+        public static string DownloadLauncher(Manifest.LauncherBuild b, Action<long, long> progress, Func<bool> cancel)
         {
             string file = DownloadChecked(b.Url, b.Sha256, "launcher.exe", progress, cancel);
             using (var f = File.OpenRead(file))
@@ -245,6 +236,12 @@ namespace AO40Launcher
                     throw new IOException("the downloaded launcher is not a program");
                 }
             }
+            return file;
+        }
+
+        // Windows allows renaming the running executable. Keep it until its replacement starts.
+        public static void ReplaceLauncher(string file, Action restart)
+        {
             string exe = System.Windows.Forms.Application.ExecutablePath;
             if (File.Exists(OldExe))
             {
@@ -253,7 +250,8 @@ namespace AO40Launcher
             File.Move(exe, OldExe);
             try
             {
-                File.Copy(file, exe, true);
+                File.Move(file, exe);
+                restart();
             }
             catch
             {
@@ -280,25 +278,25 @@ namespace AO40Launcher
         }
 
         static Installed installedCache;
-        static bool installedRead;
+        static string installedDirectory;
 
-        // The build of the game next to the launcher, or null when unknown (no file). Read once (it is asked for
-        // while drawing); WriteInstalled renews it.
-        public static Installed InstalledGame()
+        // Read the marker beside the chosen game, or beside the launcher when no game path is supplied.
+        public static Installed InstalledGame(string gameExe = null)
         {
-            if (!installedRead)
+            string directory = gameExe == null ? Dir : Path.GetDirectoryName(gameExe);
+            if (!string.Equals(installedDirectory, directory, StringComparison.OrdinalIgnoreCase))
             {
-                installedCache = ReadInstalled();
-                installedRead = true;
+                installedCache = ReadInstalled(directory);
+                installedDirectory = directory;
             }
             return installedCache;
         }
 
-        static Installed ReadInstalled()
+        static Installed ReadInstalled(string directory)
         {
             try
             {
-                string path = Path.Combine(Dir, VersionFileName);
+                string path = Path.Combine(directory, VersionFileName);
                 if (!File.Exists(path))
                 {
                     return null;
@@ -327,7 +325,7 @@ namespace AO40Launcher
         {
             File.WriteAllText(Path.Combine(Dir, VersionFileName), "branch = " + b.Branch + "\r\nversion = " + b.Version + "\r\n",
                 new UTF8Encoding(false));
-            installedRead = false;
+            installedDirectory = null;
         }
 
         // The game the launcher found (null: none) is the package next to it, the one these updates manage. A game

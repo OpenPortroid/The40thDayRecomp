@@ -9,8 +9,7 @@ using System.Web.Script.Serialization;
 
 namespace AO40Launcher
 {
-    // versions.json at the repository root: the launcher version every launcher must be (it updates or rolls
-    // itself back to it) and the game's builds, by branch (main, avx1, experimental...), each a list of versions.
+    // versions.json supplies a fallback launcher release and game builds grouped by branch.
     // A release is published as usual and then added to the file (launcher\tools\release_json.py):
     //
     // {
@@ -39,6 +38,7 @@ namespace AO40Launcher
         public sealed class GameBuild
         {
             public string Branch = "", Version = "", Url = "", Sha256 = "", Date = "";
+            public string Notes;
         }
 
         public sealed class Branch
@@ -72,6 +72,13 @@ namespace AO40Launcher
             public Branch Find(string id)
             {
                 return Branches.Find(b => string.Equals(b.Id, id, StringComparison.OrdinalIgnoreCase));
+            }
+
+            // Keep an installed build's branch when it still has compatible releases.
+            public Branch BranchFor(string installedBranch)
+            {
+                Branch installed = Find(installedBranch);
+                return installed != null && installed.Runs && installed.Latest != null ? installed : DefaultBranch();
             }
 
             // What a first start picks: the first branch this CPU runs that has a version (main on a CPU with
@@ -222,6 +229,7 @@ namespace AO40Launcher
                         Url = Str(v, "url"),
                         Sha256 = Str(v, "sha256").ToLowerInvariant(),
                         Date = Str(v, "date"),
+                        Notes = v.ContainsKey("notes") ? Str(v, "notes") : null,
                     };
                     if (gb.Version.Length > 0 && gb.Url.Length > 0)
                     {

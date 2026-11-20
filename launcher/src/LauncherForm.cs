@@ -58,7 +58,6 @@ namespace AO40Launcher
         // Choice: a question before this value is set (null: none)
         public Func<string, Confirm> ConfirmOn;
         // Choice: after the value changed
-        public Action Changed;
         // Text: the characters that may be typed (null: any)
         public Func<char, bool> Allow;
 
@@ -147,6 +146,7 @@ namespace AO40Launcher
         int settingsTab; // the last settings section (tab is AchievementsTab while they are shown)
         int sel;
         bool searching;
+        bool startingGame;
         string searchLabel = "LOOKING FOR A HOST…"; // the Play button meanwhile
         bool snapshotting;
 
@@ -165,6 +165,7 @@ namespace AO40Launcher
         Manifest.GameBuild gameTarget; // what the update window installs
         bool checkingUpdates;
         bool updLauncher;           // the update window replaces the launcher (not the game)
+        bool manualGameUpdate;
         bool updatePrompt;          // the update window is open
         int promptSel;              // in it: 0 = download, 1 = later
         // Debug (--snapshot): versions.json opens the update window but nothing is downloaded.
@@ -237,29 +238,14 @@ namespace AO40Launcher
             };
             timer.Start();
             LayoutRows();
-            // After an update the previous launcher may still be exiting: retry for a few seconds.
             Updates.CleanUp();
-            if (Updates.LeftOver)
-            {
-                var clean = new System.Threading.Thread(() =>
-                {
-                    for (int i = 0; i < 20 && Updates.LeftOver; i++)
-                    {
-                        System.Threading.Thread.Sleep(500);
-                        Updates.CleanUp();
-                    }
-                });
-                clean.IsBackground = true;
-                clean.Start();
-            }
             CheckForUpdate();
-            CheckNotes();
         }
 
         // Reads the release catalog off the UI thread (a local --manifest fixture is read at once).
         void CheckForUpdate()
         {
-            if (checkingUpdates) return;
+            if (checkingUpdates || updatePrompt) return;
             checkingUpdates = true;
             if (Manifest.Source != null && Manifest.Source.IndexOf("://", StringComparison.Ordinal) < 0)
             {
@@ -275,45 +261,50 @@ namespace AO40Launcher
             th.Start();
         }
 
-        // The launcher first: another version than versions.json's is replaced at once (no question). Then the game.
         void OnManifest(Manifest.Data m)
         {
             checkingUpdates = false;
-            if (IsDisposed || Disposing)
-            {
-                return;
-            }
+            if (IsDisposed || Disposing || updatePrompt) return;
             if (m == null)
             {
-                if (gameExe == null && !NoAutoUpdate)
+                if (gameExe == null && !versionsOpen && !NoAutoUpdate)
                 {
                     ShowToast(L.T(Manifest.AccessDenied
                         ? "Sign in with gh auth login, then retry."
                         : "Could not load GitHub releases. Check your connection and repository access."), true);
                 }
+                Invalidate();
                 return;
             }
             manifest = m;
-            if (Updates.LauncherMismatch(m))
+            if (versionsOpen)
             {
-                if (Updates.AfterUpdate == null)
-                {
-                    updLauncher = true;
-                    updatePrompt = true;
-                    if (NoAutoUpdate)
-                    {
-                        updState = UpdState.Downloading;
-                    }
-                    else
-                    {
-                        StartUpdate();
-                    }
-                    Invalidate();
-                    return;
-                }
-                ShowToast(L.F("The launcher could not update itself to {0}", "v" + m.Launcher.Version), true);
+                CheckGame(false);
+                RefreshVersionBrowser();
             }
-            CheckGame(true);
+            else if (Updates.AfterUpdate == null && LauncherUpdateAvailable)
+            {
+                CheckGame(false);
+                OpenLauncherPrompt();
+            }
+            else
+            {
+                CheckGame(true);
+            }
+        }
+
+        bool LauncherUpdateAvailable
+        {
+            get { return Updates.LauncherUpdateAvailable(manifest); }
+        }
+
+        void OpenLauncherPrompt()
+        {
+            updLauncher = true;
+            updatePrompt = true;
+            updState = UpdState.Ask;
+            promptSel = 0;
+            Invalidate();
         }
 
         // The branch, the newest build of it, and (ask) the question when the game is not that build. LATER keeps the
@@ -327,18 +318,7 @@ namespace AO40Launcher
                 return;
             }
             Updates.Installed inst = Updates.InstalledGame();
-            Manifest.Branch br = gameExe == null ? null : GameBranch();
-            if (br == null || !br.Runs)
-            {
-                // An existing installation keeps its branch if the CPU supports it. A fresh install follows the CPU.
-                br = gameExe != null && inst != null ? manifest.Find(inst.Branch) : null;
-                if (br == null || !br.Runs) br = manifest.DefaultBranch();
-                if (br != null)
-                {
-                    S["game_branch"] = br.Id;
-                    S.Save();
-                }
-            }
+            Manifest.Branch br = GameBranch();
             RefreshVersionRows();
             Manifest.GameBuild top = br == null ? null : br.Latest;
             if (top == null)
@@ -371,45 +351,32 @@ namespace AO40Launcher
 
         Manifest.Branch GameBranch()
         {
-            return manifest == null ? null : manifest.Find(S["game_branch"]);
+            if (manifest == null) return null;
+            var installed = gameExe != null && Updates.ManagesGame(gameExe) ? Updates.InstalledGame() : null;
+            return manifest.BranchFor(installed?.Branch);
         }
 
-        void OpenGamePrompt(Manifest.GameBuild b)
+        void OpenGamePrompt(Manifest.GameBuild b, bool manual = false)
         {
             updLauncher = false;
             gameTarget = b;
+            manualGameUpdate = manual;
             updatePrompt = true;
             updState = UpdState.Ask;
             promptSel = 0;
             Invalidate();
         }
 
-        Row branchRow, pickRow;
+        Row pickRow;
 
         bool VersionRowsShown
         {
-            get { return manifest != null && manifest.Branches.Count > 0 && Updates.ManagesGame(gameExe); }
+            get { return GameBranch()?.Latest != null && Updates.ManagesGame(gameExe); }
         }
 
-        // The branches this CPU runs (and the chosen one, whatever it is) and the chosen branch's versions.
         void RefreshVersionRows()
         {
-            if (branchRow == null)
-            {
-                return;
-            }
-            var ids = new List<string>();
-            if (manifest != null)
-            {
-                foreach (Manifest.Branch b in manifest.Branches)
-                {
-                    if (b.Runs || string.Equals(b.Id, S["game_branch"], StringComparison.OrdinalIgnoreCase))
-                    {
-                        ids.Add(b.Id);
-                    }
-                }
-            }
-            branchRow.Values = ids.Count > 0 ? ids.ToArray() : new[] { S["game_branch"] };
+            if (pickRow == null) return;
             var picks = new List<string> { "" };
             Manifest.Branch br = GameBranch();
             if (br != null)
@@ -426,16 +393,6 @@ namespace AO40Launcher
                 LayoutRows(false);
             }
             Invalidate();
-        }
-
-        string BranchName(int i)
-        {
-            Manifest.Branch b = manifest == null ? null : manifest.Find(branchRow.Values[i]);
-            if (b == null)
-            {
-                return branchRow.Values[i].Length > 0 ? branchRow.Values[i] : "—";
-            }
-            return L.T(b.Name) + (b.Runs ? "" : " " + L.T("(needs AVX2)"));
         }
 
         string PickName(int i)
@@ -472,7 +429,7 @@ namespace AO40Launcher
                 return;
             }
             SetScreen(UiScreen.Main);
-            OpenGamePrompt(b);
+            OpenGamePrompt(b, true);
             StartUpdate();
         }
 
@@ -481,17 +438,15 @@ namespace AO40Launcher
             get { return gameNew != null; }
         }
 
-        // "v0.2 · Main"; null when the game's build is not known.
         string InstalledText()
         {
-            Updates.Installed inst = gameExe != null && Updates.ManagesGame(gameExe) ? Updates.InstalledGame() : null;
-            if (inst == null)
-            {
-                return null;
-            }
-            Manifest.Branch br = manifest == null ? null : manifest.Find(inst.Branch);
-            string name = br != null ? br.Name : inst.Branch;
-            return "v" + inst.Version + (name.Length > 0 ? " · " + L.T(name) : "");
+            var installed = gameExe != null ? Updates.InstalledGame(gameExe) : null;
+            if (installed == null) return null;
+            string name = manifest?.Find(installed.Branch)?.Name ?? installed.Branch;
+            if (string.Equals(name, "main", StringComparison.OrdinalIgnoreCase)) name = "Main";
+            if (string.Equals(name, "avx1", StringComparison.OrdinalIgnoreCase)) name = "AVX1";
+            string version = "v" + installed.Version;
+            return name.Length > 0 ? L.T(name) + " · " + version : version;
         }
 
         // The update window is shown over the main screen only, and not while the game is being installed.
@@ -510,15 +465,9 @@ namespace AO40Launcher
         bool restarting;
 
         // ------------------------------------------------------------------
-        // "What's new": the notes of the release this package is, shown once after an update (the version is
-        // kept in seen_version), and again by a click on the version under PLAY.
-        bool notesOpen;
-        string notesText;      // the release description (markdown); null until loaded
-        string notesOf;        // the game version notesText is of
-        int notesScroll;       // in lines
-        int notesLines;        // wrapped lines in the last frame
-        int notesFit;          // lines that fit
-        bool notesLoading;
+        int notesScroll;
+        int notesLines;
+        int notesFit;
 
         sealed class NoteRow
         {
@@ -527,133 +476,10 @@ namespace AO40Launcher
             public bool Cont;     // a wrapped continuation (no bullet dot)
         }
 
-        bool NotesShown
-        {
-            get { return notesOpen && notesText != null && screen == UiScreen.Main && !installing && !PromptShown; }
-        }
-
-        // The installed game build's version, whose release the notes are of; null when unknown.
-        static string NotesVersion
-        {
-            get
-            {
-                Updates.Installed inst = Updates.InstalledGame();
-                return inst == null ? null : inst.Version;
-            }
-        }
-
-        // After an update (the game's version differs from the one last seen): fetches the notes off the UI thread.
-        // A fresh install, offline or a release without a description just marks the version as seen / waits.
-        void CheckNotes()
-        {
-            if (NotesVersion == null || S["seen_version"] == NotesVersion)
-            {
-                return;
-            }
-            if (S["seen_version"] == "" && !Installed)
-            {
-                MarkSeen();
-                return;
-            }
-            LoadNotes(true);
-        }
-
-        void MarkSeen()
-        {
-            S["seen_version"] = NotesVersion ?? "";
-            S.Save();
-        }
-
-        void LoadNotes(bool auto)
-        {
-            string version = NotesVersion;
-            if (notesLoading || version == null)
-            {
-                return;
-            }
-            if (notesText != null && notesOf == version)
-            {
-                OpenNotes();
-                return;
-            }
-            notesLoading = true;
-            var th = new System.Threading.Thread(() =>
-            {
-                string notes = Updates.NotesFor(version);
-                UiDo(() =>
-                {
-                    notesLoading = false;
-                    if (notes == null)
-                    {
-                        if (!auto)
-                        {
-                            ShowToast(L.T("Could not load the release notes"), true);
-                        }
-                        return; // offline: asked again on the next start
-                    }
-                    notes = notes.Trim();
-                    if (notes.Length == 0)
-                    {
-                        if (auto)
-                        {
-                            MarkSeen();
-                        }
-                        else
-                        {
-                            ShowToast(L.T("This release has no notes"), true);
-                        }
-                        return;
-                    }
-                    notesText = notes;
-                    notesOf = version;
-                    OpenNotes();
-                });
-            });
-            th.IsBackground = true;
-            th.Start();
-        }
-
-        void OpenNotes()
-        {
-            notesOpen = true;
-            notesScroll = 0;
-            if (S["seen_version"] != NotesVersion)
-            {
-                MarkSeen();
-            }
-            Invalidate();
-        }
-
-        void CloseNotes()
-        {
-            notesOpen = false;
-            Invalidate();
-        }
-
         void ScrollNotes(int lines)
         {
             notesScroll = Math.Max(0, Math.Min(Math.Max(0, notesLines - notesFit), notesScroll + lines));
             Invalidate();
-        }
-
-        // Keys of the notes window; false for a key it does not use.
-        bool NotesKey(Keys key)
-        {
-            switch (key)
-            {
-                case Keys.Enter:
-                case Keys.Space:
-                case Keys.Escape:
-                    CloseNotes();
-                    return true;
-                case Keys.Up: ScrollNotes(-2); return true;
-                case Keys.Down: ScrollNotes(2); return true;
-                case Keys.PageUp: ScrollNotes(-notesFit + 1); return true;
-                case Keys.PageDown: ScrollNotes(notesFit - 1); return true;
-                case Keys.Home: ScrollNotes(-100000); return true;
-                case Keys.End: ScrollNotes(100000); return true;
-            }
-            return true; // modal
         }
 
         // The markdown of a release description as plain lines: kind 1 heading, 2 bullet, 0 text.
@@ -681,19 +507,12 @@ namespace AO40Launcher
             return list;
         }
 
-        void DrawNotes(Graphics g)
+        void DrawNotes(Graphics g, string markdown, RectangleF body)
         {
-            Fill(g, Color.FromArgb(170, InkDeep), new RectangleF(0, 0, W, H));
-            var box = new RectangleF((W - 640) / 2, 70, 640, 520);
-            Panel(g, box, true);
-            Caps(g, Sentence(L.T("WHAT'S NEW")) + "  ·  v" + (notesOf ?? ""), fTitle, PaperHi, new RectangleF(box.X, box.Y + 22, box.Width, 22), 2.4f);
-            Line(g, Hairline, box.X + 30, box.Y + 58.5f, box.Right - 30, box.Y + 58.5f);
-
-            var body = new RectangleF(box.X + 36, box.Y + 74, box.Width - 72, box.Height - 74 - 84);
             float lh = fLabel.GetHeight(g) + 4;
             notesFit = Math.Max(1, (int)(body.Height / lh));
             var wrapped = new List<NoteRow>();
-            foreach (var l in NoteLines(notesText))
+            foreach (var l in NoteLines(markdown))
             {
                 if (l.Value.Length == 0)
                 {
@@ -756,12 +575,9 @@ namespace AO40Launcher
             {
                 float th = Math.Max(24, body.Height * notesFit / notesLines);
                 float ty = body.Y + (body.Height - th) * notesScroll / Math.Max(1, notesLines - notesFit);
-                Fill(g, Color.FromArgb(70, 255, 255, 255), new RectangleF(box.Right - 22, ty, 3, th));
+                Fill(g, Color.FromArgb(70, 255, 255, 255), new RectangleF(body.Right + 12, ty, 3, th));
             }
 
-            var close = new RectangleF(box.X + (box.Width - 180) / 2, box.Bottom - 64, 180, 42);
-            FlatButton(g, close, L.T("CLOSE"), fBtn, true, true, false);
-            AddHot(close, "notes_close", CloseNotes);
         }
 
         bool UpdateBusy
@@ -773,6 +589,7 @@ namespace AO40Launcher
         // otherwise (or when the game is running) the window says so.
         void StartUpdate()
         {
+            if (UpdateBusy) return;
             if (!Updates.CanWriteDir())
             {
                 updState = UpdState.Failed;
@@ -780,7 +597,7 @@ namespace AO40Launcher
                 Invalidate();
                 return;
             }
-            if (!updLauncher && Game.IsRunning())
+            if (!updLauncher && (searching || startingGame || Game.IsRunning()))
             {
                 updState = UpdState.Failed;
                 updError = L.T("Close the game first.");
@@ -800,6 +617,7 @@ namespace AO40Launcher
             {
                 string error = null;
                 bool cancelled = false;
+                string launcherFile = null;
                 Action<long, long> dl = (done, total) =>
                 {
                     System.Threading.Interlocked.Exchange(ref updDone, done);
@@ -809,16 +627,21 @@ namespace AO40Launcher
                 {
                     if (launcher)
                     {
-                        Updates.UpdateLauncher(lb, dl, () => cancelUpdate);
+                        launcherFile = Updates.DownloadLauncher(lb, dl, () => cancelUpdate);
                     }
                     else
                     {
                         string zip = Updates.DownloadGame(gb, dl, () => cancelUpdate);
-                        UiDo(() => updState = UpdState.Installing);
+                        Invoke((Action)(() =>
+                        {
+                            if (cancelUpdate) throw new OperationCanceledException();
+                            if (Game.IsRunning()) throw new IOException(L.T("Close the game first."));
+                            updState = UpdState.Installing;
+                        }));
                         Updates.InstallGame(gb, zip, p => updProgress = p);
                     }
                 }
-                catch (OperationCanceledException)
+                catch (Exception ex) when (ex is OperationCanceledException || ex.InnerException is OperationCanceledException)
                 {
                     cancelled = true;
                 }
@@ -826,7 +649,7 @@ namespace AO40Launcher
                 {
                     error = ex.Message;
                 }
-                UiDo(() => FinishUpdate(error, cancelled));
+                UiDo(() => FinishUpdate(error, cancelled || cancelUpdate, launcherFile));
             });
             th.IsBackground = true;
             th.Start();
@@ -844,7 +667,7 @@ namespace AO40Launcher
             }
         }
 
-        void FinishUpdate(string error, bool cancelled)
+        void FinishUpdate(string error, bool cancelled, string launcherFile)
         {
             if (cancelled)
             {
@@ -865,31 +688,39 @@ namespace AO40Launcher
             }
             if (updLauncher)
             {
-                // The new launcher takes over; it removes the old one and update.tmp when it starts.
-                restarting = true;
                 try
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath,
-                        "--after-update=" + manifest.Launcher.Version)
+                    string args = string.Join(" ", Environment.GetCommandLineArgs().Skip(1)
+                        .Where(arg => !arg.StartsWith("--after-update=", StringComparison.Ordinal) &&
+                            !arg.StartsWith("--pretend-version=", StringComparison.Ordinal))
+                        .Concat(new[] { "--after-update=" + manifest.Launcher.Version }).Select(Game.Quote));
+                    Updates.ReplaceLauncher(launcherFile, () =>
                     {
-                        WorkingDirectory = Updates.Dir,
-                        UseShellExecute = false,
+                        using (var process = System.Diagnostics.Process.Start(
+                            new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, args)
+                            {
+                                WorkingDirectory = Environment.CurrentDirectory,
+                                UseShellExecute = false,
+                            }))
+                        {
+                            if (process == null) throw new IOException(L.T("Could not restart the launcher."));
+                        }
                     });
                 }
                 catch (Exception ex)
                 {
-                    restarting = false;
-                    ShowToast(L.F("Updated to {0}. Start the launcher again: {1}", "v" + manifest.Launcher.Version, ex.Message), true);
-                    updatePrompt = false;
+                    updState = UpdState.Failed;
+                    updError = ex.Message;
+                    Invalidate();
                     return;
                 }
+                restarting = true;
                 Close();
                 return;
             }
             // The game: a build that is not its branch's latest was chosen by hand (an older one), so no question
             // about it; the latest clears it.
             Manifest.Branch br = manifest.Find(gameTarget.Branch);
-            S["game_branch"] = gameTarget.Branch;
             S["game_update_muted"] = br != null && br.Latest != null && Updates.Newer(br.Latest.Version, gameTarget.Version) ? "1" : "0";
             S.Save();
             updatePrompt = false;
@@ -902,8 +733,6 @@ namespace AO40Launcher
             RefreshStats();
             CheckGame(false);
             ShowToast(L.F("Game updated to {0}", "v" + gameTarget.Version), false);
-            notesText = null;
-            CheckNotes();
             Invalidate();
         }
 
@@ -913,7 +742,7 @@ namespace AO40Launcher
             if (updLauncher)
             {
                 updLauncher = false;
-                CheckGame(true);
+                CheckGame(!versionsOpen);
             }
         }
 
@@ -928,7 +757,7 @@ namespace AO40Launcher
                 return;
             }
             // LATER to the game's update: not asked again until the game is the latest of its branch.
-            if (!updLauncher && updState == UpdState.Ask && gameExe != null)
+            if (!updLauncher && !manualGameUpdate && updState == UpdState.Ask && gameExe != null)
             {
                 S["game_update_muted"] = "1";
                 S.Save();
@@ -953,15 +782,6 @@ namespace AO40Launcher
             {
                 ClosePrompt();
             }
-        }
-
-        // Debug (--snapshot with --notes-file): the "what's new" window.
-        public void SnapshotNotes()
-        {
-            notesOf = NotesVersion ?? "0.1";
-            notesText = Updates.NotesFor(notesOf) ?? "";
-            notesOpen = true;
-            updatePrompt = false;
         }
 
         // Debug (--snapshot with --manifest): the update window in a given state.
@@ -1429,21 +1249,6 @@ namespace AO40Launcher
             });
 
             // Extras
-            // The game's build (versions.json): the rows show once the file is read and the game is the package
-            // next to the launcher.
-            branchRow = new Row
-            {
-                Kind = RowKind.Choice, Label = "Game build", Key = "game_branch", Drop = true,
-                Values = new[] { "" }, Name = i => BranchName(i),
-                Visible = () => VersionRowsShown,
-                Changed = () =>
-                {
-                    S["game_pick"] = "";
-                    RefreshVersionRows();
-                },
-                Desc = "Which build of the game to install. Main needs a processor with AVX2; AVX1 runs on older " +
-                       "processors (the launcher picks it by itself on the first start); Experimental gets changes first."
-            };
             pickRow = new Row
             {
                 Kind = RowKind.Choice, Label = "Game version", Key = "game_pick", Drop = true,
@@ -1460,7 +1265,6 @@ namespace AO40Launcher
                     Text = () => L.F("Launcher {0}", "v" + Updates.Current) + "   ·   " + L.T("Game") + " " +
                         (InstalledText() ?? L.T("version unknown")) + (UpdateAvailable ? "   ·   " + L.F("! {0} is out", "v" + gameNew.Version) : "")
                 },
-                branchRow,
                 pickRow,
                 new Row
                 {
@@ -2032,7 +1836,7 @@ namespace AO40Launcher
 
         void Play()
         {
-            if (searching)
+            if (searching || startingGame)
             {
                 return;
             }
@@ -2132,23 +1936,36 @@ namespace AO40Launcher
             th.Start();
         }
 
-        void StartGame(string host)
+        async void StartGame(string host)
         {
             if (IsDisposed || Disposing)
             {
                 return;
             }
             searching = false;
+            if (UpdateBusy && !updLauncher) return;
             Game.ImportGameSettings(S, gameExe); // changed in the game since the launcher opened
             S["tab"] = settingsTab.ToString(CultureInfo.InvariantCulture);
             S.Save();
+            startingGame = true;
             try
             {
-                Game.Start(gameExe, S, host);
+                await Game.Start(gameExe, S, host, Handle);
             }
             catch (Exception ex)
             {
-                ShowToast(L.F("Could not start the game: {0}", ex.Message), true);
+                if (!IsDisposed && !Disposing)
+                {
+                    ShowToast(L.F("Could not start the game: {0}", ex.Message), true);
+                }
+                return;
+            }
+            finally
+            {
+                startingGame = false;
+            }
+            if (IsDisposed || Disposing)
+            {
                 return;
             }
             ShowToast(host != null ? L.F("Host found: {0} - joining", host) : L.T("No host found - hosting a game"), false);
@@ -2228,18 +2045,9 @@ namespace AO40Launcher
                 ConfirmPad(b);
                 return;
             }
-            if (NotesShown)
+            if (VersionsShown)
             {
-                switch (b)
-                {
-                    case Gamepad.DpadUp: ScrollNotes(-2); break;
-                    case Gamepad.DpadDown: ScrollNotes(2); break;
-                    case Gamepad.A:
-                    case Gamepad.B:
-                    case Gamepad.Start:
-                        CloseNotes();
-                        break;
-                }
+                VersionsPad(b);
                 return;
             }
             if (PromptShown)
@@ -2331,10 +2139,7 @@ namespace AO40Launcher
             {
                 return ConfirmKey(keyData);
             }
-            if (NotesShown)
-            {
-                return NotesKey(keyData);
-            }
+            if (VersionsShown) return VersionsKey(keyData);
             if (PromptShown)
             {
                 switch (keyData)
@@ -2792,10 +2597,10 @@ namespace AO40Launcher
                     hots.Clear();
                     DrawPrompt(g);
                 }
-                else if (NotesShown)
+                else if (VersionsShown)
                 {
                     hots.Clear();
-                    DrawNotes(g);
+                    DrawVersions(g);
                 }
                 DrawTitleBar(g, "Launcher", false, false);
             }
@@ -2918,58 +2723,82 @@ namespace AO40Launcher
             }
         }
 
-        // The version label (top left of the main screen): "VERSION 1.5.0" on the red stamp, "▲ 1.6.0" on a dark
-        // tab after it when the game's branch has a newer build.
-        void DrawVersionTag(Graphics g)
+        bool VersionsUpToDate()
         {
-            Updates.Installed inst = Updates.InstalledGame();
-            string ver = inst != null ? inst.Version : Updates.Current;
-            string text = L.F("VERSION {0}", ver);
-            const float x = 40, y = 30;
-            bool hv = IsHover("version");
-            SizeF sz = Stamp(g, text, fTag, x, y + (hv ? -2 : 0), -3f, 10, 6, 1.4f);
-            var hot = new RectangleF(x - 4, y - 8, sz.Width + 8, sz.Height + 14);
-            if (UpdateAvailable)
+            if (checkingUpdates || manifest == null || Manifest.Error != null ||
+                UpdateAvailable || LauncherUpdateAvailable || gameExe == null)
             {
-                string nv = "▲ " + gameNew.Version;
-                float tw = CapsWidth(g, nv, fSection, 1.2f) + 16;
-                GraphicsState st = g.Save();
-                g.TranslateTransform(x, y + (hv ? -2 : 0));
-                g.RotateTransform(-3f);
-                var tab = new RectangleF(sz.Width + 6, 4, tw, sz.Height - 8);
-                Fill(g, BloodInk, tab);
-                Caps(g, nv, fSection, Ember, tab, 1.2f);
-                g.Restore(st);
-                hot.Width += tw + 6;
+                return false;
             }
-            AddHot(hot, "version", OpenVersions);
+
+            var installed = Updates.InstalledGame(gameExe);
+            var branch = installed == null ? null : manifest.Find(installed.Branch);
+            return branch != null && branch.Runs && branch.Latest != null &&
+                !Updates.Newer(branch.Latest.Version, installed.Version);
         }
 
-        // The version list: the settings' VERSION AND FILES section on the game's version row, its list open (once
-        // versions.json is read); before that, the release notes.
-        void OpenVersions()
+        void DrawVersionTag(Graphics g)
         {
-            if (VersionRowsShown && pickRow != null)
+            string title = L.T("Versions");
+            string version = InstalledText();
+            bool upToDate = VersionsUpToDate();
+            string statusText = UpdateAvailable ? "↑ v" + gameNew.Version : upToDate ? "Up-to-date" : "";
+            bool hover = IsHover("version");
+            const float left = 40, top = 28, height = 60;
+            float titleWidth = g.MeasureString(title, fMenu).Width;
+            if (version != null) titleWidth = Math.Max(titleWidth, g.MeasureString(version, fReading).Width);
+            float statusWidth = statusText.Length == 0 ? 0 : g.MeasureString(statusText, fReading).Width + 20;
+            var button = new RectangleF(left, top, 114 + titleWidth + statusWidth, height);
+            float right = button.Right, bottom = button.Bottom;
+            const float cut = 10;
+            PointF[] outline =
             {
-                SetScreen(UiScreen.Settings);
-                SetTab(Array.IndexOf(tabNames, "VERSION AND FILES"));
-                int i = VisibleRows().IndexOf(pickRow);
-                if (i >= 0)
+                new PointF(left, top), new PointF(right - cut, top), new PointF(right, top + cut),
+                new PointF(right, bottom), new PointF(left + cut, bottom), new PointF(left, bottom - cut),
+            };
+
+            using (var surface = new LinearGradientBrush(button,
+                hover ? Color.FromArgb(75, 39, 31) : Color.FromArgb(52, 37, 31),
+                Color.FromArgb(23, 17, 15), LinearGradientMode.Vertical))
+            using (var border = new Pen(hover ? Color.FromArgb(233, 113, 95) : Color.FromArgb(145, 110, 92)))
+            using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            using (var text = new StringFormat { LineAlignment = StringAlignment.Center })
+            {
+                g.FillPolygon(surface, outline);
+                g.DrawPolygon(border, outline);
+                Line(g, Color.FromArgb(100, 255, 194, 165), left + 2, top + 2, right - cut - 2, top + 2);
+
+                var icon = new RectangleF(left + 12, top + 12, 36, 36);
+                Fill(g, hover ? Color.FromArgb(207, 48, 36) : Color.FromArgb(166, 36, 28), icon);
+                Line(g, Color.FromArgb(228, 98, 77), icon.X, icon.Y, icon.Right, icon.Y);
+                for (int i = 0; i < 3; i++)
                 {
-                    sel = i;
-                    LayoutRows();
-                    OpenDrop(pickRow);
+                    float y = icon.Y + 12 + i * 6;
+                    Fill(g, PaperHi, new RectangleF(icon.X + 8, y - 1, 2, 2));
+                    Line(g, PaperHi, icon.X + 14, y, icon.Right - 8, y, 1.5f);
                 }
-                return;
+
+                float textX = left + 61;
+                DrawText(g, title, fMenu, PaperHi,
+                    new RectangleF(textX, top + (version == null ? 18 : 8), titleWidth + 5, 24), text);
+                if (version != null)
+                {
+                    DrawText(g, version, fReading, Color.FromArgb(211, 186, 170),
+                        new RectangleF(textX, top + 33, titleWidth + 5, 18), text);
+                }
+                if (statusWidth > 0)
+                {
+                    var status = new RectangleF(textX + titleWidth + 12, top + 17, statusWidth, 26);
+                    Fill(g, upToDate ? Color.FromArgb(40, 61, 46) : Color.FromArgb(76, 49, 27), status);
+                    DrawText(g, statusText, fReading, upToDate ? Color.FromArgb(187, 223, 189) : Ember, status, center);
+                }
+
+                Line(g, Color.FromArgb(115, 106, 86, 75), right - 32, top + 15, right - 32, bottom - 15);
+                float cx = right - 16, cy = top + height / 2;
+                Line(g, PaperHi, cx - 4, cy - 2, cx, cy + 2, 1.6f);
+                Line(g, PaperHi, cx, cy + 2, cx + 4, cy - 2, 1.6f);
             }
-            if (UpdateAvailable)
-            {
-                OpenGamePrompt(gameNew);
-            }
-            else
-            {
-                LoadNotes(false);
-            }
+            AddHot(button, "version", OpenVersions);
         }
 
         // A link as a slanted dog tag: the site's mark in white on a red block, its name and what it is beside it on
@@ -3246,7 +3075,8 @@ namespace AO40Launcher
 
             bool failed = updState == UpdState.Failed;
             bool noGame = !updLauncher && gameExe == null;
-            Caps(g, L.T(failed ? "UPDATE FAILED" : noGame ? "DOWNLOAD THE GAME" : "UPDATE AVAILABLE"), fTitle, failed ? Crimson : PaperHi,
+            bool downgrade = !updLauncher && IsDowngrade(gameTarget);
+            Caps(g, L.T(failed ? "UPDATE FAILED" : noGame ? "DOWNLOAD THE GAME" : downgrade ? "DOWNGRADE" : "UPDATE AVAILABLE"), fTitle, failed ? Crimson : PaperHi,
                 new RectangleF(box.X, box.Y + 22, box.Width, 22), 2.4f);
             if (failed)
             {
@@ -3258,9 +3088,14 @@ namespace AO40Launcher
             {
                 string have = inst == null ? null : "v" + inst.Version;
                 DrawText(g, noGame ? L.F("The game program is not downloaded yet. Download {0}?", ver)
+                    : updLauncher ? L.F("Update the launcher from {0} to {1}?", "v" + Updates.Current, ver)
+                    : downgrade ? L.F("Downgrade the game from {0} to {1}?", have, ver)
+                    : have != null && !Updates.Newer(gameTarget.Version, inst.Version) ? L.F("Install {0}?", ver)
                     : have == null ? L.F("Version {0} is out. Update now?", ver)
                     : L.F("Version {0} is out, you have {1}. Update now?", ver, have), fLabel, TextLight, line1, text);
                 DrawText(g, L.T(noGame ? "The launcher downloads and installs it by itself."
+                    : updLauncher ? "The launcher restarts by itself when the update is installed."
+                    : downgrade ? "Settings and saves are kept."
                     : "Settings and saves are kept. After LATER the launcher stops asking; the ! by the version stays until you update."),
                     fSmall, TextDim, line2, text);
             }
@@ -3268,8 +3103,8 @@ namespace AO40Launcher
             var go = new RectangleF(box.X + box.Width / 2 - 10 - 180, box.Bottom - 66, 180, 42);
             var later = new RectangleF(box.X + box.Width / 2 + 10, box.Bottom - 66, 180, 42);
             bool onButton = IsHover("upd_go") || IsHover("upd_later");
-            FlatButton(g, go, L.T(failed ? "RETRY" : noGame ? "DOWNLOAD" : "UPDATE"), fBtn, true, IsHover("upd_go") || (!onButton && promptSel == 0), false);
-            FlatButton(g, later, L.T("LATER"), fBtn, false, IsHover("upd_later") || (!onButton && promptSel == 1), false);
+            FlatButton(g, go, L.T(failed ? "RETRY" : noGame ? "DOWNLOAD" : downgrade ? "DOWNGRADE" : "UPDATE"), fBtn, true, IsHover("upd_go") || (!onButton && promptSel == 0), false);
+            FlatButton(g, later, L.T(downgrade ? "CANCEL" : "LATER"), fBtn, false, IsHover("upd_later") || (!onButton && promptSel == 1), false);
             AddHot(go, "upd_go", StartUpdate);
             AddHot(later, "upd_later", ClosePrompt);
         }
@@ -3715,7 +3550,7 @@ namespace AO40Launcher
                 else
                 {
                     sb.AppendLine("launcher " + Updates.Current + " -> " + (m.Launcher == null ? "-" : m.Launcher.Version) +
-                        (Updates.LauncherMismatch(m) ? " replace" : " keep"));
+                        (Updates.LauncherUpdateAvailable(m) ? " replace" : " keep"));
                     Updates.Installed inst = Updates.InstalledGame();
                     sb.AppendLine("cpu avx2 " + Cpu.HasAvx2() + ", default branch " + (m.DefaultBranch() == null ? "-" : m.DefaultBranch().Id));
                     sb.AppendLine("installed " + (inst == null ? "unknown" : inst.Branch + " " + inst.Version));
@@ -3743,7 +3578,7 @@ namespace AO40Launcher
                         return;
                     }
                     var st = new Settings();
-                    Manifest.Branch br = m.Find(opt("branch") ?? st["game_branch"]) ?? m.DefaultBranch();
+                    Manifest.Branch br = m.Find(opt("branch")) ?? m.BranchFor(Updates.InstalledGame()?.Branch);
                     Manifest.GameBuild b = br == null ? null : opt("version") != null ? br.Find(opt("version")) : br.Latest;
                     if (b == null)
                     {
@@ -3850,11 +3685,9 @@ namespace AO40Launcher
                     form.SnapshotUpdate(parts[0] == "installing" ? LauncherForm.UpdState.Installing
                         : parts[0] == "failed" ? LauncherForm.UpdState.Failed : LauncherForm.UpdState.Downloading, p);
                 }
-                if (Updates.NotesFile != null)
-                {
-                    form.SnapshotNotes();
-                }
                 UiScreen scr = opt("screen") == "settings" ? UiScreen.Settings : opt("screen") == "install" ? UiScreen.Install : UiScreen.Main;
+                if (args.Contains("--versions-ui") || opt("versions-ui") != null)
+                    form.OpenVersions(opt("versions-ui"));
                 form.Snapshot(snap, t, sl, scr, opt("ask"));
                 return;
             }

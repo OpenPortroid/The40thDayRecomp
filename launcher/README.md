@@ -75,41 +75,39 @@ look and code, with this game's executable, files, settings and art.
   the retail package `TU_12K226O_0000008000000.00000000000O2` (SHA-256 checked) or its extracted `default.xexp`
   (SHA-1 checked). The launcher reads both directly. The patches go to `assets`. Another title update is refused.
 - **Updates** (`src\ReleaseCatalog.cs`, `src\Manifest.cs`, `src\Updates.cs`): the launcher reads GitHub Releases and
-  `versions.json` off the UI thread. Keep the standalone launcher release (`launcher-v<version>`) marked **Latest**.
+  `versions.json` off the UI thread. The version badge opens the branch picker. Choose a branch to see its releases, then open a release to read
+  its shared notes and install the selected build.
   Stable game tags (`v<version>`) supply `ArmyOfTwo40thDay-v<version>.zip` for AVX2 and
   `ArmyOfTwo40thDay-v<version>-avx1.zip` for AVX. Discovered assets use GitHub's SHA-256 digest.
   `versions.json` remains available for fallback and other branches such as Experimental.
-  - **The launcher** follows the release marked Latest, with `versions.json` as fallback. When its version differs, it downloads
-    `ArmyOfTwo40thDayLauncher.exe` to `update.tmp`, checks the SHA-256, renames itself to `<exe>.old` (removed by the
-    next start), puts the new one in place and starts it with `--after-update=<ver>`. A launcher started that way does
-    not replace itself again on that start (no restart loop when the file and the build disagree). On a failure:
-    RETRY, or LATER to go on with this one.
-  - **The game.** The first start picks the branch (`game_branch` in the ini): the installed build's, else the first
-    branch the CPU runs that has a version (main with AVX2, avx1 without). The installed build is
+  - **The launcher** offers the newest stable `launcher-v<version>` release with a verified executable asset.
+    The version window also offers it through UPDATE LAUNCHER. After checking the SHA-256, the launcher renames
+    the current EXE, moves the new one into place and restarts with the original command-line options.
+    If Windows cannot start the new executable, the launcher restores the previous one.
+  - **The game.** The launcher uses the installed build's branch when the CPU supports it and releases are available.
+    For a fresh install it selects a compatible branch (main with AVX2, avx1 without). The installed build is
     `ao40recomp.version` next to the game (`branch = ...`, `version = ...`). When it is not the latest of the branch, a
     window offers the update; LATER sets `game_update_muted` and the launcher does not ask again until the game is the
-    latest of its branch, while the version at the top right keeps `! v0.1 · Main · new: v0.2` (click: the window).
+    latest of its branch. The version badge continues to show the available update.
     The first start without `ao40recomp.exe` automatically downloads the newest game build for the CPU, then opens the
     game-file import screen. UPDATE downloads the branch's `.zip`, checks the SHA-256, unpacks it and copies it over the folder: the user's
     `settings\*.toml` and the launcher itself are kept, the disc's game files (`assets`) are not in the archive.
-    Settings → Advanced: Game build, Game version (the latest or an older one: going back is the same installation; a
+    Settings → Version and Files: Game version (the latest or an older one: going back is the same installation; a
     build chosen older than the latest is not asked about) and INSTALL. A game found elsewhere (`game_path`, the
     repository's build) is left alone.
   - **Releasing**: publish the release as usual, then `python launcher\tools\release_json.py game --branch main
     --version 0.2 --zip <zip> --url <asset url>` (it first writes `ao40recomp.version` into the archive, so upload the
     archive after running it) and, for a new launcher, `release_json.py launcher --version <Updates.Version> --exe
     bin\ArmyOfTwo40thDayLauncher.exe --url <asset url>`; commit and push `versions.json`. `Updates.Version` must be
-    the version written for the launcher. Publish launcher updates separately and mark them **Latest**. Publish game releases
-    without changing Latest. For a private repository, sign in with `gh auth login` using an account with repository access.
+    the version written for the launcher. Publish each launcher build under a stable `launcher-v<version>` tag.
+    For a private repository, sign in with `gh auth login` using an account with repository access.
     The launcher uses the active GitHub CLI login if anonymous access is denied. It also accepts an explicit
     `AO40_GITHUB_TOKEN` with repository read access and Contents permission.
   - Debug: `--manifest=<file or url>` (download URLs may be `file:///`), `--pretend-version=<ver>`,
     `--pretend-no-avx2`, `--check-update=<out>` (what the launcher would do), `--update-game=<log> [--branch=]
     [--version=]` (install without the window), `--update-ui=downloading|installing|failed[:<0..1>]` with `--snapshot`.
-- **What's new.** The first start after the game was updated (`seen_version` in the launcher's ini differs from the
-  installed game version) fetches the description of release `v<version>` from GitHub and shows it in a window; a click
-  on the version at the top right shows it again. Debug: `--notes-file=<md>` with `--snapshot` renders the window from
-  a file.
+  - Use `--snapshot=<png> --versions-ui` for the branch picker, `--versions-ui=` for the release list, and
+    `--versions-ui=<version>` for release details with a local manifest.
 
 - **Mask Creator** opens the bundled editor in a separate window. The editor connects to the selected game's `assets`
   folder automatically. Select a slot and press the save button to write it to the game. This window uses the Microsoft

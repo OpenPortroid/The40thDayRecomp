@@ -25,11 +25,7 @@ namespace AO40Launcher
             { "fps", "120" },
             { "fps_overlay", "0" },
             { "language", "auto" },
-            { "seen_version", "" }, // the game version whose release notes were shown
-            // versions.json (Updates.cs): the game's branch ("" until the first start picks one by the CPU), the
-            // version chosen in Advanced ("" the latest), and "1" when the player said LATER to an update: no
-            // question until the game is the latest of its branch again (the ! by the version stays).
-            { "game_branch", "" },
+            // The selected game version (empty for latest) and whether the startup update prompt is muted.
             { "game_pick", "" },
             { "game_update_muted", "0" },
             { "mouse_aim", "1" },

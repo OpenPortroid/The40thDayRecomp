@@ -61,6 +61,8 @@ namespace AO40Launcher
             a("BACK", "НАЗАД", "RETOUR", "ZURÜCK", "ATRÁS", "INDIETRO");
             a("SETTINGS", "НАСТРОЙКИ", "PARAMÈTRES", "EINSTELLUNGEN", "AJUSTES", "IMPOSTAZIONI");
             a("EXIT", "ВЫХОД", "QUITTER", "BEENDEN", "SALIR", "ESCI");
+            a("Open this website in your browser?", "Открыть этот сайт в браузере?", "Ouvrir ce site dans votre navigateur ?",
+              "Diese Website im Browser öffnen?", "¿Abrir este sitio web en el navegador?", "Aprire questo sito nel browser?");
             a("PLAY", "ИГРАТЬ", "JOUER", "SPIELEN", "JUGAR", "GIOCA");
             a("INSTALL", "УСТАНОВИТЬ", "INSTALLER", "INSTALLIEREN", "INSTALAR", "INSTALLA");
             a("LOOKING FOR A HOST…", "ПОИСК ХОСТА…", "RECHERCHE D'UN HÔTE…", "SUCHE HOST…", "BUSCANDO ANFITRIÓN…", "RICERCA HOST…");
@@ -208,7 +210,7 @@ namespace AO40Launcher
             a("DISPLAY", "ЭКРАН", "AFFICHAGE", "ANZEIGE", "PANTALLA", "SCHERMO");
             a("GAME", "ИГРА", "JEU", "SPIEL", "JUEGO", "GIOCO");
             a("VERSION AND FILES", "ВЕРСИЯ И ФАЙЛЫ", "VERSION ET FICHIERS", "VERSION UND DATEIEN", "VERSIÓN Y ARCHIVOS", "VERSIONE E FILE");
-            a("VERSION {0}", "ВЕРСИЯ {0}", "VERSION {0}", "VERSION {0}", "VERSIÓN {0}", "VERSIONE {0}");
+            a("Versions", "Версии", "Versions", "Versionen", "Versiones", "Versioni");
             a("Game folder", "Папка игры", "Dossier du jeu", "Spielordner", "Carpeta del juego", "Cartella del gioco");
             a("{0} · {1} free", "{0} · свободно {1}", "{0} · {1} libres", "{0} · {1} frei", "{0} · {1} libres", "{0} · {1} liberi");
             a("next to the game program (not found yet)", "рядом с программой игры (пока не найдена)",
@@ -953,7 +955,6 @@ namespace AO40Launcher
               "OpenPortroid: gioca con chiunque su internet tramite il server OpenPortroid, senza VPN né porte aperte. Steam non è ancora disponibile.");
 
             // --- Advanced ---
-            a("Game build", "Сборка игры", "Version du jeu", "Spiel-Build", "Compilación del juego", "Build del gioco");
             a("Which build of the game to install. Main needs a processor with AVX2; AVX1 runs on older " +
               "processors (the launcher picks it by itself on the first start); Experimental gets changes first.",
               "Какую сборку игры устанавливать. Основной нужен процессор с AVX2; AVX1 работает на старых процессорах " +
@@ -968,7 +969,20 @@ namespace AO40Launcher
               "più vecchi (il launcher la sceglie da solo al primo avvio); Sperimentale riceve le modifiche per prima.");
             a("Main", "Основная", "Principale", "Haupt", "Principal", "Principale");
             a("Experimental", "Экспериментальная", "Expérimentale", "Experimentell", "Experimental", "Sperimentale");
-            a("(needs AVX2)", "(нужен AVX2)", "(AVX2 requis)", "(braucht AVX2)", "(requiere AVX2)", "(richiede AVX2)");
+            a("No versions available", "Нет доступных версий", "Aucune version disponible", "Keine Versionen verfügbar", "No hay versiones disponibles", "Nessuna versione disponibile");
+            a("Incompatible with this CPU", "Несовместимо с этим процессором", "Incompatible avec ce processeur", "Mit dieser CPU inkompatibel", "Incompatible con este procesador", "Non compatibile con questa CPU");
+            a("CHOOSE A BRANCH", "ВЫБЕРИТЕ ВЕТКУ", "CHOISIR UNE BRANCHE", "ZWEIG AUSWÄHLEN", "ELIGE UNA RAMA", "SCEGLI UN RAMO");
+            a("GAME VERSIONS", "ВЕРСИИ ИГРЫ", "VERSIONS DU JEU", "SPIELVERSIONEN", "VERSIONES DEL JUEGO", "VERSIONI DEL GIOCO");
+            a("CHECK UPDATES", "ПРОВЕРИТЬ ОБНОВЛЕНИЯ", "VÉRIFIER LES MISES À JOUR", "UPDATES PRÜFEN", "BUSCAR ACTUALIZACIONES", "CONTROLLA AGGIORNAMENTI");
+            a("Checking releases…", "Проверка релизов…", "Recherche des versions…", "Suche nach Versionen…", "Buscando versiones…", "Ricerca delle versioni…");
+            a("Loading release notes…", "Загрузка списка изменений…", "Chargement des notes…", "Versionshinweise werden geladen…", "Cargando las notas…", "Caricamento delle note…");
+            a("DOWNGRADE", "ОТКАТИТЬ", "RÉTROGRADER", "ZURÜCKSTUFEN", "VOLVER A ESTA VERSIÓN", "TORNA A QUESTA VERSIONE");
+            a("Downgrade the game from {0} to {1}?", "Откатить игру с {0} до {1}?", "Revenir de {0} à {1} ?", "Spiel von {0} auf {1} zurückstufen?", "¿Volver de {0} a {1}?", "Tornare da {0} a {1}?");
+            a("UPDATE LAUNCHER TO {0}", "ОБНОВИТЬ ЛАУНЧЕР ДО {0}", "LANCEUR VERS {0}", "LAUNCHER AUF {0}", "ACTUALIZAR LANZADOR A {0}", "AGGIORNA LAUNCHER A {0}");
+            a("Update the launcher from {0} to {1}?", "Обновить лаунчер с {0} до {1}?", "Mettre le lanceur à jour de {0} à {1} ?", "Launcher von {0} auf {1} aktualisieren?", "¿Actualizar el lanzador de {0} a {1}?", "Aggiornare il launcher da {0} a {1}?");
+            a("Install {0}?", "Установить {0}?", "Installer {0} ?", "{0} installieren?", "¿Instalar {0}?", "Installare {0}?");
+            a("Settings and saves are kept.", "Настройки и сохранения сохранятся.", "Les réglages et les sauvegardes sont conservés.", "Einstellungen und Spielstände bleiben erhalten.", "Se conservan los ajustes y las partidas.", "Impostazioni e salvataggi vengono conservati.");
+            a("Could not restart the launcher.", "Не удалось перезапустить лаунчер.", "Impossible de redémarrer le lanceur.", "Launcher konnte nicht neu starten.", "No se pudo reiniciar el lanzador.", "Impossibile riavviare il launcher.");
             a("Game version", "Версия игры", "Version du jeu", "Spielversion", "Versión del juego", "Versione del gioco");
             a("The version of the build to install: the latest, or an older one to go back to. " +
               "An older one is not offered for updating; the ! by the version still shows the newer one.",

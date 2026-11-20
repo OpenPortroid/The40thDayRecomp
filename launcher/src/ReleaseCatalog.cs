@@ -120,7 +120,9 @@ namespace AO40Launcher
                 if (releases == null) throw new InvalidDataException("Invalid GitHub release list");
                 foreach (object release in releases)
                 {
-                    AddGameAssets(games, release as IDictionary<string, object>);
+                    var published = release as IDictionary<string, object>;
+                    AddGameAssets(games, published);
+                    AddLauncherAsset(data, published);
                 }
                 if (!more) break;
             }
@@ -140,25 +142,21 @@ namespace AO40Launcher
             }
             foreach (var branch in data.Branches) Manifest.SortNewestFirst(branch.Versions);
 
-            try
+        }
+
+        static void AddLauncherAsset(Manifest.Data data, IDictionary<string, object> release)
+        {
+            if (!Published(release)) return;
+            string tag = Manifest.Str(release, "tag_name");
+            const string prefix = "launcher-v";
+            if (!tag.StartsWith(prefix, StringComparison.Ordinal)) return;
+            string version = tag.Substring(prefix.Length);
+            if (Updates.Parse(version) == null) return;
+            if (data.Launcher != null && Updates.Newer(data.Launcher.Version, version)) return;
+            var asset = FindAsset(release, Updates.LauncherExe);
+            if (asset != null)
             {
-                bool unused;
-                var release = Read("/latest", out unused) as IDictionary<string, object>;
-                if (!Published(release)) return;
-                string version = Manifest.Str(release, "tag_name");
-                const string prefix = "launcher-v";
-                if (!version.StartsWith(prefix, StringComparison.Ordinal)) return;
-                version = version.Substring(prefix.Length);
-                if (Updates.Parse(version) == null) return;
-                var asset = FindAsset(release, Updates.LauncherExe);
-                if (asset != null)
-                {
-                    data.Launcher = new Manifest.LauncherBuild { Version = version, Url = asset.Url, Sha256 = asset.Sha256 };
-                }
-            }
-            catch (WebException)
-            {
-                // Game builds are available even if GitHub's Latest endpoint fails.
+                data.Launcher = new Manifest.LauncherBuild { Version = version, Url = asset.Url, Sha256 = asset.Sha256 };
             }
         }
 
@@ -184,6 +182,7 @@ namespace AO40Launcher
                     builds.Add(new Manifest.GameBuild
                     {
                         Branch = branch, Version = version, Date = date, Url = asset.Url, Sha256 = asset.Sha256,
+                        Notes = Manifest.Str(release, "body"),
                     });
                 }
             }

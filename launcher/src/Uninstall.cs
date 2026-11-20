@@ -36,10 +36,6 @@ namespace AO40Launcher
             {
                 LanguageChanged();
             }
-            if (r.Changed != null)
-            {
-                r.Changed();
-            }
         }
 
         // Debug (--snapshot with --ask=uninstall): that question open.
