@@ -6,6 +6,8 @@
 #include <rex/cvar.h>
 #include <rex/ppc.h>
 
+#include "coop.h"
+
 REXCVAR_DECLARE(bool, ao2_fps_unlock);
 REXCVAR_DECLARE(int32_t, ao2_fps_target);
 REXCVAR_DECLARE(int32_t, ao2_present_interval);
@@ -79,4 +81,28 @@ void AO2MovieQuadHook(PPCRegister &width, PPCRegister &height, PPCRegister &left
     left.f64 = (width.u32 - fitted_width) * 0.5;
     width.u64 = fitted_width;
   }
+}
+
+namespace
+{
+  thread_local bool t_coop_camera = false;
+}
+
+// The camera preset affects aim and therefore the lockstep simulation.
+// Both peers select the Xbox widescreen preset even if their windows differ.
+void AO2CoopCameraAspectHook(PPCRegister &aspect)
+{
+  if (t_coop_camera)
+  {
+    aspect.f64 = 16.0 / 9.0;
+  }
+}
+
+extern "C" REX_FUNC(__imp__sub_8243BF40);
+extern "C" REX_FUNC(sub_8243BF40)
+{
+  const bool outer = t_coop_camera;
+  t_coop_camera = ao2::coop::SessionPlayers(base) != 0;
+  __imp__sub_8243BF40(ctx, base);
+  t_coop_camera = outer;
 }

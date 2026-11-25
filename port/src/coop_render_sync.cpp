@@ -19,7 +19,8 @@
 // The skeletal meshes' LogicalLODLevel (SkeletalMeshComponent +1156, AO2's
 // own; AO2Character.OnChangedLogicalLOD) differed between the machines too
 // (a guard 2 on one, 0 on the other: it follows each player's view). It is
-// set to 0 (the full one) at the same point. render_sync.log counts, a line
+// set to 0 (the full one) at the same point and after the viewport's LOD
+// calculation. The renderer still chooses its own visual LOD. render_sync.log counts, a line
 // a second, the meshes whose level changed between world ticks (outside the
 // simulation) and inside them (the simulation sets it itself).
 #include "coop.h"
@@ -44,18 +45,28 @@ namespace
   using ao2::guest::LoadU32;
   using ao2::guest::StoreU32;
 
+  struct AnimationFlag
+  {
+    const char *name;
+    bool set;
+    int32_t offset = -1;
+    uint32_t mask = 0;
+  };
+
   struct Offsets
   {
     int32_t world_info = -1, time_seconds = -1, pawn_list = -1, next_pawn = -1, weapon = -1, all_components = -1,
             actor_render = -1, component_render = -1;
     int32_t logical_lod = -1;
+    AnimationFlag flags[4] = {{"bUpdateSkelWhenNotRendered", true}, {"bTickAnimNodesWhenNotRendered", true},
+                              {"bIgnoreControllersWhenNotRendered", false}, {"bEnableUpdateRateOptimizations", false}};
     uint32_t primitive = 0, skeletal = 0;
     bool ok = false;
   };
 
   // LogicalLODLevel of the meshes this machine forced, as the last world tick
   // left it; the changes counted for render_sync.log.
-  std::unordered_map<uint32_t, uint32_t> g_lod_after_tick;
+  thread_local std::unordered_map<uint32_t, uint32_t> g_lod_after_tick;
   std::vector<uint32_t> g_forced_meshes;
   uint32_t g_lod_between = 0, g_lod_in_tick = 0, g_meshes = 0, g_ticks = 0;
 
@@ -77,6 +88,8 @@ namespace
       o.primitive = ao2::ue3::FindClass(base, "PrimitiveComponent");
       o.skeletal = ao2::ue3::FindClass(base, "SkeletalMeshComponent");
       o.logical_lod = ao2::ue3::PropertyOffset(base, "SkeletalMeshComponent", "LogicalLODLevel");
+      for (auto &flag : o.flags)
+        ao2::ue3::BoolProperty(base, "SkeletalMeshComponent", flag.name, flag.offset, flag.mask);
       o.ok = o.world_info >= 0 && o.time_seconds >= 0 && o.pawn_list >= 0 && o.next_pawn >= 0 &&
              o.all_components >= 0 && o.actor_render >= 0 && o.component_render >= 0 && o.primitive;
     }
@@ -105,6 +118,14 @@ namespace
           auto it = g_lod_after_tick.find(component);
           g_lod_between += it != g_lod_after_tick.end() && it->second != level;
           StoreU32(base, at, 0);
+          for (const auto &flag : o.flags)
+          {
+            if (flag.offset < 0 || !flag.mask)
+              continue;
+            const uint32_t flags_at = component + uint32_t(flag.offset);
+            const uint32_t bits = LoadU32(base, flags_at);
+            StoreU32(base, flags_at, flag.set ? bits | flag.mask : bits & ~flag.mask);
+          }
           g_forced_meshes.push_back(component);
         }
       }
@@ -118,6 +139,7 @@ namespace ao2::coop
   {
     if (!REXCVAR_GET(ao2_coop_force_rendered) || !InNetworkGame(base))
     {
+      g_lod_after_tick.clear();
       return;
     }
     const Offsets &o = Get(base);
@@ -151,11 +173,11 @@ namespace ao2::coop
 
   void ForceRenderedAfterWorldTick(const uint8_t *base)
   {
-    const Offsets &o = Get(base);
-    if (g_forced_meshes.empty() || o.logical_lod < 0)
+    if (g_forced_meshes.empty())
     {
       return;
     }
+    const Offsets &o = Get(base);
     g_lod_after_tick.clear();
     for (uint32_t mesh : g_forced_meshes)
     {
@@ -179,3 +201,19 @@ namespace ao2::coop
     }
   }
 } // namespace ao2::coop
+
+// TU3's view-based skeletal LOD calculation. Keep the visual result but
+// prevent a camera-dependent write to the logical animation LOD of a pawn
+// mesh already covered by ForceRenderedBeforeWorldTick.
+extern "C" REX_FUNC(__imp__sub_82A3FF20);
+extern "C" REX_FUNC(sub_82A3FF20)
+{
+  const uint32_t mesh = ctx.r3.u32;
+  __imp__sub_82A3FF20(ctx, base);
+  if (g_lod_after_tick.contains(mesh) && ao2::coop::InNetworkGame(base) &&
+      REXCVAR_GET(ao2_coop_force_rendered))
+  {
+    constexpr uint32_t kLogicalLod = 1156; // the store in sub_82A3FF20
+    StoreU32(base, mesh + kLogicalLod, 0);
+  }
+}

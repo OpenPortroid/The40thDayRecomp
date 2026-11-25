@@ -38,3 +38,10 @@ address = 0x82BF0408
 name = "AO2MovieQuadHook"
 registers = ["r5", "r6", "f1"]
 after_instruction = true
+
+# AO2CameraActor creation (sub_8243BF40). The viewport aspect in f1
+# selects an authored camera preset at a threshold of 1.7.
+[[midasm_hook]]
+address = 0x8243C030
+name = "AO2CoopCameraAspectHook"
+registers = ["f1"]

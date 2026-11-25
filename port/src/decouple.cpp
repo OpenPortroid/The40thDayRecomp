@@ -53,6 +53,7 @@
 #include <rex/cvar.h>
 #include <rex/ppc.h>
 
+#include "aspect_ratio.h"
 #include "coop.h"
 #include "coop_invite.h"
 #include "draw_trace.h"
@@ -88,6 +89,7 @@ namespace
   constexpr uint32_t kRandState = 0x83725790;       // shared rand() state
   constexpr uint32_t kEngineTick = 0x829B3D48;      // UGameEngine::Tick, GEngine vtable +304
   constexpr uint32_t kRedrawViewports = 0x82996190; // (GEngine) the viewport draw
+  constexpr uint32_t kWorldIsPaused = 0x829E8F28;    // UWorld::IsPaused
   constexpr uint32_t kWorldInfoTimeSeconds = 732;
   constexpr uint32_t kWorldInfoRealTimeSeconds = 736;
   constexpr uint32_t kWorldInfoDeltaSeconds = 740;
@@ -159,6 +161,7 @@ namespace
   uint32_t g_world_steps = 0; // world ticks run (GEngine->Tick of a simulation step)
   double g_world_step_ms = 0; // start of the frame of the last world tick
   bool g_in_extra_draw = false;
+  thread_local bool t_drawing_paused_world = false;
   bool g_network = false; // in a network game last frame
 
   // Network game: the settings to take at the next level start (the host's,
@@ -401,6 +404,11 @@ namespace ao2::decouple
     return g_in_extra_draw;
   }
 
+  bool DrawingPausedWorld()
+  {
+    return t_drawing_paused_world;
+  }
+
   double Alpha()
   {
     double period = 1000.0 / g_settings.sim_hz;
@@ -448,6 +456,38 @@ namespace ao2::decouple
   }
 } // namespace ao2::decouple
 
+// FSceneViewFamily's gameplay constructor. In lockstep the native real
+// time is constant across extra draws, so the renderer reuses its temporal
+// view on those frames. Give the view family its own clock without changing
+// WorldInfo or the time seen by the gameplay camera.
+extern "C" REX_FUNC(__imp__sub_82843860);
+extern "C" REX_FUNC(sub_82843860)
+{
+  constexpr uint32_t kPrimaryViewFamily = 0x82BD5134;
+  if (uint32_t(ctx.lr) != kPrimaryViewFamily || !ao2::decouple::Active() ||
+      !REXCVAR_GET(ao2_decouple_world_time) || !ao2::coop::InNetworkGame(base))
+  {
+    __imp__sub_82843860(ctx, base);
+    return;
+  }
+
+  static uint32_t last_world = 0;
+  static double last_guest_time = 0.0, start_ms = 0.0, start_time = 0.0;
+  const uint32_t world = LoadU32(base, kWorld);
+  const double native_time = ctx.f3.f64;
+  const double now_ms = NowMs();
+  if (start_ms == 0.0 || last_world != world || native_time < last_guest_time || ao2::decouple::DrawingPausedWorld())
+  {
+    last_world = world;
+    start_ms = now_ms;
+    start_time = native_time;
+  }
+  last_guest_time = native_time;
+  ctx.f3.f64 = start_time + (now_ms - start_ms) * 0.001;
+  __imp__sub_82843860(ctx, base);
+  ctx.f3.f64 = native_time;
+}
+
 // UGameEngine::Tick(this, DeltaSeconds f1): on a render-only frame only the
 // viewport draw.
 extern "C" REX_FUNC(__imp__sub_829B3D48);
@@ -479,12 +519,31 @@ extern "C" REX_FUNC(sub_829B3D48)
 extern "C" REX_FUNC(__imp__sub_82996190);
 extern "C" REX_FUNC(sub_82996190)
 {
+  ao2::aspect::ScopedViewport viewport(base, ao2::aspect::ViewportUse::Render);
+  const uint32_t controller = ao2::guest::LocalController(base);
+  const uint32_t world = LoadU32(base, kWorld);
+  if (controller && world && ao2::guest::Call(ctx, base, kWorldIsPaused, ao2::guest::ScratchStack(ctx), world))
+  {
+    // TimeSeconds stops advancing on pause. Subtracting the running frame
+    // fraction from it makes the renderer's time oscillate each step.
+    const bool was_paused = t_drawing_paused_world;
+    t_drawing_paused_world = true;
+    __imp__sub_82996190(ctx, base);
+    t_drawing_paused_world = was_paused;
+    return;
+  }
+  // The draw itself can update camera modifiers and render timestamps.
+  // In lockstep they must see world time, never the local interpolation clock.
+  if (ao2::coop::InNetworkGame(base))
+  {
+    __imp__sub_82996190(ctx, base);
+    return;
+  }
   static int32_t world_info_offset = -1;
   if (world_info_offset < 0)
   {
     world_info_offset = ao2::ue3::PropertyOffset(base, "Actor", "WorldInfo");
   }
-  uint32_t controller = ao2::guest::LocalController(base);
   uint32_t info = controller && world_info_offset >= 0 ? LoadU32(base, controller + world_info_offset) : 0;
   if (!ao2::decouple::Active() || !info || !REXCVAR_GET(ao2_decouple_world_time))
   {
@@ -526,6 +585,7 @@ extern "C" REX_FUNC(sub_82C101D0)
     g_stats.world_updates_skipped++;
     return;
   }
+  ao2::aspect::ScopedViewport viewport(base, ao2::aspect::ViewportUse::Simulation);
   __imp__sub_82C101D0(ctx, base);
 }
 

@@ -1,98 +1,47 @@
-// aspect_ratio.cpp - The game renders at the window's aspect ratio instead of
-// a 16:9 picture letterboxed into it (ao2_aspect_ratio).
+// aspect_ratio.cpp - Local render sizing and the online simulation viewport.
 //
-// The engine already handles back buffers other than 1280x720: its D3D init
-// (sub_82D0C7F0) sets GScreenHeight = 720 and GScreenWidth = 720 x the display
-// aspect clamped to 900..1280 (a 4:3 display gets 960x720), and the render
-// targets, EDRAM budgets, resolves and viewports all follow GScreenWidth /
-// GScreenHeight. The display aspect comes from XGetVideoMode, which is always
-// 16:9 here, and only 900..1280 x 720 is possible that way.
-//
-// Instead, right before the init creates the device (Direct3D_CreateDevice,
-// sub_82EB0838, its only caller) the size it was given is replaced: the
-// present parameters' BackBufferWidth / BackBufferHeight and GScreenWidth /
-// GScreenHeight, which the rest of the init and the engine read afterwards.
-// Narrower than 16:9 keeps 720 lines (16:10 = 1152x720, 4:3 = 960x720),
-// wider keeps 1280 columns (21:9 = 1280x544): the picture never has more
-// pixels than 1280x720, so it still fits the EDRAM in the same number of
-// predicated tiles.
-//
-// The predicated tiling rectangles assume 1280x720 regardless: a constant
-// table of three D3DRECTs per tiling mode (4xAA 3 tiles, 2xAA 2 tiles, ...),
-// 1280 wide, 256 / 384 / 720 lines per tile. The game takes the tiling
-// surface size from the last rectangle of the mode. They are rebuilt for the
-// new size, the same number of tiles with equal heights (32-line multiples).
-//
-// Field of view: the engine keeps the horizontal one, so 16:10 sees more
-// above and below than 16:9. WidenFov in interp_camera.cpp preserves the
-// vertical gameplay field of view when the viewport is wider than 16:9.
-//
-// Menus: their 3D scenes (the Shell level) are laid out by the menu's
-// Scaleform movie, made for 1280 x 720, and were seen through a view 1280
-// wide over the 1152-wide picture at 16:10. The scene was squeezed sideways
-// and UE3's ScreenPositionScaleBias (view size over buffer size) put
-// screen-space reads of the scene depth 10% off, so the deferred shadow
-// projection shadowed the wrong pixels (hard, angular shadows across the
-// characters). See sub_82E38CB0 below.
-//
-// Live (ao2_aspect_live, the default): the ratio changes while the game runs
-// (the options' display page, F1, "auto" following the window as it is
-// resized). Writing GScreenWidth / GScreenHeight later does not do: the
-// surfaces made at init keep their pitch, and the scene came out sheared. So
-// the device and every buffer stay 1280x720 (the largest picture of every
-// ratio: 16:10 is 1152x720, 21:9 1280x544) and only the game's viewport is
-// resized, the engine's own way (FViewport::UpdateViewportRHI, as a window's
-// on the PC): the views, the canvas and the HUD take its size and draw the top
-// left of the buffers, as a split-screen half does. The native renderer
-// presents that part (GuestWidth x GuestHeight). The loading movies' viewports
-// (the movie player's own) are made at the live size, and the menus' GFx
-// viewports, set once when a screen opens, are given the new size (FitMovies).
-//
-// Not live: the size is decided once, when the game creates its device:
-// "auto" follows the window's client area at that time (the monitor in
-// fullscreen). The native renderer presents whatever size the game resolves,
-// letterboxed only when the window's aspect differs.
+// The console's 1280x720 back buffer holds every supported viewport.
+// The RHI viewport and native presentation use the local frame size.
+// Online, the main FViewport exposes console dimensions to gameplay and
+// temporarily exposes the local dimensions while the game builds the draw.
+// Loading movies and Scaleform follow the local frame, including in co-op.
 #include "aspect_ratio.h"
 
+#include "coop.h"
 #include "guest_call.h"
 #include "menu_mouse.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <windows.h>
 
 #include <rex/cvar.h>
+#include <rex/kernel/xboxkrnl/video.h>
 #include <rex/logging.h>
-#include <rex/memory/utils.h>
 #include <rex/ppc.h>
 
 REXCVAR_DEFINE_STRING(ao2_aspect_ratio, "auto", "GPU",
                       "Render aspect ratio: auto (the window's), or a ratio such as 16:10, 16:9 or 21:9");
 REXCVAR_DEFINE_BOOL(ao2_aspect_live, true, "GPU",
-                    "The aspect ratio changes while the game runs: the device is made 1280x720 and the game draws "
-                    "the part of it the ratio takes");
+                    "Update the render aspect while the game runs; otherwise keep the startup aspect");
 
 namespace
 {
-    constexpr uint32_t kScreenWidth = 0x837249B0;  // GScreenWidth
-  constexpr uint32_t kScreenHeight = 0x837249B4; // GScreenHeight
-  constexpr uint32_t kTileCounts = 0x8372495C;   // tiles per tiling mode
-  constexpr uint32_t kTileRects = 0x82153AF8;    // D3DRECT[3] per tiling mode
-  constexpr uint32_t kTilingModes = 5;
-  constexpr uint32_t kRectsPerMode = 3;
   constexpr uint32_t kOriginalWidth = 1280, kOriginalHeight = 720;
 
   std::atomic<HWND> g_window{nullptr};
   std::atomic<uint32_t> g_width{kOriginalWidth}, g_height{kOriginalHeight};
-  std::atomic<bool> g_live{false}; // the device was made 1280x720 for live changes
+  std::optional<double> g_startup_aspect; // game thread, set when live resizing is off
   // The game's viewport: an FXenonViewport (1948 bytes, its constructor
   // sub_82D036D8) made by the client's CreateViewport (sub_82D03918, a
   // vtable slot) once at start: its FViewport is at +4 (+116 SizeX, +120
@@ -127,6 +76,26 @@ namespace
   {
     value = std::byteswap(value);
     std::memcpy(base + addr, &value, 4);
+  }
+
+  // FViewport size, FXenonViewport dimensions, and FXenonViewport aspect.
+  constexpr uint32_t kViewportFields[] = {120, 124, 140, 144, 1944};
+  using ViewportFields = std::array<uint32_t, std::size(kViewportFields)>;
+
+  ViewportFields Dimensions(uint32_t width, uint32_t height)
+  {
+    return {width, height, width, height, std::bit_cast<uint32_t>(float(width) / float(height))};
+  }
+
+  void WriteDimensions(uint8_t *base, uint32_t viewport, const ViewportFields &fields)
+  {
+    for (size_t i = 0; i < fields.size(); ++i)
+      StoreU32(base, viewport + kViewportFields[i], fields[i]);
+  }
+
+  bool InOnlineSession(const uint8_t *base)
+  {
+    return ao2::coop::SessionPlayers(base) != 0;
   }
 
   // Window client area, else its monitor, else the primary monitor.
@@ -185,48 +154,12 @@ namespace
     return uint32_t(std::lround(x / 16.0)) * 16u;
   }
 
-  // Rebuilds the tiling rectangles for width x height; false (nothing written)
-  // if the table is not the 1280x720 one this was written for.
-  bool PatchTileRects(uint8_t *base, uint32_t width, uint32_t height)
-  {
-    uint32_t counts[kTilingModes];
-    for (uint32_t m = 0; m < kTilingModes; ++m)
-    {
-      counts[m] = LoadU32(base, kTileCounts + m * 4);
-      uint32_t last = kTileRects + (m * kRectsPerMode + counts[m] - 1) * 16;
-      if (counts[m] < 1 || counts[m] > kRectsPerMode || LoadU32(base, last + 8) != kOriginalWidth ||
-          LoadU32(base, last + 12) != kOriginalHeight)
-      {
-        return false;
-      }
-    }
-    uint8_t *table = base + kTileRects;
-    constexpr size_t kTableSize = kTilingModes * kRectsPerMode * 16;
-    rex::memory::PageAccess old_access{};
-    rex::memory::Protect(table, kTableSize, rex::memory::PageAccess::kReadWrite, &old_access);
-    for (uint32_t m = 0; m < kTilingModes; ++m)
-    {
-      uint32_t rows = ((height + counts[m] - 1) / counts[m] + 31) & ~31u;
-      for (uint32_t k = 0; k < counts[m]; ++k)
-      {
-        uint32_t rect = kTileRects + (m * kRectsPerMode + k) * 16;
-        StoreU32(base, rect + 0, 0);
-        StoreU32(base, rect + 4, k * rows);
-        StoreU32(base, rect + 8, width);
-        StoreU32(base, rect + 12, std::min(height, (k + 1) * rows));
-      }
-    }
-    rex::memory::Protect(table, kTableSize, old_access, nullptr);
-    return true;
-  }
-
   // The picture's size for the ratio asked for: narrower than 16:9 keeps 720
   // lines, wider keeps 1280 columns (never more pixels than 1280x720).
-  void SizeFor(uint32_t &width, uint32_t &height)
+  void SizeFor(double aspect, uint32_t &width, uint32_t &height)
   {
     width = kOriginalWidth;
     height = kOriginalHeight;
-    double aspect = RequestedAspect();
     if (aspect <= 0.0)
     {
       return;
@@ -242,48 +175,6 @@ namespace
     }
   }
 
-  // Called with the device about to be created: sets the back buffer size.
-  void ApplyAspect(PPCContext &ctx, uint8_t *base)
-  {
-    if (RequestedAspect() <= 0.0)
-    {
-      REXLOG_WARN("ao2_aspect_ratio '{}' not understood: 16:9", REXCVAR_GET(ao2_aspect_ratio));
-    }
-    if (REXCVAR_GET(ao2_aspect_live))
-    {
-      // Made at 1280x720, the largest picture of every ratio: the render
-      // targets hold any of them, and the size is set each frame (Tick).
-      g_live = true;
-      REXLOG_INFO("aspect ratio: live, the device at 1280x720");
-      return;
-    }
-    uint32_t width, height;
-    SizeFor(width, height);
-    if (width == kOriginalWidth && height == kOriginalHeight)
-    {
-      return;
-    }
-    // D3DPRESENT_PARAMETERS: BackBufferWidth, BackBufferHeight.
-    uint32_t params = ctx.r7.u32;
-    if (LoadU32(base, params) != kOriginalWidth || LoadU32(base, params + 4) != kOriginalHeight ||
-        LoadU32(base, kScreenWidth) != kOriginalWidth || LoadU32(base, kScreenHeight) != kOriginalHeight)
-    {
-      REXLOG_WARN("aspect ratio: the device is not created at 1280x720, left as it is");
-      return;
-    }
-    if (!PatchTileRects(base, width, height))
-    {
-      REXLOG_WARN("aspect ratio: unexpected tiling rectangles, rendering stays 1280x720");
-      return;
-    }
-    StoreU32(base, params, width);
-    StoreU32(base, params + 4, height);
-    StoreU32(base, kScreenWidth, width);
-    StoreU32(base, kScreenHeight, height);
-    g_width = width;
-    g_height = height;
-    REXLOG_INFO("aspect ratio: rendering at {}x{}", width, height);
-  }
   // The movies' GFx viewports. A screen (the menus, the pause menu) sets its
   // viewport once, when it opens, to the whole frame: left as it was, an open
   // menu kept the old size (drawn at the old frame, cut or short of the new
@@ -346,42 +237,100 @@ namespace
       REXLOG_INFO("aspect ratio: movie {:08X} viewport {}x{} -> {}x{}", view, w, h, width, height);
     }
   }
+  bool ResizeRenderViewport(PPCContext &ctx, uint8_t *base, uint32_t viewport, uint32_t width, uint32_t height)
+  {
+    // The RHI viewport has its own size (+4/+8, set by sub_82D0A668).
+    // The FViewport can already contain the simulation dimensions here.
+    const uint32_t rhi = LoadU32(base, viewport + 116);
+    if (width == g_width && height == g_height &&
+        (!rhi || (LoadU32(base, rhi + 4) == width && LoadU32(base, rhi + 8) == height)))
+      return false;
+
+    ao2::guest::Call(ctx, base, kUpdateViewportRHI, ao2::guest::ScratchStack(ctx), viewport + 4, 0, width, height, 1);
+    uint64_t old = uint64_t(g_width.load()) << 32 | g_height.load();
+    if (std::find(g_old_sizes.begin(), g_old_sizes.end(), old) == g_old_sizes.end())
+      g_old_sizes.push_back(old);
+    g_width = width;
+    g_height = height;
+    REXLOG_INFO("aspect ratio: render viewport {:08X} now {}x{}", viewport, width, height);
+    return true;
+  }
+
+  // The SDK may derive the guest mode from the launcher window size.
+  // Keep both guest video APIs at the console size before D3D allocates
+  // surfaces, while letting the renderer and window use the host settings.
+  void QueryConsoleVideoMode(uint8_t *base, uint32_t address)
+  {
+    rex::system::X_VIDEO_MODE mode{};
+    rex::kernel::xboxkrnl::VdQueryVideoMode(&mode);
+    mode.display_width = kOriginalWidth;
+    mode.display_height = kOriginalHeight;
+    mode.is_widescreen = 1;
+    mode.is_hi_def = 1;
+    std::memcpy(base + address, &mode, sizeof(mode));
+  }
 } // namespace
 
 namespace ao2::aspect
 {
+  void UpdateSimulationViewport(uint8_t *base)
+  {
+    const uint32_t viewport = GameViewport(base);
+    if (!viewport)
+      return;
+
+    const bool online = InOnlineSession(base);
+    const uint32_t width = online ? kOriginalWidth : g_width.load();
+    const uint32_t height = online ? kOriginalHeight : g_height.load();
+    const auto fields = Dimensions(width, height);
+    for (size_t i = 0; i < fields.size(); ++i)
+    {
+      const uint32_t address = viewport + kViewportFields[i];
+      if (LoadU32(base, address) != fields[i])
+        StoreU32(base, address, fields[i]);
+    }
+  }
+
   void Tick(PPCContext &ctx, uint8_t *base)
   {
-    uint32_t viewport = g_live ? GameViewport(base) : 0;
+    const uint32_t viewport = GameViewport(base);
     if (!viewport)
-    {
-      if (!g_live && g_height < kOriginalHeight)
-        FitMovies(ctx, base, false);
       return;
-    }
+
     uint32_t width, height;
-    SizeFor(width, height);
-    if (width == g_width && height == g_height && LoadU32(base, viewport + 4 + 116) == width &&
-        LoadU32(base, viewport + 4 + 120) == height)
-    {
-      FitMovies(ctx, base, false);
+    SizeFor(g_startup_aspect ? *g_startup_aspect : RequestedAspect(), width, height);
+    const bool resized = ResizeRenderViewport(ctx, base, viewport, width, height);
+    UpdateSimulationViewport(base);
+    FitMovies(ctx, base, resized);
+  }
+
+  ScopedViewport::ScopedViewport(uint8_t *base, ViewportUse use) : base_(base)
+  {
+    if (!InOnlineSession(base))
       return;
-    }
-    // The engine's own resize (as a window's on the PC): the views and the
-    // canvas take the viewport's size; the buffers stay 1280x720.
-    ao2::guest::Call(ctx, base, kUpdateViewportRHI, ao2::guest::ScratchStack(ctx), viewport + 4, 0, width, height, 1);
-    StoreU32(base, viewport + 140, width);
-    StoreU32(base, viewport + 144, height);
-    StoreU32(base, viewport + 1944, std::bit_cast<uint32_t>(float(width) / float(height)));
-    uint64_t old = uint64_t(g_width.load()) << 32 | g_height.load();
-    if (std::find(g_old_sizes.begin(), g_old_sizes.end(), old) == g_old_sizes.end())
+    const uint32_t viewport = GameViewport(base);
+    if (!viewport)
+      return;
+
+    const uint32_t width = g_width, height = g_height;
+    const auto fields = use == ViewportUse::Render ? Dimensions(width, height)
+                                                  : Dimensions(kOriginalWidth, kOriginalHeight);
+    for (size_t i = 0; i < saved_.size(); ++i)
     {
-      g_old_sizes.push_back(old);
+      const uint32_t address = viewport + kViewportFields[i];
+      saved_[i] = LoadU32(base, address);
+      if (saved_[i] != fields[i])
+      {
+        StoreU32(base, address, fields[i]);
+        viewport_ = viewport;
+      }
     }
-    g_width = width;
-    g_height = height;
-    REXLOG_INFO("aspect ratio: viewport {:08X} now {}x{}", viewport, width, height);
-    FitMovies(ctx, base, true);
+  }
+
+  ScopedViewport::~ScopedViewport()
+  {
+    if (viewport_ && GameViewport(base_) == viewport_)
+      WriteDimensions(base_, viewport_, saved_);
   }
 
   void SetWindow(void *native_window_handle)
@@ -397,6 +346,39 @@ namespace ao2::aspect
     return g_height;
   }
 } // namespace ao2::aspect
+
+extern "C" REX_FUNC(__imp__XGetVideoMode)
+{
+  QueryConsoleVideoMode(base, ctx.r3.u32);
+}
+
+extern "C" REX_FUNC(__imp__VdQueryVideoMode)
+{
+  QueryConsoleVideoMode(base, ctx.r3.u32);
+}
+
+// The viewport draw can update the game camera and create its view target.
+// Run those operations with the simulation dimensions even during a draw.
+extern "C" REX_FUNC(__imp__sub_824144C8);
+extern "C" REX_FUNC(sub_824144C8)
+{
+  ao2::aspect::ScopedViewport viewport(base, ao2::aspect::ViewportUse::Simulation);
+  __imp__sub_824144C8(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__sub_824144D8);
+extern "C" REX_FUNC(sub_824144D8)
+{
+  ao2::aspect::ScopedViewport viewport(base, ao2::aspect::ViewportUse::Simulation);
+  __imp__sub_824144D8(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__sub_828FD4B8);
+extern "C" REX_FUNC(sub_828FD4B8)
+{
+  ao2::aspect::ScopedViewport viewport(base, ao2::aspect::ViewportUse::Simulation);
+  __imp__sub_828FD4B8(ctx, base);
+}
 
 // TCHUD draws these screen-space items directly on UCanvas in guest pixels.
 // Apply a relative FCanvas transform so each item's textures and text share
@@ -503,7 +485,7 @@ extern "C" REX_FUNC(sub_82D036D8)
 {
   uint32_t viewport = ctx.r3.u32;
   bool resized = false;
-  if (!t_client_create && g_live && ctx.r7.u32 == kOriginalWidth && ctx.r8.u32 == kOriginalHeight &&
+  if (!t_client_create && ctx.r7.u32 == kOriginalWidth && ctx.r8.u32 == kOriginalHeight &&
       (g_width != kOriginalWidth || g_height != kOriginalHeight))
   {
     ctx.r7.u64 = g_width;
@@ -522,11 +504,38 @@ extern "C" REX_FUNC(sub_82D036D8)
   }
 }
 
+// The loading and failure screens reuse a movie viewport across launches.
+// Refresh it before playback, including when switching back to 16:9.
+extern "C" REX_FUNC(__imp__sub_82BE69F8);
+extern "C" REX_FUNC(sub_82BE69F8)
+{
+  const uint32_t movie = ctx.r3.u32;
+  __imp__sub_82BE69F8(ctx, base);
+  const uint32_t view = LoadU32(base, movie + 8); // FViewport subobject
+  if (!view || LoadU32(base, view) != kViewportVtable)
+  {
+    return;
+  }
+  const uint32_t width = g_width, height = g_height;
+  if (LoadU32(base, view + 116) != width || LoadU32(base, view + 120) != height)
+  {
+    ao2::guest::Call(ctx, base, kUpdateViewportRHI, ao2::guest::ScratchStack(ctx), view, 0, width, height, 1);
+    StoreU32(base, view + 136, width);
+    StoreU32(base, view + 140, height);
+    StoreU32(base, view + 1940, std::bit_cast<uint32_t>(float(width) / float(height)));
+  }
+}
+
 // Direct3D_CreateDevice(adapter, type, window, flags, D3DPRESENT_PARAMETERS *, IDirect3DDevice9 **).
 extern "C" REX_FUNC(__imp__sub_82EB0838);
 extern "C" REX_FUNC(sub_82EB0838)
 {
-  ApplyAspect(ctx, base);
+  const double aspect = RequestedAspect();
+  if (aspect <= 0.0)
+  {
+    REXLOG_WARN("ao2_aspect_ratio '{}' not understood: 16:9", REXCVAR_GET(ao2_aspect_ratio));
+  }
+  g_startup_aspect = REXCVAR_GET(ao2_aspect_live) ? std::nullopt : std::optional{aspect};
   __imp__sub_82EB0838(ctx, base);
 }
 

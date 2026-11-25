@@ -4,7 +4,7 @@
 // shared rand() the sync tick draws at its start (XORed in), +50 = what
 // UWorld::Tick (sub_82A01888, from UGameEngine::Tick) adds at its end: for
 // every actor of the level (FActorIterator sub_82A09DC8) it calls
-// sub_82895FA0, then Cast<PlayerController> (sub_823FDEF0, called from
+// sub_82895FA0, then checks its class with sub_823F8A50 (called from
 // 0x82A023E0) and XORs that controller's words +240..+260 (Actor.Location and
 // Actor.Rotation) into +50. Not while the world is paused (sub_829E8F28).
 // The next sync tick builds the record of the next frame with it
@@ -51,6 +51,7 @@
 #include <rex/cvar.h>
 #include <rex/ppc.h>
 
+#include "aspect_ratio.h"
 #include "coop.h"
 #include "log_files.h"
 #include "ue3_reflect.h"
@@ -65,7 +66,7 @@ REXCVAR_DEFINE_BOOL(ao2_coop_rand_log, false, "Debug",
 namespace
 {
   constexpr uint32_t kFrameSync = 0x837BD7CC;
-  constexpr uint32_t kHashCastReturn = 0x82A023E4; // after the bl Cast<PlayerController> in the hash loop
+  constexpr uint32_t kHashClassCheckReturn = 0x82A023E4;
   constexpr uint32_t kHashOffset = 240;            // Actor.Location (3 words), then Actor.Rotation (3)
 
   using ao2::coop::Load32;
@@ -188,7 +189,7 @@ namespace
   // POV location, rotation, FOV), c_vt its ViewTarget.Target, c_vp
   // ViewTarget.POV; of the view target when it is a CameraActor (the
   // player's AO2CameraActor): c_loc / c_rot its Location / Rotation, c_fov
-  // FOVAngle, c_ml / c_mr CameraModifiers_Location / _Rotation, c_prd
+  // FOVAngle, c_aspect AspectRatio, c_ml / c_mr CameraModifiers_Location / _Rotation, c_prd
   // PreciseRotationDelta, c_scl StableCameraLocation, c_ref
   // ReferenceLocation, c_ut UpdateTime, c_fvl FocusViewportLocation.
   void AppendCameraState(const uint8_t *base, uint32_t controller, std::string &out)
@@ -207,6 +208,7 @@ namespace
         {"c_loc", "Actor", "Location", 3, 0, -2},
         {"c_rot", "Actor", "Rotation", 3, 0, -2},
         {"c_fov", "CameraActor", "FOVAngle", 1, 0, -2},
+        {"c_aspect", "CameraActor", "AspectRatio", 1, 0, -2},
         {"c_ml", "CameraActor", "CameraModifiers_Location", 3, 0, -2},
         {"c_mr", "CameraActor", "CameraModifiers_Rotation", 3, 0, -2},
         {"c_prd", "CameraActor", "PreciseRotationDelta", 3, 0, -2},
@@ -288,15 +290,16 @@ namespace
   }
 } // namespace
 
-// Cast<PlayerController>(r3): the hash loop's call names the actors it takes.
-extern "C" REX_FUNC(__imp__sub_823FDEF0);
-extern "C" REX_FUNC(sub_823FDEF0)
+// The TU3 hash loop passes the actor in r3 and tests the boolean result.
+extern "C" REX_FUNC(__imp__sub_823F8A50);
+extern "C" REX_FUNC(sub_823F8A50)
 {
-  bool hash = g_in_tick && uint32_t(ctx.lr) == kHashCastReturn;
-  __imp__sub_823FDEF0(ctx, base);
+  bool hash = g_in_tick && uint32_t(ctx.lr) == kHashClassCheckReturn;
+  uint32_t actor = ctx.r3.u32;
+  __imp__sub_823F8A50(ctx, base);
   if (hash && ctx.r3.u32)
   {
-    g_actors.push_back(ctx.r3.u32);
+    g_actors.push_back(actor);
   }
 }
 
@@ -341,27 +344,23 @@ extern "C" REX_FUNC(sub_82A01888)
   ao2::coop::TeleportBeforeWorldTick(ctx, base);
   ao2::coop::ResyncBeforeWorldTick(ctx, base);
   ao2::coop::ForceRenderedBeforeWorldTick(base);
-  if (!logging)
-  {
-    g_in_world_tick = true;
-    __imp__sub_82A01888(ctx, base);
-    g_in_world_tick = false;
-    ao2::coop::ForceRenderedAfterWorldTick(base);
-    if (REXCVAR_GET(ao2_coop_rand_log) && RandLog())
-    {
-      std::fflush(RandLog());
-    }
-    return;
-  }
-  uint32_t before = Load16(base, sync + 50);
+  const uint32_t before = logging ? Load16(base, sync + 50) : 0;
   g_actors.clear();
-  g_in_tick = g_in_world_tick = true;
-  __imp__sub_82A01888(ctx, base);
+  g_in_tick = logging;
+  g_in_world_tick = true;
+  {
+    ao2::aspect::ScopedViewport viewport(base, ao2::aspect::ViewportUse::Simulation);
+    __imp__sub_82A01888(ctx, base);
+  }
   g_in_tick = g_in_world_tick = false;
   ao2::coop::ForceRenderedAfterWorldTick(base);
   if (REXCVAR_GET(ao2_coop_rand_log) && RandLog())
   {
     std::fflush(RandLog());
+  }
+  if (!logging)
+  {
+    return;
   }
 
   uint32_t after = Load16(base, sync + 50), sum = 0;

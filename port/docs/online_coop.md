@@ -246,6 +246,12 @@ Deterministic lockstep, as in the first game: the frame sync object
 told by the Plasma manager's roster instead (`+5904`, count at `+4`: 0 in the
 menus, 1 hosting alone, 2 with the partner - `ao2::coop::InNetworkGame`).
 
+Both peers use the Xbox viewport dimensions (1280x720) for gameplay and
+camera updates. The display setting still controls the RHI viewport, the
+scene projection, the HUD and the final frame. The viewport draw temporarily
+exposes its local dimensions to the game. Camera and world updates reached
+during a draw use the same simulation dimensions as a normal tick.
+
 Nothing may change the simulation on one machine only. The cutscene skip
 (`src/cutscene_skip.cpp`): a Bink movie is outside the simulation (who skipped
 waits on a black screen for the partner), so the skip is sent to the partner

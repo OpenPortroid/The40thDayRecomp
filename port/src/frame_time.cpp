@@ -37,6 +37,7 @@
 #include <rex/cvar.h>
 #include <rex/ppc.h>
 
+#include "aspect_ratio.h"
 #include "coop.h"
 #include "decouple.h"
 
@@ -117,6 +118,9 @@ namespace ao2::coop
 extern "C" REX_FUNC(__imp__sub_82C9C510);
 extern "C" REX_FUNC(sub_82C9C510)
 {
+  // The lobby can be created or joined between the frame limiter and the
+  // network tick. Set up the shared viewport before lockstep or an extra draw.
+  ao2::aspect::UpdateSimulationViewport(base);
   uint32_t delta_addr = ctx.r4.u32;
   double sim_dt = 0.0;
   if (ao2::decouple::BeginFrame(ctx, base, &sim_dt))
@@ -158,6 +162,8 @@ extern "C" REX_FUNC(sub_82C9C510)
   __imp__sub_82C9C510(ctx, base);
   auto end = std::chrono::steady_clock::now();
   g_in_tick = false;
+  // The network tick also pumps lobby events, before the world tick.
+  ao2::aspect::UpdateSimulationViewport(base);
   if (decoupled)
   {
     // A simulation step of ao2_decouple: its fixed length, on both machines

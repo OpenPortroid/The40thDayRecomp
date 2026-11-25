@@ -33,6 +33,9 @@ namespace ao2::decouple
   uint32_t WorldStep();
   double Alpha();
 
+  // The viewport is currently drawing a world that the game has paused.
+  bool DrawingPausedWorld();
+
   // Inside a draw-only frame (game thread).
   bool InExtraDraw();
 
