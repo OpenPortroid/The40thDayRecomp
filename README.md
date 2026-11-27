@@ -18,7 +18,7 @@ An unofficial Windows port of *Army of Two: The 40th Day* for Xbox 360. ReXGlue 
 
 The alpha supports the campaign solo, in local split-screen and in online co-op. You need your own copy of the Xbox 360 game and Title Update 3.
 
-[Download](https://github.com/OpenPortroid/The40thDayRecomp/releases) · [Discord](https://discord.gg/jp9QhKPz3Z) · [Report a bug](https://github.com/OpenPortroid/The40thDayRecomp/issues)
+[Download](https://github.com/OpenPortroid/The40thDayRecomp/releases/latest) · [Discord](https://discord.gg/jp9QhKPz3Z) · [Report a bug](https://github.com/OpenPortroid/The40thDayRecomp/issues)
 
 ## Requirements
 
