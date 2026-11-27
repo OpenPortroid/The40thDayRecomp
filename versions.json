@@ -1,8 +1,8 @@
 {
   "launcher": {
-    "version": "1.0.3",
-    "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/launcher-v1.0.3/ArmyOfTwo40thDayLauncher.exe",
-    "sha256": "462c3e471434a5f9fb055032c2be7bac9631522d5d0e46c568dff16efaa93336"
+    "version": "1.0.7",
+    "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/launcher-v1.0.7/ArmyOfTwo40thDayLauncher.exe",
+    "sha256": "d17b023fc3f3a65805df88882d00b4772241398689cc97c941b0db7713ef5d1b"
   },
   "branches": [
     {
@@ -12,16 +12,10 @@
       "description": "The regular build (processors with AVX2).",
       "versions": [
         {
-          "version": "1.0.1",
-          "date": "2026-11-19",
-          "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/v1.0.1/ArmyOfTwo40thDay-v1.0.1.zip",
-          "sha256": "fd39063a89473875aeaf5eb11fdc4746888333e8becdc2b82663599be14582d7"
-        },
-        {
           "version": "1.0.0",
-          "date": "2026-11-19",
+          "date": "2026-11-27",
           "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/v1.0.0/ArmyOfTwo40thDay-v1.0.0.zip",
-          "sha256": "a0b5e8d4bab560f2c95a75dc2c894b089eb9ceda2098a77ce3d21909502c4a78"
+          "sha256": "008eff42ce76b49bae6e23cacddb474c83263ba2f7798c917b3894e3455b761c"
         }
       ]
     },
@@ -31,16 +25,10 @@
       "description": "The same game for processors without AVX2.",
       "versions": [
         {
-          "version": "1.0.1",
-          "date": "2026-11-19",
-          "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/v1.0.1/ArmyOfTwo40thDay-v1.0.1-avx1.zip",
-          "sha256": "761c46c9c767fc7be12d39f731909ce8e7f911e95e9405c0deff62768f8a6396"
-        },
-        {
           "version": "1.0.0",
-          "date": "2026-11-19",
+          "date": "2026-11-27",
           "url": "https://github.com/OpenPortroid/The40thDayRecomp/releases/download/v1.0.0/ArmyOfTwo40thDay-v1.0.0-avx1.zip",
-          "sha256": "1ccf0972015804c79b19ccebe2771440f709613cca4488d3000746f0b931dae4"
+          "sha256": "78578b91a8d0e0413a3ca8d8c68c2c01101d9fcda9b2a2b9a6893cf631a07c02"
         }
       ]
     }
