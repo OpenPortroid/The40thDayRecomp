@@ -8656,6 +8656,27 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     timer.Mark(6);
 
     Viewport vp = ComputeViewport(r, rt_width, rt_height, ps && ps->shader->writes_depth());
+    // The game's depth-of-field composite builds its quad in the 1280x720
+    // scene texture's coordinates. With the shorter or narrower viewport it
+    // gets scaled a second time, leaving part of the previous image exposed.
+    // Restore the quad's coordinate space and keep the local frame's scissor.
+    constexpr uint64_t kDofCompositeVs = 0x57FEAC21170137E1ull;
+    constexpr uint64_t kDofCompositePs = 0x299705FF31C07111ull;
+    if (ps && vs->shader->ucode_data_hash() == kDofCompositeVs &&
+        ps->shader->ucode_data_hash() == kDofCompositePs && rt_width >= 1280 && rt_height >= 720 &&
+        vp.viewport.TopLeftX == 0.0f && vp.viewport.TopLeftY == 0.0f)
+    {
+      const auto width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
+      if ((width < 1280 || height < 720) && vp.viewport.Width == float(width) &&
+          vp.viewport.Height == float(height) && vp.scissor.left == 0 && vp.scissor.top == 0 &&
+          vp.scissor.right == LONG(width) && vp.scissor.bottom == LONG(height))
+      {
+        vp.ndc_offset[0] *= float(width) / 1280.0f;
+        vp.ndc_offset[1] *= float(height) / 720.0f;
+        vp.viewport.Width = 1280.0f;
+        vp.viewport.Height = 720.0f;
+      }
+    }
     Trace("    viewport %.0f,%.0f %.0fx%.0f z %g..%g (guest z scale %g offset %g%s) scissor %d,%d-%d,%d\n",
           vp.viewport.TopLeftX, vp.viewport.TopLeftY, vp.viewport.Width, vp.viewport.Height, vp.viewport.MinDepth,
           vp.viewport.MaxDepth, r.F(XE_GPU_REG_PA_CL_VPORT_ZSCALE), r.F(XE_GPU_REG_PA_CL_VPORT_ZOFFSET),

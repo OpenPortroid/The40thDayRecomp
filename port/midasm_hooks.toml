@@ -45,3 +45,10 @@ after_instruction = true
 address = 0x8243C030
 name = "AO2CoopCameraAspectHook"
 registers = ["f1"]
+
+# ULocalPlayer::CalcSceneView: select the projection for the live viewport
+# before the console scope's aspect constraint crops the scene.
+[[midasm_hook]]
+address = 0x82BC979C
+name = "AO2ScopeProjectionHook"
+registers = ["r27"]

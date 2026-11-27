@@ -30,7 +30,8 @@
 // third-person camera orbits the character, so its location is turned with
 // it around the pawn (Controller.Pawn +528, Actor.Location +240; skipped
 // when that point is not near the camera) - the pawn as drawn, between its
-// places on the last two steps like everything else.
+// places on the last two steps when interpolated, or its current position.
+// Prediction also works without decoupling or camera interpolation.
 //
 // The same call widens the drawn field of view by ao2_fov (WidenFov), with
 // or without the decoupled simulation; the camera's own FOV (which the mouse
@@ -43,14 +44,18 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <numbers>
 
 #include <rex/cvar.h>
 #include <rex/ppc.h>
 
 #include "aspect_ratio.h"
+#include "coop.h"
 #include "decouple.h"
+#include "guest_call.h"
 #include "log_files.h"
 #include "mouse_aim.h"
+#include "ue3_reflect.h"
 
 REXCVAR_DEFINE_BOOL(ao2_interp_camera, true, "Gameplay",
                     "With ao2_decouple: draw the camera between simulation steps (smooth at any frame rate, "
@@ -69,7 +74,11 @@ REXCVAR_DEFINE_DOUBLE(ao2_fov, 70.0, "Gameplay",
 namespace
 {
   constexpr uint32_t kAfterFov = 0x82BC94CC;   // return address of CalcSceneView's field of view call
+  constexpr uint32_t kMainSceneView = 0x82BD52CC;
+  thread_local bool t_unconstrained_scope = false;
   constexpr uint32_t kViewRotation = 256;      // CalcSceneView's float rotation, from its stack pointer
+  constexpr uint32_t kViewWidth = 216, kViewHeight = 220;
+  constexpr uint32_t kPlayerOrigin = 104, kPlayerSize = 112;
 
   // Farther than this between two steps: a cut, not a move.
   constexpr float kMaxMove = 1500.0f;         // world units
@@ -77,6 +86,7 @@ namespace
   constexpr float kMaxTurn = 65536.0f / 6.0f; // rotator units (60 degrees)
   constexpr float kMaxFovChange = 40.0f;      // degrees
   constexpr float kMaxOrbitRadius = 1500.0f;  // world units
+  constexpr double kShoulderAimFov = 40.0;    // before the scope lens engages
 
   constexpr uint32_t kControllerPawn = 528;
   constexpr uint32_t kActorLocation = 240;
@@ -105,6 +115,7 @@ namespace
     float rotation[3] = {};
     float fov = 0;
     bool has = false;
+    bool scoped = false;
     uint32_t pawn = 0;
     float pawn_location[3] = {};
   };
@@ -113,6 +124,7 @@ namespace
   struct PlayerViews
   {
     uint32_t player = 0;
+    uint32_t caller = 0;
     uint32_t step = 0;     // the last step a view was made on
     bool new_step = false; // its first view is not looked at yet
     bool missed = true;    // steps without a view before it
@@ -121,11 +133,12 @@ namespace
     View prev, cur;
     bool cut = true; // prev is no use (first step, or a jump)
   };
-  PlayerViews g_players[4];
+  PlayerViews g_players[12]; // four local players, three CalcSceneView callers
 
   // The local player and the location CalcSceneView is making (game thread).
   thread_local uint32_t t_view_player = 0;
   thread_local uint32_t t_view_location = 0;
+  thread_local uint32_t t_view_caller = 0;
 
   FILE *InterpLog()
   {
@@ -134,7 +147,7 @@ namespace
   }
 
   void DebugView(uint32_t step, double alpha, float yaw_in, float yaw_out, bool cut, float predict_yaw,
-                 float predict_pitch, float orbit)
+                 float predict_pitch, float orbit, bool scoped, double fov)
   {
     static int left = -1;
     if (left < 0)
@@ -153,8 +166,10 @@ namespace
     LARGE_INTEGER t, freq;
     QueryPerformanceCounter(&t);
     QueryPerformanceFrequency(&freq);
-    std::fprintf(f, "%.3f step %u alpha %.3f yaw %.1f -> %.1f%s predict yaw %.1f pitch %.1f orbit %.0f\n",
-                 double(t.QuadPart) * 1000.0 / double(freq.QuadPart), step, alpha, yaw_in, yaw_out, cut ? " cut" : "",
+    std::fprintf(f, "%.3f step %u view %08X extra %d scope %d fov %.3f alpha %.3f yaw %.1f -> %.1f%s "
+                    "predict yaw %.1f pitch %.1f orbit %.0f\n",
+                 double(t.QuadPart) * 1000.0 / double(freq.QuadPart), step, t_view_caller,
+                 int(ao2::decouple::InExtraDraw()), int(scoped), fov, alpha, yaw_in, yaw_out, cut ? " cut" : "",
                  predict_yaw, predict_pitch, orbit);
     if (--left % 256 == 0)
     {
@@ -166,7 +181,7 @@ namespace
   {
     for (PlayerViews &p : g_players)
     {
-      if (p.player == player)
+      if (p.player == player && p.caller == t_view_caller)
       {
         return p;
       }
@@ -176,11 +191,13 @@ namespace
       if (!p.player)
       {
         p.player = player;
+        p.caller = t_view_caller;
         return p;
       }
     }
     g_players[0] = PlayerViews{};
     g_players[0].player = player;
+    g_players[0].caller = t_view_caller;
     return g_players[0];
   }
 
@@ -216,11 +233,11 @@ namespace
   // two changes' in place, `fraction` of the way; false when it is the
   // step's own (a cut).
   bool Interpolate(uint8_t *base, uint32_t controller, uint32_t location, uint32_t rotation, double &fov,
-                   float &fraction)
+                   float &fraction, bool scoped)
   {
     PlayerViews &p = Views(t_view_player);
     NextStep(p);
-    if (p.new_step)
+    if (p.new_step || (p.cur.has && p.cur.scoped != scoped))
     {
       p.new_step = false;
       View v;
@@ -231,6 +248,7 @@ namespace
       }
       v.fov = float(fov);
       v.has = true;
+      v.scoped = scoped;
       v.pawn = controller ? LoadU32(base, controller + kControllerPawn) : 0;
       for (int i = 0; v.pawn && i < 3; i++)
       {
@@ -238,7 +256,7 @@ namespace
       }
       bool same = p.cur.has && std::memcmp(v.location, p.cur.location, sizeof v.location) == 0 &&
                   std::memcmp(v.rotation, p.cur.rotation, sizeof v.rotation) == 0 && v.fov == p.cur.fov &&
-                  v.pawn == p.cur.pawn;
+                  v.pawn == p.cur.pawn && v.scoped == p.cur.scoped;
       if (same && !p.missed && p.step - p.cur_step < kMaxGap)
       {
         // Not moved on this step: the last change goes on.
@@ -248,8 +266,9 @@ namespace
       {
         // A camera that stood still longer was at cur on the step before.
         uint32_t gap = p.step - p.cur_step;
-        p.cut = p.missed || !p.cur.has;
-        p.gap = gap <= kMaxGap ? gap : 1;
+        const bool lens_cut = scoped && std::max(v.fov, p.cur.fov) > 1.25f * std::min(v.fov, p.cur.fov);
+        p.cut = p.missed || !p.cur.has || p.cur.scoped != scoped || p.cur.pawn != v.pawn || lens_cut;
+        p.gap = gap && gap <= kMaxGap ? gap : 1;
         p.prev = p.cur;
         p.cur = v;
         p.cur_step = p.step;
@@ -277,7 +296,7 @@ namespace
       StoreF32(base, location + 4 * i, p.prev.location[i] + (p.cur.location[i] - p.prev.location[i]) * a);
       StoreF32(base, rotation + 4 * i, p.prev.rotation[i] + Turn(p.prev.rotation[i], p.cur.rotation[i]) * a);
     }
-    if (std::fabs(p.cur.fov - p.prev.fov) <= kMaxFovChange)
+    if (!scoped && std::fabs(p.cur.fov - p.prev.fov) <= kMaxFovChange)
     {
       fov = p.prev.fov + (p.cur.fov - p.prev.fov) * a;
     }
@@ -307,7 +326,7 @@ namespace
   // is between the last two steps, that far. Returns the orbit radius used
   // (-1: none).
   float Predict(uint8_t *base, uint32_t controller, uint32_t location, uint32_t rotation, float alpha,
-                float predict_pitch, float predict_yaw)
+                float predict_pitch, float predict_yaw, double fov)
   {
     float old_rotation[3], new_rotation[3], drawn[3];
     for (int i = 0; i < 3; i++)
@@ -324,6 +343,15 @@ namespace
     }
     uint32_t pawn = REXCVAR_GET(ao2_predict_camera_orbit) ? LoadU32(base, controller + kControllerPawn) : 0;
     if (!pawn)
+    {
+      return -1.0f;
+    }
+    // A scoped view turns about the eye. Orbiting it around the pawn also
+    // translates the image, which is especially visible at high magnification.
+    // Fade the translation while the game zooms between the two views.
+    constexpr double kScopedFov = 25.0, kShoulderFov = 45.0;
+    const float orbit_weight = float(std::clamp((fov - kScopedFov) / (kShoulderFov - kScopedFov), 0.0, 1.0));
+    if (!(orbit_weight > 0.0f))
     {
       return -1.0f;
     }
@@ -366,7 +394,7 @@ namespace
         float local = offset[0] * from[axis][0] + offset[1] * from[axis][1] + offset[2] * from[axis][2];
         turned += local * to[axis][i];
       }
-      StoreF32(base, location + 4 * i, drawn[i] - offset[i] + turned);
+      StoreF32(base, location + 4 * i, drawn[i] + (turned - offset[i]) * orbit_weight);
     }
     return radius;
   }
@@ -378,6 +406,26 @@ namespace
   constexpr double kGameFov = 70.0;
   constexpr uint32_t kCinematicFlags = 544, kCinematicMode = 0x80;
   std::atomic<float> g_scene_fov{70.0f};
+
+  bool UsingWeaponScope(PPCContext &ctx, uint8_t *base, uint32_t controller)
+  {
+    const uint32_t pawn = controller ? LoadU32(base, controller + kControllerPawn) : 0;
+    if (!pawn)
+    {
+      return false;
+    }
+    static int32_t weapon_offset = -1;
+    static uint32_t weapon_class = 0;
+    if (weapon_offset < 0)
+      weapon_offset = ao2::ue3::PropertyOffset(base, "Pawn", "Weapon");
+    if (!weapon_class)
+      weapon_class = ao2::ue3::FindClass(base, "AO2Weapon");
+    const uint32_t weapon = weapon_offset >= 0 ? LoadU32(base, pawn + weapon_offset) : 0;
+    // The native routine called by AO2Weapon.execIsUsingScope (TU3).
+    constexpr uint32_t kIsUsingScope = 0x824B5EE8;
+    return ao2::ue3::IsA(base, weapon, weapon_class) &&
+           ao2::guest::Call(ctx, base, kIsUsingScope, ao2::guest::ScratchStack(ctx), weapon) != 0;
+  }
 
   double WidenFov(const uint8_t *base, uint32_t controller, double fov)
   {
@@ -402,7 +450,14 @@ namespace ao2::camera
   {
     return g_scene_fov.load(std::memory_order_relaxed);
   }
+
 } // namespace ao2::camera
+
+void AO2ScopeProjectionHook(PPCRegister &constrained)
+{
+  if (t_unconstrained_scope)
+    constrained.u64 = 0;
+}
 
 // ULocalPlayer::CalcSceneView: remember whose view is being made and where
 // its location goes.
@@ -410,11 +465,35 @@ extern "C" REX_FUNC(__imp__sub_82BC9230);
 extern "C" REX_FUNC(sub_82BC9230)
 {
   uint32_t outer_player = t_view_player, outer_location = t_view_location;
+  uint32_t outer_caller = t_view_caller;
+  const bool outer_scope = t_unconstrained_scope;
   t_view_player = ctx.r3.u32;
   t_view_location = ctx.r5.u32;
+  t_view_caller = uint32_t(ctx.lr);
+  t_unconstrained_scope = false;
   __imp__sub_82BC9230(ctx, base);
   t_view_player = outer_player;
   t_view_location = outer_location;
+  t_view_caller = outer_caller;
+  t_unconstrained_scope = outer_scope;
+}
+
+// The viewport client can add a 160-pixel margin on each side *after*
+// CalcSceneView, at 0x82BD5788. FViewInfo then crops the rectangle and scales
+// projection X by the old/new width ratio. Its own HUD check can still be
+// true during zoom transitions, when the FOV hook sees the shoulder camera.
+extern "C" REX_FUNC(__imp__sub_824D6E98);
+extern "C" REX_FUNC(sub_824D6E98)
+{
+  const bool check_scope_crop = ctx.lr == 0x82BD5774;
+  const uint32_t view = check_scope_crop ? ctx.r31.u32 : 0;
+  __imp__sub_824D6E98(ctx, base);
+  if (!ctx.r3.u32 || !view || !ao2::coop::InNetworkGame(base))
+    return;
+  const uint32_t width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
+  if (9 * width != 16 * height && LoadF32(base, view + 48) == 0.0f && LoadF32(base, view + 52) == 0.0f &&
+      LoadF32(base, view + 56) == float(width) && LoadF32(base, view + 60) == float(height))
+    ctx.r3.u64 = 0;
 }
 
 // The controller's field of view (r3 = controller) -> f1, degrees. Called by
@@ -430,26 +509,86 @@ extern "C" REX_FUNC(sub_82902FC0)
   {
     return;
   }
-  if (!t_view_player || !t_view_location || !REXCVAR_GET(ao2_interp_camera) || !ao2::decouple::Active())
+  if (!t_view_player || !t_view_location)
   {
     ctx.f1.f64 = WidenFov(base, controller, ctx.f1.f64);
+    return;
+  }
+  const bool paused = ao2::decouple::DrawingPausedWorld();
+  // IsUsingScope stays true after releasing aim. The native FOV tells us
+  // when the magnified lens is actually drawn, as opposed to being selected.
+  const bool scoped = ctx.f1.f64 > 1.0 && ctx.f1.f64 < kShoulderAimFov && UsingWeaponScope(ctx, base, controller);
+  const bool main_view = t_view_caller == kMainSceneView;
+  const uint32_t width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
+  const bool online_scope = main_view && scoped && ao2::coop::InNetworkGame(base);
+  const bool full_frame_scope =
+      online_scope && 9 * width != 16 * height &&
+      LoadF32(base, t_view_player + kPlayerOrigin) == 0.0f &&
+      LoadF32(base, t_view_player + kPlayerOrigin + 4) == 0.0f &&
+      LoadF32(base, t_view_player + kPlayerSize) == 1.0f &&
+      LoadF32(base, t_view_player + kPlayerSize + 4) == 1.0f &&
+      ctx.f31.f64 > 0.0 && ctx.f29.f64 > 0.0;
+  t_unconstrained_scope = full_frame_scope || (main_view && scoped && 9 * width > 16 * height);
+  if (full_frame_scope)
+  {
+    // CalcSceneView builds the rectangle before the FOV call. Give the
+    // fullscreen lens the same local extent as its HUD and the present.
+    // The projection multiplies rectWidth / rectHeight by f24 / (f31 / f29).
+    // Cancel that correction so a console aspect cannot survive in the lens.
+    ao2::guest::StoreU32(base, stack + kViewWidth, width);
+    ao2::guest::StoreU32(base, stack + kViewHeight, height);
+    ctx.f24.f64 = float(ctx.f31.f64 / ctx.f29.f64);
+    // Preserve the console's vertical magnification. The horizontal field
+    // of view of the drawn lens follows the width available at that zoom.
+    constexpr double kRadiansPerHalfDegree = std::numbers::pi / 360.0;
+    const double aspect_scale = (9.0 * width) / (16.0 * height);
+    ctx.f1.f64 = std::atan(std::tan(ctx.f1.f64 * kRadiansPerHalfDegree) * aspect_scale) / kRadiansPerHalfDegree;
+  }
+  if (paused)
+  {
+    // Start a new interpolation history when the normal camera takes over.
+    PlayerViews &history = Views(t_view_player);
+    history.cur.has = false;
+    history.prev.has = false;
+    history.new_step = true;
+    if (scoped)
+    {
+      // Keep the scope's native view and lens together with its reticle.
+      g_scene_fov.store(float(ctx.f1.f64), std::memory_order_relaxed);
+    }
+    else
+    {
+      ctx.f1.f64 = WidenFov(base, controller, ctx.f1.f64);
+    }
     return;
   }
   uint32_t location = t_view_location, rotation = stack + kViewRotation;
   float yaw_in = LoadF32(base, rotation + 4);
   double fov = ctx.f1.f64;
   float fraction = 1.0f;
-  bool interpolated = Interpolate(base, controller, location, rotation, fov, fraction);
-  ctx.f1.f64 = fov;
+  bool interpolate = REXCVAR_GET(ao2_interp_camera) && ao2::decouple::Active();
+  bool interpolated = interpolate && Interpolate(base, controller, location, rotation, fov, fraction, scoped);
   float yaw_out = LoadF32(base, rotation + 4);
   uint32_t step = ao2::decouple::WorldStep();
   double alpha = ao2::decouple::Alpha();
   float predict_pitch = 0.0f, predict_yaw = 0.0f, orbit = -1.0f;
-  if (ao2::mouse::PredictedTurn(base, controller, step, alpha, interpolated, predict_pitch, predict_yaw))
+  if (!scoped && interpolate &&
+      ao2::mouse::PredictedTurn(base, controller, step, alpha, interpolated, predict_pitch, predict_yaw))
   {
     orbit = Predict(base, controller, location, rotation, interpolated ? fraction : -1.0f, predict_pitch,
-                    predict_yaw);
+                    predict_yaw, fov);
   }
-  DebugView(step, interpolated ? alpha : -1.0, yaw_in, yaw_out, !interpolated, predict_yaw, predict_pitch, orbit);
-  ctx.f1.f64 = WidenFov(base, controller, ctx.f1.f64);
+  if (interpolate)
+  {
+    DebugView(step, interpolated ? alpha : -1.0, yaw_in, yaw_out, !interpolated, predict_yaw, predict_pitch, orbit,
+              scoped, fov);
+  }
+  if (scoped)
+  {
+    g_scene_fov.store(float(fov), std::memory_order_relaxed);
+  }
+  else
+  {
+    ctx.f1.f64 = WidenFov(base, controller, fov);
+  }
 }
