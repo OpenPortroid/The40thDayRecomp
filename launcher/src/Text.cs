@@ -198,6 +198,64 @@ namespace AO40Launcher
               "Browser konnte nicht geöffnet werden: {0}", "No se pudo abrir el navegador: {0}", "Impossibile aprire il browser: {0}");
 
             // --- Settings: tabs, hints, common values ---
+            a("SOUND", "ЗВУК", "SON", "TON", "SONIDO", "AUDIO");
+            a("Anisotropic filtering", "Анизотропная фильтрация", "Filtrage anisotrope", "Anisotrope Filterung", "Filtrado anisotrópico", "Filtro anisotropico");
+            a("Sharpening", "Резкость", "Netteté", "Schärfe", "Nitidez", "Nitidezza");
+            a("Output brightness", "Яркость вывода", "Luminosité de l’image", "Bildhelligkeit", "Brillo de la imagen", "Luminosità dell’immagine");
+            a("Contrast", "Контраст", "Contraste", "Kontrast", "Contraste", "Contrasto");
+            a("Colour saturation", "Насыщенность", "Saturation", "Sättigung", "Saturación", "Saturazione");
+            a("Anti-aliasing", "Сглаживание", "Anticrénelage", "Kantenglättung", "Suavizado de bordes", "Antialiasing");
+            a("Ambient occlusion", "Затенение (AO)", "Occlusion ambiante", "Umgebungsverdeckung", "Oclusión ambiental", "Occlusione ambientale");
+            a("Depth of field", "Глубина резкости", "Profondeur de champ", "Tiefenschärfe", "Profundidad de campo", "Profondità di campo");
+            a("Motion blur", "Размытие в движении", "Flou de mouvement", "Bewegungsunschärfe", "Desenfoque de movimiento", "Sfocatura movimento");
+            a("Field of view", "Поле зрения", "Champ de vision", "Sichtfeld", "Campo de visión", "Campo visivo");
+            a("NORMAL", "ОБЫЧНОЕ", "NORMAL", "NORMAL", "NORMAL", "NORMALE");
+            a("STRONG", "СИЛЬНОЕ", "FORT", "STARK", "INTENSA", "INTENSA");
+            a("Volume", "Громкость", "Volume", "Lautstärke", "Volumen", "Volume");
+            a("Mute", "Без звука", "Couper le son", "Stumm", "Silenciar", "Disattiva audio");
+            a("Mute in the background", "Без звука в фоне", "Couper le son en arrière-plan", "Im Hintergrund stumm", "Silenciar en segundo plano", "Disattiva audio in background");
+            a("Speech", "Речь", "Dialogues", "Dialoge", "Diálogos", "Dialoghi");
+            a("Sound effects", "Звуковые эффекты", "Effets sonores", "Soundeffekte", "Efectos de sonido", "Effetti sonori");
+            a("Music", "Музыка", "Musique", "Musik", "Música", "Musica");
+            a("Subtitles", "Субтитры", "Sous-titres", "Untertitel", "Subtítulos", "Sottotitoli");
+            a("Subtitle language", "Язык субтитров", "Langue des sous-titres", "Untertitelsprache", "Idioma de subtítulos", "Lingua dei sottotitoli");
+            a("Subtitle size", "Размер субтитров", "Taille des sous-titres", "Untertitelgröße", "Tamaño de subtítulos", "Dimensione dei sottotitoli");
+            a("SMALL", "МАЛЕНЬКИЕ", "PETITS", "KLEIN", "PEQUEÑOS", "PICCOLI");
+            a("MEDIUM", "СРЕДНИЕ", "MOYENS", "MITTEL", "MEDIANOS", "MEDI");
+            a("LARGE", "БОЛЬШИЕ", "GRANDS", "GROSS", "GRANDES", "GRANDI");
+            a("Keyboard prompts", "Подсказки клавиш", "Indications du clavier", "Tastenhinweise", "Indicaciones del teclado", "Indicazioni della tastiera");
+            a("Achievement notices", "Уведомления о достижениях", "Notifications de succès", "Erfolgsbenachrichtigungen", "Avisos de logros", "Notifiche dei traguardi");
+            a("Notice sound", "Звук уведомления", "Son de notification", "Benachrichtigungston", "Sonido de aviso", "Suono di notifica");
+            a("Skip cutscenes automatically", "Автоматически пропускать ролики", "Passer automatiquement les cinématiques", "Zwischensequenzen automatisch überspringen", "Saltar cinemáticas automáticamente", "Salta automaticamente i filmati");
+            a("Toggle aim", "Прицел по нажатию", "Visée à bascule", "Zielen umschalten", "Alternar apuntado", "Mira a interruttore");
+            a("Smooth camera on the run", "Плавная камера на бегу", "Caméra fluide en sprint", "Glatte Kamera beim Sprinten", "Cámara suave al esprintar", "Telecamera fluida in corsa");
+            a("Camera shake", "Тряска камеры", "Tremblement de la caméra", "Kamerawackeln", "Vibración de cámara", "Tremolio della telecamera");
+            a("Keeps textures sharp at an angle.", "Сохраняет чёткость текстур под углом.", "Keeps textures sharp at an angle.", "Keeps textures sharp at an angle.", "Keeps textures sharp at an angle.", "Keeps textures sharp at an angle.");
+            a("Sharpens the finished picture.", "Повышает резкость итогового изображения.", "Sharpens the finished picture.", "Sharpens the finished picture.", "Sharpens the finished picture.", "Sharpens the finished picture.");
+            a("Adjusts the brightness of the finished picture.", "Меняет яркость итогового изображения.", "Adjusts the brightness of the finished picture.", "Adjusts the brightness of the finished picture.", "Adjusts the brightness of the finished picture.", "Adjusts the brightness of the finished picture.");
+            a("Adjusts the difference between dark and light.", "Меняет разницу между тёмными и светлыми участками.", "Adjusts the difference between dark and light.", "Adjusts the difference between dark and light.", "Adjusts the difference between dark and light.", "Adjusts the difference between dark and light.");
+            a("Adjusts the strength of colours.", "Меняет насыщенность цветов.", "Adjusts the strength of colours.", "Adjusts the strength of colours.", "Adjusts the strength of colours.", "Adjusts the strength of colours.");
+            a("Smooths jagged edges.", "Сглаживает ступеньки на краях объектов.", "Smooths jagged edges.", "Smooths jagged edges.", "Smooths jagged edges.", "Smooths jagged edges.");
+            a("Adds shadows where objects meet.", "Добавляет тени в местах соприкосновения объектов.", "Adds shadows where objects meet.", "Adds shadows where objects meet.", "Adds shadows where objects meet.", "Adds shadows where objects meet.");
+            a("Blurs parts of the scene outside the focal plane.", "Размывает участки сцены вне фокуса.", "Blurs parts of the scene outside the focal plane.", "Blurs parts of the scene outside the focal plane.", "Blurs parts of the scene outside the focal plane.", "Blurs parts of the scene outside the focal plane.");
+            a("Adjusts blur during fast camera movement.", "Меняет силу размытия при быстром движении камеры.", "Adjusts blur during fast camera movement.", "Adjusts blur during fast camera movement.", "Adjusts blur during fast camera movement.", "Adjusts blur during fast camera movement.");
+            a("Horizontal field of view on foot. The game's default is 70.", "Горизонтальный угол обзора пешком. В игре по умолчанию 70.", "Horizontal field of view on foot. The game's default is 70.", "Horizontal field of view on foot. The game's default is 70.", "Horizontal field of view on foot. The game's default is 70.", "Horizontal field of view on foot. The game's default is 70.");
+            a("Adjusts the overall game volume.", "Меняет общую громкость игры.", "Adjusts the overall game volume.", "Adjusts the overall game volume.", "Adjusts the overall game volume.", "Adjusts the overall game volume.");
+            a("Turns off the game's sound.", "Полностью выключает звук игры.", "Turns off the game's sound.", "Turns off the game's sound.", "Turns off the game's sound.", "Turns off the game's sound.");
+            a("Mutes the game when its window loses focus.", "Выключает звук игры, когда её окно теряет фокус.", "Mutes the game when its window loses focus.", "Mutes the game when its window loses focus.", "Mutes the game when its window loses focus.", "Mutes the game when its window loses focus.");
+            a("Adjusts dialogue volume.", "Меняет громкость диалогов.", "Adjusts dialogue volume.", "Adjusts dialogue volume.", "Adjusts dialogue volume.", "Adjusts dialogue volume.");
+            a("Adjusts sound effects and menu volume.", "Меняет громкость эффектов и меню.", "Adjusts sound effects and menu volume.", "Adjusts sound effects and menu volume.", "Adjusts sound effects and menu volume.", "Adjusts sound effects and menu volume.");
+            a("Adjusts music volume.", "Меняет громкость музыки.", "Adjusts music volume.", "Adjusts music volume.", "Adjusts music volume.", "Adjusts music volume.");
+            a("Shows subtitles for dialogue.", "Показывает субтитры к репликам.", "Shows subtitles for dialogue.", "Shows subtitles for dialogue.", "Shows subtitles for dialogue.", "Shows subtitles for dialogue.");
+            a("Auto follows Windows' language.", "«Авто» использует язык Windows.", "Auto follows Windows' language.", "Auto follows Windows' language.", "Auto follows Windows' language.", "Auto follows Windows' language.");
+            a("Adjusts subtitle text size.", "Меняет размер текста субтитров.", "Adjusts subtitle text size.", "Adjusts subtitle text size.", "Adjusts subtitle text size.", "Adjusts subtitle text size.");
+            a("Shows keyboard prompts when using keyboard and mouse.", "Показывает подсказки клавиш при игре с клавиатуры и мыши.", "Shows keyboard prompts when using keyboard and mouse.", "Shows keyboard prompts when using keyboard and mouse.", "Shows keyboard prompts when using keyboard and mouse.", "Shows keyboard prompts when using keyboard and mouse.");
+            a("Shows a notice when an achievement unlocks.", "Показывает уведомление при открытии достижения.", "Shows a notice when an achievement unlocks.", "Shows a notice when an achievement unlocks.", "Shows a notice when an achievement unlocks.", "Shows a notice when an achievement unlocks.");
+            a("Adjusts the achievement notification volume.", "Меняет громкость звука уведомлений о достижениях.", "Adjusts the achievement notification volume.", "Adjusts the achievement notification volume.", "Adjusts the achievement notification volume.", "Adjusts the achievement notification volume.");
+            a("Skips skippable cutscenes automatically.", "Автоматически пропускает ролики, для которых доступен пропуск.", "Skips skippable cutscenes automatically.", "Skips skippable cutscenes automatically.", "Skips skippable cutscenes automatically.", "Skips skippable cutscenes automatically.");
+            a("Press once to aim and again to stop aiming.", "Первое нажатие включает прицеливание, повторное выключает.", "Press once to aim and again to stop aiming.", "Press once to aim and again to stop aiming.", "Press once to aim and again to stop aiming.", "Press once to aim and again to stop aiming.");
+            a("Smooths camera turns while sprinting.", "Сглаживает повороты камеры на бегу.", "Smooths camera turns while sprinting.", "Smooths camera turns while sprinting.", "Smooths camera turns while sprinting.", "Smooths camera turns while sprinting.");
+            a("Adjusts camera shake. Online co-op uses 50%.", "Меняет силу тряски камеры. В онлайн-коопе всегда 50%.", "Adjusts camera shake. Online co-op uses 50%.", "Adjusts camera shake. Online co-op uses 50%.", "Adjusts camera shake. Online co-op uses 50%.", "Adjusts camera shake. Online co-op uses 50%.");
             a("GRAPHICS", "ГРАФИКА", "GRAPHISMES", "GRAFIK", "GRÁFICOS", "GRAFICA");
             a("CONTROLS", "УПРАВЛЕНИЕ", "COMMANDES", "STEUERUNG", "CONTROLES", "COMANDI");
             a("NETWORK", "СЕТЬ", "RÉSEAU", "NETZWERK", "RED", "RETE");
@@ -332,6 +390,12 @@ namespace AO40Launcher
               "Risoluzione interna a cui il gioco viene renderizzato (sulla console 720p). 1.5× è esattamente Full HD, " +
               "pixel per pixel su un monitor 1920×1080; 2× è più nitido e fluido ma più pesante. 1× per una scheda " +
               "video debole; 3× e 4× per quelle potenti.");
+            a("Unlocked frame rate", "Частота выше 30 FPS", "Plus de 30 FPS", "Über 30 FPS", "Más de 30 FPS", "Oltre 30 FPS");
+            a("Allow the game to run above 30 FPS.", "Разрешает игре работать выше 30 FPS.", "Autorise le jeu à dépasser 30 FPS.", "Erlaubt dem Spiel mehr als 30 FPS.", "Permite superar los 30 FPS.", "Consente al gioco di superare i 30 FPS.");
+            a("Vertical sync", "Вертикальная синхронизация", "Synchronisation verticale", "Vertikale Synchronisation", "Sincronización vertical", "Sincronizzazione verticale");
+            a("Synchronize frames to the display to prevent tearing.", "Синхронизирует кадры с дисплеем, чтобы убрать разрывы изображения.", "Synchronise les images avec l’écran pour éviter le déchirement.", "Verhindert Bildrisse durch Synchronisation mit dem Monitor.", "Sincroniza los fotogramas con la pantalla para evitar cortes.", "Sincronizza i fotogrammi con lo schermo per evitare il tearing.");
+            a("Could not save game settings", "Не удалось сохранить настройки игры", "Impossible d’enregistrer les paramètres du jeu", "Spieleinstellungen konnten nicht gespeichert werden", "No se pudieron guardar los ajustes del juego", "Impossibile salvare le impostazioni di gioco");
+            a("Restore launcher preferences to their defaults. Shared game settings keep their saved values.", "Сбрасывает настройки лаунчера. Общие настройки игры сохраняются.", "Rétablit les préférences du lanceur. Les réglages du jeu restent enregistrés.", "Setzt den Launcher zurück. Spieleinstellungen bleiben erhalten.", "Restaura el lanzador. Los ajustes del juego se conservan.", "Ripristina il launcher. Le impostazioni di gioco vengono conservate.");
             a("FPS limit", "Ограничение FPS", "Limite de FPS", "FPS-Limit", "Límite de FPS", "Limite FPS");
             a("Maximum frame rate; the speed of the game itself does not depend on it. " +
               "60 is the most tested option; above ~150 FPS the processor is usually the limit.",
@@ -971,7 +1035,7 @@ namespace AO40Launcher
             a("Experimental", "Экспериментальная", "Expérimentale", "Experimentell", "Experimental", "Sperimentale");
             a("No versions available", "Нет доступных версий", "Aucune version disponible", "Keine Versionen verfügbar", "No hay versiones disponibles", "Nessuna versione disponibile");
             a("Incompatible with this CPU", "Несовместимо с этим процессором", "Incompatible avec ce processeur", "Mit dieser CPU inkompatibel", "Incompatible con este procesador", "Non compatibile con questa CPU");
-            a("CHOOSE A BRANCH", "ВЫБЕРИТЕ ВЕТКУ", "CHOISIR UNE BRANCHE", "ZWEIG AUSWÄHLEN", "ELIGE UNA RAMA", "SCEGLI UN RAMO");
+            a("Up to date", "Актуальная", "À jour", "Aktuell", "Al día", "Aggiornato");
             a("GAME VERSIONS", "ВЕРСИИ ИГРЫ", "VERSIONS DU JEU", "SPIELVERSIONEN", "VERSIONES DEL JUEGO", "VERSIONI DEL GIOCO");
             a("CHECK UPDATES", "ПРОВЕРИТЬ ОБНОВЛЕНИЯ", "VÉRIFIER LES MISES À JOUR", "UPDATES PRÜFEN", "BUSCAR ACTUALIZACIONES", "CONTROLLA AGGIORNAMENTI");
             a("Checking releases…", "Проверка релизов…", "Recherche des versions…", "Suche nach Versionen…", "Buscando versiones…", "Ricerca delle versioni…");

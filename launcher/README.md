@@ -75,7 +75,7 @@ look and code, with this game's executable, files, settings and art.
   the retail package `TU_12K226O_0000008000000.00000000000O2` (SHA-256 checked) or its extracted `default.xexp`
   (SHA-1 checked). The launcher reads both directly. The patches go to `assets`. Another title update is refused.
 - **Updates** (`src\ReleaseCatalog.cs`, `src\Manifest.cs`, `src\Updates.cs`): the launcher reads GitHub Releases and
-  `versions.json` off the UI thread. The version badge opens the branch picker. Choose a branch to see its releases, then open a release to read
+  `versions.json` off the UI thread. The version button opens the release list. Switch branches with the tabs at the top, then open a release to read
   its shared notes and install the selected build.
   Stable game tags (`v<version>`) supply `ArmyOfTwo40thDay-v<version>.zip` for AVX2 and
   `ArmyOfTwo40thDay-v<version>-avx1.zip` for AVX. Discovered assets use GitHub's SHA-256 digest.

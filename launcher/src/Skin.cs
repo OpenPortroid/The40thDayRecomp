@@ -213,12 +213,11 @@ namespace AO40Launcher
         // ------------------------------------------------------------------
         // Buttons
 
-        // Primary: a white block with dark lettering. Others: faint glass, brighter and ringed when focused.
-        void FlatButton(Graphics g, RectangleF r, string text, Font font, bool primary, bool active, bool disabled)
+        void FlatButton(Graphics g, RectangleF r, string id, string text, Font font, bool primary, bool active, bool disabled)
         {
-            // A slanted plate, as the game's menu items. Primary: red with white capitals; others: dark,
-            // red when focused.
-            bool down = pressed != null && hover != null && pressed == hover.Id && hover.R == r;
+            float focus = MotionValue(id + ":button-focus", active && !disabled ? 1 : 0);
+            float press = MotionValue(id + ":press", pressed == id && IsHover(id) && !disabled ? 1 : 0, 95);
+            r.Offset(0, press * 2);
             Color tc;
             if (disabled)
             {
@@ -227,18 +226,15 @@ namespace AO40Launcher
             }
             else if (primary)
             {
-                FillSkew(g, down ? Color.FromArgb(180, 12, 12) : active ? Color.FromArgb(255, 36, 28) : Blood, r);
-                tc = Color.White;
-            }
-            else if (active)
-            {
-                HighlightBar(g, r, false);
+                Color fill = Blend(Blood, Color.FromArgb(255, 36, 28), focus);
+                FillSkew(g, Blend(fill, Color.FromArgb(180, 12, 12), press), r);
                 tc = Color.White;
             }
             else
             {
-                FillSkew(g, down ? Color.FromArgb(62, 255, 255, 255) : Color.FromArgb(26, 255, 255, 255), r);
-                tc = PaperHi;
+                if (focus < 1) FillSkew(g, Color.FromArgb((int)Mix(26, 62, press), Color.White), r);
+                FillBrush(g, r, false, false, focus);
+                tc = Blend(PaperHi, Color.White, focus);
             }
             Caps(g, text, font, tc, r, 1.2f);
         }
@@ -276,14 +272,10 @@ namespace AO40Launcher
         {
             var min = new RectangleF(W - 92, 0, 46, 40);
             var close = new RectangleF(W - 46, 0, 46, 40);
-            if (IsHover("min"))
-            {
-                Fill(g, Color.FromArgb(40, 255, 255, 255), min);
-            }
-            if (IsHover("close"))
-            {
-                Fill(g, Color.FromArgb(196, 43, 28), close);
-            }
+            float minimizeFocus = MotionValue("min:focus", IsHover("min") ? 1 : 0);
+            float closeFocus = MotionValue("close:focus", IsHover("close") ? 1 : 0);
+            if (minimizeFocus > 0) Fill(g, Color.FromArgb((int)(40 * minimizeFocus), Color.White), min);
+            if (closeFocus > 0) Fill(g, Color.FromArgb((int)(255 * closeFocus), 196, 43, 28), close);
             using (var pen = new Pen(Color.FromArgb(234, 226, 220), 1.1f))
             {
                 float cx = min.X + min.Width / 2, cy = 20;
@@ -328,9 +320,9 @@ namespace AO40Launcher
         }
 
         // The current row: the red highlight.
-        void SelectionBar(Graphics g, RectangleF rr)
+        void SelectionBar(Graphics g, RectangleF rr, float opacity = 1)
         {
-            HighlightBar(g, rr, false);
+            FillBrush(g, rr, false, false, opacity);
         }
 
         // A screen's title: the red stamp, turned a little.
@@ -515,11 +507,13 @@ namespace AO40Launcher
         void DrawSwitch(Graphics g, float right, float cy, bool on, bool enabled)
         {
             var r = new RectangleF(right - 48, cy - 13, 48, 26);
-            Color back = !enabled ? Color.FromArgb(30, 255, 255, 255) : on ? Color.FromArgb(178, 74, 52) : Color.FromArgb(62, 255, 255, 255);
+            float position = MotionValue("desktop-shortcut:switch", on ? 1 : 0);
+            Color back = !enabled ? Color.FromArgb(30, 255, 255, 255)
+                : Blend(Color.FromArgb(62, Color.White), Color.FromArgb(178, 74, 52), position);
             FillRound(g, back, r, 13);
             using (var b = new SolidBrush(enabled ? PaperHi : Color.FromArgb(150, 130, 122)))
             {
-                g.FillEllipse(b, on ? r.Right - 23 : r.X + 3, r.Y + 3, 20, 20);
+                g.FillEllipse(b, r.X + 3 + 22 * position, r.Y + 3, 20, 20);
             }
         }
     }

@@ -136,8 +136,9 @@ namespace AO40Launcher
 
         // The settings' sections in the order of the side list; the achievements are a screen of their own (the main
         // menu's item), not in the list. A hairline in the list after the ones in TabBreaks.
-        string[] tabNames = { "DISPLAY", "GAMEPLAY", "MOUSE", "KEYBOARD", "GAMEPAD", "SPLIT-SCREEN", "NETWORK", "VERSION AND FILES", "ADVANCED", "ACHIEVEMENTS" };
-        const int AchievementsTab = 9;
+        string[] tabNames = { "DISPLAY", "GAMEPLAY", "MOUSE", "KEYBOARD", "GAMEPAD", "SPLIT-SCREEN", "NETWORK", "VERSION AND FILES", "ADVANCED", "GRAPHICS", "SOUND", "ACHIEVEMENTS" };
+        const int AchievementsTab = 11;
+        static readonly int[] SettingsTabOrder = { 0, 9, 10, 1, 2, 3, 4, 5, 6, 7, 8 };
         static readonly int[] TabBreaks = { 1, 4, 6 };
         List<Row>[] tabs;
         UiScreen screen = UiScreen.Main;
@@ -197,7 +198,7 @@ namespace AO40Launcher
             sel = FirstSelectable();
             Installer.AssetsOverride = S["game_data_root"];
             gameExe = Game.Find(S);
-            Game.ImportGameSettings(S, gameExe);
+            SharedGameSettings.Load(S, gameExe);
             // The launcher always opens on the main screen; without the game files its button reads
             // INSTALL and leads to the installation.
             InitInstall();
@@ -206,6 +207,7 @@ namespace AO40Launcher
             Activated += (s, e) =>
             {
                 RefreshStats();
+                SharedGameSettings.Load(S, gameExe, sliderBeingEdited);
                 if (screen == UiScreen.Settings && tab == AchievementsTab)
                 {
                     LayoutRows(false);
@@ -228,6 +230,10 @@ namespace AO40Launcher
                     {
                         padInput = false;
                     }
+                    Invalidate();
+                }
+                if (motionActive && Visible && WindowState != FormWindowState.Minimized)
+                {
                     Invalidate();
                 }
                 if (toast != null && DateTime.UtcNow > toastUntil)
@@ -545,8 +551,8 @@ namespace AO40Launcher
             notesLines = wrapped.Count;
             notesScroll = Math.Max(0, Math.Min(Math.Max(0, notesLines - notesFit), notesScroll));
 
-            var oldClip = g.Clip;
-            g.SetClip(body);
+            var state = g.Save();
+            g.IntersectClip(body);
             for (int i = 0; i < wrapped.Count; i++)
             {
                 int row = i - notesScroll;
@@ -570,7 +576,7 @@ namespace AO40Launcher
                         new RectangleF(body.X, y, body.Width, lh + 2), new StringFormat());
                 }
             }
-            g.Clip = oldClip;
+            g.Restore(state);
             if (notesLines > notesFit)
             {
                 float th = Math.Max(24, body.Height * notesFit / notesLines);
@@ -727,7 +733,7 @@ namespace AO40Launcher
             updState = UpdState.Ask;
             bool firstInstall = gameExe == null;
             gameExe = Game.Find(S);
-            Game.ImportGameSettings(S, gameExe);
+            SharedGameSettings.Load(S, gameExe);
             RefreshInstalled();
             if (firstInstall && gameExe != null && !Installed) SetScreen(UiScreen.Install);
             RefreshStats();
@@ -988,6 +994,21 @@ namespace AO40Launcher
         // ------------------------------------------------------------------
         // Rows
 
+        static Row SharedChoice(string label, string key, string[] values, string[] names, string desc)
+        {
+            return new Row { Kind = RowKind.Choice, Label = label, Key = key, Values = values, Names = names, Desc = desc };
+        }
+
+        static Row SharedSlider(string label, string key, double min, double max, double step, string desc, bool percent = true)
+        {
+            return new Row
+            {
+                Kind = RowKind.Slider, Label = label, Key = key, Min = min, Max = max, Step = step, Desc = desc,
+                Format = v => percent ? (100 * v).ToString("0", CultureInfo.InvariantCulture) + "%"
+                    : v.ToString("0", CultureInfo.InvariantCulture)
+            };
+        }
+
         static Row Toggle(string label, string key, string desc, string off = "OFF", string on = "ON")
         {
             return new Row { Kind = RowKind.Choice, Label = label, Key = key, Desc = desc, Values = new[] { "0", "1" }, Names = new[] { off, on } };
@@ -1065,22 +1086,21 @@ namespace AO40Launcher
                 },
                 new Row
                 {
-                    Kind = RowKind.Choice, Label = "Render resolution", Key = "render_scale",
-                    Values = new[] { "1", "1.25", "1.5", "2", "2.5", "3", "4" },
-                    Names = new[] { "1280×720  (1×)", "1600×900  (1.25×)", "1920×1080  (1.5×)", "2560×1440  (2×)",
-                                    "3200×1800  (2.5×)", "3840×2160  (3×)", "5120×2880  (4×)" },
+                    Kind = RowKind.Slider, Label = "Render resolution", Key = "render_scale",
+                    Min = 1, Max = 4, Step = 0.25,
+                    Format = v => ((int)(720 * v)) + "p",
                     Desc = "Internal resolution the game is rendered at (the console original is 720p). " +
-                           "1.5× is exactly Full HD, pixel for pixel on a 1920×1080 monitor; 2× is sharper and smoother but heavier. " +
                            "Use 1× on a weak graphics card; 3× and 4× are for powerful ones."
                 },
+                Toggle("Unlocked frame rate", "fps_unlock", "Allow the game to run above 30 FPS."),
                 new Row
                 {
-                    Kind = RowKind.Choice, Label = "FPS limit", Key = "fps",
-                    Values = new[] { "30", "60", "75", "90", "120", "144", "165", "240" },
-                    Names = new[] { "30", "60", "75", "90", "120", "144", "165", "240" },
-                    Desc = "Maximum frame rate; the speed of the game itself does not depend on it. " +
-                           "60 is the most tested option; above ~150 FPS the processor is usually the limit."
+                    Kind = RowKind.Slider, Label = "FPS limit", Key = "fps",
+                    Min = 30, Max = 360, Step = 1, Format = v => v.ToString("0", CultureInfo.InvariantCulture),
+                    Enabled = () => S.Bool("fps_unlock"),
+                    Desc = "Maximum frame rate; the speed of the game itself does not depend on it."
                 },
+                Toggle("Vertical sync", "vsync", "Synchronize frames to the display to prevent tearing."),
                 new Row
                 {
                     Kind = RowKind.Choice, Label = "FPS counter", Key = "fps_overlay",
@@ -1092,29 +1112,58 @@ namespace AO40Launcher
 
             // Controls
             Func<double, string> times = v => v.ToString("0.00", CultureInfo.InvariantCulture);
+            var effects = new List<Row>
+            {
+                SharedChoice("Anisotropic filtering", "anisotropy", new[] { "0", "2", "4", "8", "16" },
+                    new[] { "GAME", "2×", "4×", "8×", "16×" }, "Keeps textures sharp at an angle."),
+                SharedSlider("Sharpening", "sharpen", 0, 1, 0.05, "Sharpens the finished picture."),
+                SharedSlider("Output brightness", "brightness", 0.5, 2, 0.05, "Adjusts the brightness of the finished picture."),
+                SharedSlider("Contrast", "contrast", 0.5, 1.5, 0.05, "Adjusts the difference between dark and light."),
+                SharedSlider("Colour saturation", "saturation", 0, 2, 0.05, "Adjusts the strength of colours."),
+                SharedChoice("Anti-aliasing", "antialiasing", new[] { "0", "1", "2" },
+                    new[] { "OFF", "GAME", "FXAA" }, "Smooths jagged edges."),
+                SharedChoice("Ambient occlusion", "ambient_occlusion", new[] { "0", "1", "2" },
+                    new[] { "OFF", "NORMAL", "STRONG" }, "Adds shadows where objects meet."),
+                Toggle("Depth of field", "depth_of_field", "Blurs parts of the scene outside the focal plane."),
+                SharedSlider("Motion blur", "motion_blur", 0, 2, 0.1, "Adjusts blur during fast camera movement."),
+                SharedSlider("Field of view", "fov", 50, 120, 1, "Horizontal field of view on foot. The game's default is 70.", false),
+            };
+
+            var sound = new List<Row>
+            {
+                SharedSlider("Volume", "volume", 0, 1.5, 0.01, "Adjusts the overall game volume."),
+                Toggle("Mute", "mute", "Turns off the game's sound."),
+                Toggle("Mute in the background", "background_mute", "Mutes the game when its window loses focus."),
+                SharedSlider("Speech", "speech", 0, 1, 0.01, "Adjusts dialogue volume."),
+                SharedSlider("Sound effects", "sound_effects", 0, 1, 0.01, "Adjusts sound effects and menu volume."),
+                SharedSlider("Music", "music", 0, 1, 0.01, "Adjusts music volume."),
+            };
+
             var controls = new List<Row>
             {
                 Toggle("Mouse aiming", "mouse_aim",
                     "The mouse turns the camera directly, like in PC shooters. When off, the mouse acts as the gamepad's right stick."),
                 new Row
                 {
-                    Kind = RowKind.Slider, Label = "Mouse sensitivity", Key = "mouse_sens", Min = 0.25, Max = 8, Step = 0.25,
+                    Kind = RowKind.Slider, Label = "Mouse sensitivity", Key = "mouse_sens", Min = 0.1, Max = 10, Step = 0.01,
                     Format = times, Enabled = () => S.Bool("mouse_aim"),
                     Desc = "How fast the mouse turns the camera. 1.0 is 0.022° per mouse count (as in Source/Quake); the default is 2.0."
                 },
                 new Row
                 {
-                    Kind = RowKind.Slider, Label = "Sensitivity when aiming", Key = "mouse_zoom", Min = 0.25, Max = 2, Step = 0.05,
+                    Kind = RowKind.Slider, Label = "Sensitivity when aiming", Key = "mouse_zoom", Min = 0.1, Max = 3, Step = 0.01,
                     Format = times, Enabled = () => S.Bool("mouse_aim"),
                     Desc = "Multiplier while aiming (right button, scopes). Turning already accounts for zoom; 1.0 feels the same as unaimed."
                 },
                 Toggle("Invert Y axis", "invert_y", "Mouse up looks down (on top of the inversion setting in the game itself)."),
                 new Row
                 {
-                    Kind = RowKind.Slider, Label = "Mouse in vehicles and turrets", Key = "stick_sens", Min = 0.25, Max = 3, Step = 0.05,
+                    Kind = RowKind.Slider, Label = "Mouse in vehicles and turrets", Key = "stick_sens", Min = 0.25, Max = 3, Step = 0.01,
                     Format = times,
                     Desc = "Where the camera cannot be turned directly (turrets, vehicles, menus, online co-op) the mouse acts as the right stick; this is its sensitivity."
                 },
+                Toggle("Toggle aim", "toggle_aim", "Press once to aim and again to stop aiming."),
+                Toggle("Smooth camera on the run", "dash_smooth", "Smooths camera turns while sprinting."),
             };
 
             // Network
@@ -1336,6 +1385,16 @@ namespace AO40Launcher
                     Names = new[] { "AUTO", "ENGLISH", "РУССКИЙ", "FRANÇAIS", "DEUTSCH", "ESPAÑOL", "ITALIANO" },
                     Desc = "Language of the game and this launcher. Auto follows the language of Windows.",
                 },
+                Toggle("Subtitles", "subtitles", "Shows subtitles for dialogue."),
+                SharedChoice("Subtitle language", "subtitles_language", new[] { "auto", "ru", "en" },
+                    new[] { "AUTO", "РУССКИЙ", "ENGLISH" }, "Auto follows Windows' language."),
+                SharedChoice("Subtitle size", "subtitles_scale", new[] { "0.8", "1", "1.3" },
+                    new[] { "SMALL", "MEDIUM", "LARGE" }, "Adjusts subtitle text size."),
+                Toggle("Keyboard prompts", "keyboard_prompts", "Shows keyboard prompts when using keyboard and mouse."),
+                Toggle("Achievement notices", "ach_notices", "Shows a notice when an achievement unlocks."),
+                SharedSlider("Notice sound", "achievement_sound", 0, 1, 0.01, "Adjusts the achievement notification volume."),
+                SharedSlider("Camera shake", "camera_shake", 0, 1, 0.01, "Adjusts camera shake. Online co-op uses 50%."),
+                Toggle("Skip cutscenes automatically", "auto_skip_cutscenes", "Skips skippable cutscenes automatically."),
                 Toggle("God mode (cheat)", "god_mode", "The player takes no damage. Single player only."),
             };
 
@@ -1368,6 +1427,7 @@ namespace AO40Launcher
                     Click = () =>
                     {
                         S.Reset();
+                        SharedGameSettings.Load(S, gameExe);
                         S.Save();
                         LanguageChanged();
                         foreach (Row r in AllRows().Where(r => r.Box != null))
@@ -1377,11 +1437,11 @@ namespace AO40Launcher
                         LayoutRows();
                         ShowToast(L.T("Settings reset to defaults"), false);
                     },
-                    Desc = "Return every launcher setting to its default. Game files are not changed."
+                    Desc = "Restore launcher preferences to their defaults. Shared game settings keep their saved values."
                 },
             };
 
-            tabs = new[] { graphics, game, controls, KeyboardRows(), PadRows(), SplitRows(), online, extras, advanced, AchievementRows() };
+            tabs = new[] { graphics, game, controls, KeyboardRows(), PadRows(), SplitRows(), online, extras, advanced, effects, sound, AchievementRows() };
 
             foreach (Row r in AllRows().Where(r => r.Kind == RowKind.Text))
             {
@@ -1597,6 +1657,7 @@ namespace AO40Launcher
             {
                 // The achievements are a screen of their own on the same tabs: SETTINGS opens the last section,
                 // not them (OpenAchievements switches to them after this).
+                SharedGameSettings.Load(S, gameExe, sliderBeingEdited);
                 tab = settingsTab;
                 sel = FirstSelectable();
             }
@@ -1611,6 +1672,13 @@ namespace AO40Launcher
                 mainSel = 0;
             }
             LayoutRows();
+        }
+
+        void StepTab(int direction)
+        {
+            int index = Array.IndexOf(SettingsTabOrder, tab);
+            if (index >= 0)
+                SetTab(SettingsTabOrder[(index + direction + SettingsTabOrder.Length) % SettingsTabOrder.Length]);
         }
 
         void SetTab(int t)
@@ -1686,6 +1754,7 @@ namespace AO40Launcher
                         return;
                     }
                     SetSlider(r, S.Double(r.Key) + dir * r.Step);
+                    SaveSharedSetting(r.Key);
                     break;
                 }
                 case RowKind.Button:
@@ -1741,6 +1810,17 @@ namespace AO40Launcher
             Invalidate();
         }
 
+        string sliderBeingEdited;
+
+        void SaveSharedSetting(string key)
+        {
+            if (!SharedGameSettings.Save(S, gameExe, key))
+            {
+                SharedGameSettings.Load(S, gameExe);
+                ShowToast(L.T("Could not save game settings"), true);
+            }
+        }
+
         void ShowToast(string text, bool bad)
         {
             toast = text;
@@ -1765,6 +1845,7 @@ namespace AO40Launcher
                 }
                 gameExe = dlg.FileName;
                 S["game_path"] = gameExe;
+                SharedGameSettings.Load(S, gameExe);
                 S.Save();
                 RefreshInstalled();
                 Invalidate();
@@ -1944,7 +2025,6 @@ namespace AO40Launcher
             }
             searching = false;
             if (UpdateBusy && !updLauncher) return;
-            Game.ImportGameSettings(S, gameExe); // changed in the game since the launcher opened
             S["tab"] = settingsTab.ToString(CultureInfo.InvariantCulture);
             S.Save();
             startingGame = true;
@@ -2119,8 +2199,8 @@ namespace AO40Launcher
                 case Gamepad.DpadDown: MoveSel(1); break;
                 case Gamepad.DpadLeft: Change(cur, -1); break;
                 case Gamepad.DpadRight: Change(cur, 1); break;
-                case Gamepad.LB: SetTab(tab - 1); break;
-                case Gamepad.RB: SetTab(tab + 1); break;
+                case Gamepad.LB: StepTab(-1); break;
+                case Gamepad.RB: StepTab(1); break;
                 case Gamepad.B: SetScreen(UiScreen.Main); break;
                 case Gamepad.A: Change(cur, 0); break;
             }
@@ -2241,12 +2321,12 @@ namespace AO40Launcher
                 case Keys.Tab:
                 case Keys.PageDown:
                 case Keys.E:
-                    SetTab(tab + 1);
+                    StepTab(1);
                     return true;
                 case Keys.Shift | Keys.Tab:
                 case Keys.PageUp:
                 case Keys.Q:
-                    SetTab(tab - 1);
+                    StepTab(-1);
                     return true;
             }
             return base.ProcessCmdKey(ref msg, keyData);
@@ -2420,6 +2500,11 @@ namespace AO40Launcher
             if (dragging != null)
             {
                 dragging = null;
+                if (sliderBeingEdited != null)
+                {
+                    SaveSharedSetting(sliderBeingEdited);
+                    sliderBeingEdited = null;
+                }
                 S.Save();
                 LayoutRows();
             }
@@ -2559,6 +2644,7 @@ namespace AO40Launcher
         {
             Graphics g = e.Graphics;
             hots.Clear();
+            BeginMotionFrame();
 
             if (ClientSize.Width > 0)
             {
@@ -2589,9 +2675,12 @@ namespace AO40Launcher
             g.PixelOffsetMode = PixelOffsetMode.Half;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
+            float intro = RevealProgress(ref screenMotion, screen, 220);
+            var canvas = new RectangleF(0, 0, W, H);
             if (screen == UiScreen.Main)
             {
                 DrawMain(g);
+                DrawMotionShade(g, canvas, 72, 1 - intro);
                 if (PromptShown)
                 {
                     hots.Clear();
@@ -2607,11 +2696,13 @@ namespace AO40Launcher
             else if (screen == UiScreen.Install)
             {
                 DrawInstall(g);
+                DrawMotionShade(g, canvas, 72, 1 - intro);
                 DrawTitleBar(g, "Installation", false, false);
             }
             else
             {
                 DrawSettings(g);
+                DrawMotionShade(g, canvas, 72, 1 - intro);
                 DrawTitleBar(g, "Settings", true, true);
             }
             if (confirm != null)
@@ -2674,13 +2765,11 @@ namespace AO40Launcher
                 bool disabled = it.Sel == 4 && !Installed;
                 bool lit = !disabled && !(it.Sel == 0 && searching) && (Lit(mainSel, it.Sel) || IsHover(it.Id));
                 float w = it.Sel == 0 ? 330 : 300;
-                float shift = lit ? 8 : 0;
+                float focus = MotionValue(it.Id + ":focus", lit ? 1 : 0);
+                float shift = 8 * focus;
                 var bar = new RectangleF(mx + shift, y + 3, w, it.H - 6);
-                if (lit)
-                {
-                    HighlightBar(g, bar, true);
-                }
-                Color tc = lit ? Color.White : disabled || (searching && it.Sel == 0) ? TextDim : Color.FromArgb(205, Paper);
+                FillBrush(g, bar, true, false, focus);
+                Color tc = Blend(disabled || (searching && it.Sel == 0) ? TextDim : Color.FromArgb(205, Paper), Color.White, focus);
                 Caps(g, it.Text, it.Font, tc, new RectangleF(bar.X + 34, y, w - 40, it.H), it.Sel == 0 ? 2.4f : 1.6f, StringAlignment.Near);
                 if (it.Side.Length > 0)
                 {
@@ -2708,8 +2797,6 @@ namespace AO40Launcher
                 AddHot(help, "path", () => BrowseGame());
             }
 
-            // Top left: the version, always, on the red label; a newer one adds a dark tab. A click (Y on the
-            // gamepad) opens the version list.
             DrawVersionTag(g);
 
             // Bottom right: the project's links on red plates; before them, the gamepad's hints while it is in use.
@@ -2739,66 +2826,61 @@ namespace AO40Launcher
 
         void DrawVersionTag(Graphics g)
         {
+            const string id = "version";
             string title = L.T("Versions");
             string version = InstalledText();
             bool upToDate = VersionsUpToDate();
-            string statusText = UpdateAvailable ? "↑ v" + gameNew.Version : upToDate ? "Up-to-date" : "";
-            bool hover = IsHover("version");
-            const float left = 40, top = 28, height = 60;
-            float titleWidth = g.MeasureString(title, fMenu).Width;
-            if (version != null) titleWidth = Math.Max(titleWidth, g.MeasureString(version, fReading).Width);
-            float statusWidth = statusText.Length == 0 ? 0 : g.MeasureString(statusText, fReading).Width + 20;
-            var button = new RectangleF(left, top, 114 + titleWidth + statusWidth, height);
-            float right = button.Right, bottom = button.Bottom;
-            const float cut = 10;
-            PointF[] outline =
-            {
-                new PointF(left, top), new PointF(right - cut, top), new PointF(right, top + cut),
-                new PointF(right, bottom), new PointF(left + cut, bottom), new PointF(left, bottom - cut),
-            };
+            string status = UpdateAvailable ? "↑ v" + gameNew.Version : upToDate ? L.T("Up to date") : "";
+            bool hover = IsHover(id);
+            float titleWidth = CapsWidth(g, title, fMenu, 1.6f);
+            float labelWidth = version == null ? titleWidth : Math.Max(titleWidth, g.MeasureString(version, fReading).Width);
+            float statusWidth = status.Length == 0 ? 0 : g.MeasureString(status, fReading).Width + 22;
+            var button = new RectangleF(40, 28, 110 + labelWidth + statusWidth, 60);
 
-            using (var surface = new LinearGradientBrush(button,
-                hover ? Color.FromArgb(75, 39, 31) : Color.FromArgb(52, 37, 31),
-                Color.FromArgb(23, 17, 15), LinearGradientMode.Vertical))
-            using (var border = new Pen(hover ? Color.FromArgb(233, 113, 95) : Color.FromArgb(145, 110, 92)))
+            FillSkew(g, Color.FromArgb(150, 0, 0, 0), new RectangleF(button.X + 3, button.Y + 4, button.Width, button.Height));
+            float focus = MotionValue(id + ":focus", hover ? 1 : 0);
+            if (focus < 1)
+            {
+                FillSkew(g, Color.FromArgb(232, InkDeep), button);
+                using (var path = SkewPath(button))
+                using (var pen = new Pen(Color.FromArgb(110, Paper)))
+                    g.DrawPath(pen, path);
+            }
+
+            FillBrush(g, button, false, true, focus);
+            var mark = new RectangleF(button.X + 5, button.Y + 5, 54, 50);
+            FillSkew(g, Color.FromArgb((int)(125 * focus), BloodInk), mark);
+            FillBrush(g, mark, false, true, 1 - focus);
+
+            float cx = mark.X + mark.Width / 2, cy = button.Y + button.Height / 2;
+            for (int i = -1; i <= 1; i++)
+            {
+                float y = cy + i * 6;
+                Fill(g, PaperHi, new RectangleF(cx - 10, y - 1, 2, 2));
+                Line(g, PaperHi, cx - 5, y, cx + 9, y, 1.5f);
+            }
+
+            float textX = button.X + 66;
+            Caps(g, title, fMenu, PaperHi,
+                new RectangleF(textX, button.Y + (version == null ? 16 : 6), labelWidth + 4, 28), 1.6f, StringAlignment.Near);
+            using (var near = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
             using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            using (var text = new StringFormat { LineAlignment = StringAlignment.Center })
             {
-                g.FillPolygon(surface, outline);
-                g.DrawPolygon(border, outline);
-                Line(g, Color.FromArgb(100, 255, 194, 165), left + 2, top + 2, right - cut - 2, top + 2);
-
-                var icon = new RectangleF(left + 12, top + 12, 36, 36);
-                Fill(g, hover ? Color.FromArgb(207, 48, 36) : Color.FromArgb(166, 36, 28), icon);
-                Line(g, Color.FromArgb(228, 98, 77), icon.X, icon.Y, icon.Right, icon.Y);
-                for (int i = 0; i < 3; i++)
-                {
-                    float y = icon.Y + 12 + i * 6;
-                    Fill(g, PaperHi, new RectangleF(icon.X + 8, y - 1, 2, 2));
-                    Line(g, PaperHi, icon.X + 14, y, icon.Right - 8, y, 1.5f);
-                }
-
-                float textX = left + 61;
-                DrawText(g, title, fMenu, PaperHi,
-                    new RectangleF(textX, top + (version == null ? 18 : 8), titleWidth + 5, 24), text);
                 if (version != null)
-                {
-                    DrawText(g, version, fReading, Color.FromArgb(211, 186, 170),
-                        new RectangleF(textX, top + 33, titleWidth + 5, 18), text);
-                }
+                    DrawText(g, version, fReading, hover ? PaperHi : TextLight,
+                        new RectangleF(textX, button.Y + 33, labelWidth + 4, 18), near);
                 if (statusWidth > 0)
                 {
-                    var status = new RectangleF(textX + titleWidth + 12, top + 17, statusWidth, 26);
-                    Fill(g, upToDate ? Color.FromArgb(40, 61, 46) : Color.FromArgb(76, 49, 27), status);
-                    DrawText(g, statusText, fReading, upToDate ? Color.FromArgb(187, 223, 189) : Ember, status, center);
+                    var tag = new RectangleF(textX + labelWidth + 8, cy - 12, statusWidth, 24);
+                    FillSkew(g, Color.FromArgb(hover ? 150 : 225, BloodInk), tag);
+                    DrawText(g, status, fReading, upToDate ? PaperHi : Ember, tag, center);
                 }
-
-                Line(g, Color.FromArgb(115, 106, 86, 75), right - 32, top + 15, right - 32, bottom - 15);
-                float cx = right - 16, cy = top + height / 2;
-                Line(g, PaperHi, cx - 4, cy - 2, cx, cy + 2, 1.6f);
-                Line(g, PaperHi, cx, cy + 2, cx + 4, cy - 2, 1.6f);
             }
-            AddHot(button, "version", OpenVersions);
+
+            cx = button.Right - 23;
+            Line(g, PaperHi, cx - 5, cy - 2, cx, cy + 3, 1.6f);
+            Line(g, PaperHi, cx, cy + 3, cx + 5, cy - 2, 1.6f);
+            AddHot(button, id, OpenVersions);
         }
 
         // A link as a slanted dog tag: the site's mark in white on a red block, its name and what it is beside it on
@@ -2810,17 +2892,12 @@ namespace AO40Launcher
             const float h = 44, iconW = 50, padL = 12, padR = 22;
             float tw = Math.Max(CapsWidth(g, name, fTag, 2.2f), CapsWidth(g, sub, fBack, 1.4f));
             var r = new RectangleF(right - (iconW + padL + tw + padR), cy - h / 2, iconW + padL + tw + padR, h);
-            if (hv)
-            {
-                r.Offset(0, -2);
-            }
+            RectangleF hit = r;
+            float focus = MotionValue(id + ":focus", hv ? 1 : 0);
+            r.Offset(0, -3 * focus);
             float d = h * Slant;
             FillSkew(g, Color.FromArgb(150, 0, 0, 0), new RectangleF(r.X + 3, r.Y + 4, r.Width, r.Height));
-            if (hv)
-            {
-                FillBrush(g, r, false, true);
-            }
-            else
+            if (focus < 1)
             {
                 FillSkew(g, Color.FromArgb(215, InkDeep), r);
                 using (GraphicsPath p = SkewPath(r))
@@ -2829,9 +2906,10 @@ namespace AO40Launcher
                     g.DrawPath(pen, p);
                 }
             }
+            FillBrush(g, r, false, true, focus);
             // The mark's block: the tag's left end.
             var block = new RectangleF(r.X, r.Y, iconW + d, r.Height);
-            FillSkew(g, hv ? Color.FromArgb(120, 6, 6) : Color.FromArgb(59, 50, 46), block);
+            FillSkew(g, Blend(Color.FromArgb(59, 50, 46), Color.FromArgb(120, 6, 6), focus), block);
             const float icon = 21;
             GraphicsState state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -2845,7 +2923,7 @@ namespace AO40Launcher
             float tx = block.Right + padL - d / 2;
             Caps(g, name, fTag, hv ? Color.White : PaperHi, new RectangleF(tx, r.Y + 7, tw, 16), 2.2f, StringAlignment.Near);
             Caps(g, sub, fBack, hv ? Color.FromArgb(255, 220, 210) : TextDim, new RectangleF(tx - 3, r.Y + 25, tw, 12), 1.4f, StringAlignment.Near);
-            AddHot(r, id, () => OpenLink(url));
+            AddHot(hit, id, () => OpenLink(url));
             return r.X;
         }
 
@@ -2948,13 +3026,14 @@ namespace AO40Launcher
                     hovered = i;
                 }
                 bool down = pressed == id && hv && !locked;
+                float focus = MotionValue(id + ":focus", hv && !locked ? 1 : 0);
                 if (on)
                 {
                     FillRound(g, down ? Paper : PaperHi, r, r.Height / 2);
                 }
-                else if (hv && !locked)
+                else if (focus > 0)
                 {
-                    FillRound(g, Color.FromArgb(down ? 50 : 30, 255, 255, 255), r, r.Height / 2);
+                    FillRound(g, Color.FromArgb((int)((down ? 50 : 30) * focus), 255, 255, 255), r, r.Height / 2);
                 }
                 Color tc = on ? InkDeep : locked ? Color.FromArgb(hv ? 150 : 110, 190, 182, 176) : hv ? PaperHi : Color.FromArgb(200, 190, 182);
                 if (i == 0)
@@ -3029,8 +3108,9 @@ namespace AO40Launcher
         // The update window: over the art, the rest of the main screen dimmed and not clickable.
         void DrawPrompt(Graphics g)
         {
-            Fill(g, Color.FromArgb(170, InkDeep), new RectangleF(0, 0, W, H));
-            var box = new RectangleF((W - 520) / 2, 196, 520, 210);
+            float reveal = RevealProgress(ref promptMotion, updLauncher ? (object)manifest?.Launcher : gameTarget);
+            DrawMotionShade(g, new RectangleF(0, 0, W, H), 170, 0.45f + 0.55f * reveal);
+            var box = new RectangleF((W - 520) / 2, 196 + 11 * (1 - reveal), 520, 210);
             Panel(g, box, true);
             var text = new StringFormat { Alignment = StringAlignment.Center };
             var line1 = new RectangleF(box.X + 30, box.Y + 62, box.Width - 60, 42);
@@ -3061,13 +3141,14 @@ namespace AO40Launcher
                     status = L.F("Installing: {0:0}%", updProgress * 100);
                 }
                 DrawText(g, status, fLabel, TextLight, line1, text);
-                Progress(g, new RectangleF(box.X + 40, box.Y + 104, box.Width - 80, 4), t);
+                float progress = MotionValue("update:progress", t, 180);
+                Progress(g, new RectangleF(box.X + 40, box.Y + 104, box.Width - 80, 4), progress);
                 DrawText(g, L.T(updLauncher ? "The launcher restarts by itself when the update is installed." : "Do not close the launcher."),
                     fSmall, TextDim, new RectangleF(box.X + 30, box.Y + 118, box.Width - 60, 22), text);
                 if (dl)
                 {
                     var cancel = new RectangleF(box.X + (box.Width - 180) / 2, box.Bottom - 60, 180, 38);
-                    FlatButton(g, cancel, L.T(cancelUpdate ? "CANCELLING…" : "CANCEL"), fBtn, false, !cancelUpdate, cancelUpdate);
+                    FlatButton(g, cancel, "upd_cancel", L.T(cancelUpdate ? "CANCELLING…" : "CANCEL"), fBtn, false, !cancelUpdate, cancelUpdate);
                     AddHot(cancel, "upd_cancel", ClosePrompt);
                 }
                 return;
@@ -3103,8 +3184,8 @@ namespace AO40Launcher
             var go = new RectangleF(box.X + box.Width / 2 - 10 - 180, box.Bottom - 66, 180, 42);
             var later = new RectangleF(box.X + box.Width / 2 + 10, box.Bottom - 66, 180, 42);
             bool onButton = IsHover("upd_go") || IsHover("upd_later");
-            FlatButton(g, go, L.T(failed ? "RETRY" : noGame ? "DOWNLOAD" : downgrade ? "DOWNGRADE" : "UPDATE"), fBtn, true, IsHover("upd_go") || (!onButton && promptSel == 0), false);
-            FlatButton(g, later, L.T(downgrade ? "CANCEL" : "LATER"), fBtn, false, IsHover("upd_later") || (!onButton && promptSel == 1), false);
+            FlatButton(g, go, "upd_go", L.T(failed ? "RETRY" : noGame ? "DOWNLOAD" : downgrade ? "DOWNGRADE" : "UPDATE"), fBtn, true, IsHover("upd_go") || (!onButton && promptSel == 0), false);
+            FlatButton(g, later, "upd_later", L.T(downgrade ? "CANCEL" : "LATER"), fBtn, false, IsHover("upd_later") || (!onButton && promptSel == 1), false);
             AddHot(go, "upd_go", StartUpdate);
             AddHot(later, "upd_later", ClosePrompt);
         }
@@ -3113,6 +3194,8 @@ namespace AO40Launcher
         {
             // Top left: the section's name on the red stamp, what the screen is under it.
             bool achievements = tab == AchievementsTab;
+            float intro = RevealProgress(ref settingsMotion, tab, 180);
+            float titleX = SideX - 7 * (1 - intro);
             // A long name gets a smaller face, so the stamp stays over the sections' column.
             Font sf = fHead;
             string title = L.T(tabNames[tab]);
@@ -3120,28 +3203,31 @@ namespace AO40Launcher
             {
                 sf = CapsWidth(g, title, fHeadMid, 1.4f) > SideW + 10 ? fHeadSmall : fHeadMid;
             }
-            SizeF stamp = Stamp(g, title, sf, SideX, 40 + (fHead.Size - sf.Size) * 0.5f, -4f, 14, 7, 1.6f);
+            SizeF stamp = Stamp(g, title, sf, titleX, 40 + (fHead.Size - sf.Size) * 0.5f, -4f, 14, 7, 1.6f);
             string sub = achievements ? (achTotal > 0 ? L.F("{0} OF {1} UNLOCKED", achGot, achTotal) : "") : L.T("LAUNCHER SETTINGS");
-            Caps(g, sub, fSection, TextDim, new RectangleF(SideX + 2, 40 + stamp.Height + 8, 400, 16), 3f, StringAlignment.Near);
+            Caps(g, sub, fSection, TextDim, new RectangleF(titleX + 2, 40 + stamp.Height + 8, 400, 16), 3f, StringAlignment.Near);
 
             // A slanted red marker identifies the current section. Hairlines separate the groups.
             // Achievements open from the main menu.
             float ty = 132;
-            for (int i = 0; i < AchievementsTab && !achievements; i++)
+            foreach (int i in SettingsTabOrder)
             {
-                var r = new RectangleF(SideX, ty, SideW, 32);
+                if (achievements) break;
+                var r = new RectangleF(SideX, ty, SideW, 30);
                 bool on = i == tab;
                 bool hv = IsHover("tab" + i);
-                var bar = new RectangleF(r.X + (on ? 6 : 0), r.Y + 2, r.Width, r.Height - 4);
-                if (on)
+                float active = MotionValue("settings:tab:" + i, on ? 1 : 0);
+                float focus = MotionValue("settings:hover:" + i, hv ? 1 : 0);
+                var bar = new RectangleF(r.X + 6 * active, r.Y + 2, r.Width, r.Height - 4);
+                if (active > 0)
                 {
-                    FillSkew(g, Blood, new RectangleF(bar.X + 8, r.Y + 10, 11, 12));
+                    FillSkew(g, Color.FromArgb((int)(255 * active), Blood), new RectangleF(bar.X + 8, r.Y + 10, 11, 12));
                 }
-                Color tc = on ? Color.White : hv ? PaperHi : TextDim;
+                Color tc = Blend(Blend(TextDim, PaperHi, focus), Color.White, active);
                 Caps(g, L.T(tabNames[i]), fNav, tc, new RectangleF(bar.X + 28, r.Y, r.Width - 30, r.Height), 1.2f, StringAlignment.Near);
                 int t = i;
                 AddHot(r, "tab" + i, () => SetTab(t));
-                ty += 34;
+                ty += 31;
                 if (Array.IndexOf(TabBreaks, i) >= 0)
                 {
                     Line(g, Color.FromArgb(40, 255, 255, 255), SideX + 26, ty + 4, SideX + SideW - 20, ty + 4);
@@ -3179,6 +3265,7 @@ namespace AO40Launcher
                     Note(g, aside, null, L.T(cur.Desc), RowMeta(cur), aside.Height);
                 }
             }
+            DrawMotionShade(g, new RectangleF(ColX - 8, RowsTop, W - ColX + 8, PanelBottom - RowsTop), 65, 1 - intro);
             DrawHints(g);
             DrawDrop(g);
         }
@@ -3232,10 +3319,12 @@ namespace AO40Launcher
             }
             bool enabled = r.Enabled();
             bool selected = Lit(sel, index) || (r.Box != null && r.Box.Focused);
-            if (selected)
+            string id = "row" + tab + "_" + index;
+            float focus = MotionValue(id + ":focus", selected ? 1 : 0);
+            SelectionBar(g, new RectangleF(rr.X, rr.Y + 2, rr.Width, rr.Height - 4), focus);
+            if (focus > 0)
             {
-                SelectionBar(g, new RectangleF(rr.X, rr.Y + 2, rr.Width, rr.Height - 4));
-                RowArrow(g, rr.X + 4, rr.Y + rr.Height / 2);
+                RowArrow(g, rr.X + 4 - 3 * (1 - focus), rr.Y + rr.Height / 2, focus);
             }
             if (r.Kind == RowKind.Achievement)
             {
@@ -3248,7 +3337,6 @@ namespace AO40Launcher
 
             float vx = ValueX;
             var vr = new RectangleF(vx, r.Y, ValueW, r.H);
-            string id = "row" + tab + "_" + index;
             Color valColor = !enabled ? TextOff : selected ? Color.White : Color.FromArgb(226, 218, 212);
 
             switch (r.Kind)
@@ -3300,7 +3388,8 @@ namespace AO40Launcher
                     t = Math.Max(0, Math.Min(1, t));
                     Color on = !enabled ? TextOff : selected ? Color.White : Paper;
                     Color off = selected ? Color.FromArgb(110, 0, 0, 0) : Color.FromArgb(70, 255, 255, 255);
-                    Meter(g, track, t, on, off);
+                    float displayed = MotionValue("slider:" + r.Key, t, immediate: dragging != null);
+                    Meter(g, track, displayed, on, off);
                     var number = new RectangleF(track.Right + 8, r.Y, vr.Right - track.Right - 8, r.H);
                     using (var fmt = CenterFmt())
                     {
@@ -3315,6 +3404,7 @@ namespace AO40Launcher
                         h.Drag = px =>
                         {
                             double f = Math.Max(0, Math.Min(1, (px - track.X) / track.Width));
+                            sliderBeingEdited = r.Key;
                             SetSlider(r, r.Min + f * (r.Max - r.Min));
                         };
                     }
@@ -3484,11 +3574,17 @@ namespace AO40Launcher
             }
             SizeF sz = g.MeasureString(toast, fLabel);
             float w = Math.Min(W - 40, sz.Width + 40);
-            float y = screen == UiScreen.Main ? ArtBottom - 46 : 556;
+            float intro = RevealProgress(ref toastMotion, toastUntil, 220);
+            float remaining = (float)(toastUntil - DateTime.UtcNow).TotalMilliseconds;
+            float exit = animateFrame ? Math.Max(0, Math.Min(1, remaining / 170)) : 1;
+            if (exit < 1) motionActive = true;
+            float opacity = (0.35f + 0.65f * intro) * exit;
+            float y = (screen == UiScreen.Main ? ArtBottom - 46 : 556) + (1 - intro * exit) * 8;
             var tr = new RectangleF((W - w) / 2, y, w, 32);
-            FillRound(g, Color.FromArgb(245, InkDeep), tr, 16);
-            OutlineRound(g, toastBad ? Crimson : Color.FromArgb(120, Accent), tr, 16);
-            DrawText(g, toast, fLabel, toastBad ? Crimson : PaperHi, tr, CenterFmt());
+            Color edge = toastBad ? Crimson : Color.FromArgb(120, Accent);
+            FillRound(g, Color.FromArgb((int)(245 * opacity), InkDeep), tr, 16);
+            OutlineRound(g, Color.FromArgb((int)(edge.A * opacity), edge), tr, 16);
+            DrawText(g, toast, fLabel, Color.FromArgb((int)(255 * opacity), toastBad ? Crimson : PaperHi), tr, CenterFmt());
         }
     }
 

@@ -6,10 +6,7 @@ using System.Text;
 
 namespace AO40Launcher
 {
-    // Launcher settings: flat key=value file next to the launcher (portable), or
-    // %APPDATA%\ArmyOfTwo40thDayLauncher when that folder is read-only. The game's own
-    // settings\*.toml are never written: everything goes to the game as --flags,
-    // which take precedence over the toml files.
+    // Portable launcher preferences and fallbacks for missing shared game settings.
     sealed class Settings
     {
         public static readonly string[] AspectRatios = { "auto", "16:10", "16:9", "21:9" };
@@ -23,6 +20,32 @@ namespace AO40Launcher
             { "aspect_ratio", "auto" },
             { "render_scale", "2" },
             { "fps", "120" },
+            { "fps_unlock", "1" },
+            { "vsync", "0" },
+            { "anisotropy", "0" },
+            { "sharpen", "0" },
+            { "brightness", "1" },
+            { "contrast", "1" },
+            { "saturation", "1" },
+            { "antialiasing", "1" },
+            { "ambient_occlusion", "0" },
+            { "depth_of_field", "1" },
+            { "motion_blur", "1" },
+            { "fov", "70" },
+            { "volume", "1" },
+            { "mute", "0" },
+            { "background_mute", "0" },
+            { "speech", "1" },
+            { "sound_effects", "1" },
+            { "music", "1" },
+            { "subtitles", "1" },
+            { "subtitles_language", "auto" },
+            { "subtitles_scale", "1" },
+            { "achievement_sound", "0.4" },
+            { "toggle_aim", "0" },
+            { "dash_smooth", "1" },
+            { "camera_shake", "0.5" },
+            { "auto_skip_cutscenes", "0" },
             { "fps_overlay", "0" },
             { "language", "auto" },
             // The selected game version (empty for latest) and whether the startup update prompt is muted.

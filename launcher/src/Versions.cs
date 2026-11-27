@@ -10,12 +10,15 @@ namespace AO40Launcher
     sealed partial class LauncherForm
     {
         const int VisibleVersionRows = 7;
+        const int ExpandedNoteRows = 4;
+        const float VersionRowHeight = 44;
+        RectangleF versionNotesArea;
+        Reveal versionExpansion;
         bool versionsOpen, versionDetails;
         readonly List<Manifest.Branch> versionBranches = new List<Manifest.Branch>();
         readonly List<Manifest.GameBuild> versionChoices = new List<Manifest.GameBuild>();
         readonly Dictionary<string, string> releaseNotes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        string versionBranchId;
-        int branchIndex, branchOffset, versionIndex, versionOffset;
+        int branchIndex, versionIndex, versionOffset;
         int versionNotesRequest;
         string versionNotes;
 
@@ -29,9 +32,9 @@ namespace AO40Launcher
             get { return versionChoices.Count == 0 ? null : versionChoices[versionIndex]; }
         }
 
-        bool ChoosingBranch
+        Manifest.Branch SelectedBranch
         {
-            get { return versionBranchId == null; }
+            get { return versionBranches.Count == 0 ? null : versionBranches[branchIndex]; }
         }
 
         bool BuildRuns(Manifest.GameBuild build)
@@ -49,14 +52,13 @@ namespace AO40Launcher
             if (NoAutoUpdate) updatePrompt = false;
             versionsOpen = true;
             versionDetails = false;
-            versionBranchId = null;
-            branchIndex = branchOffset = versionIndex = versionOffset = 0;
+            versionExpansion = default(Reveal);
+            branchIndex = versionIndex = versionOffset = 0;
             versionBranches.Clear();
             versionChoices.Clear();
             RefreshVersionBrowser();
-            if (version != null && versionBranches.Count > 0)
+            if (version != null)
             {
-                EnterVersionBranch(branchIndex);
                 int index = versionChoices.FindIndex(b => Updates.Same(b.Version, version));
                 if (index >= 0) OpenVersionDetails(index);
             }
@@ -65,7 +67,7 @@ namespace AO40Launcher
 
         void RefreshVersionBrowser()
         {
-            string branch = versionBranchId ?? (versionBranches.Count > 0 ? versionBranches[branchIndex].Id : GameBranch()?.Id);
+            string branch = SelectedBranch?.Id;
             string version = SelectedBuild?.Version;
             var installed = gameExe != null && Updates.ManagesGame(gameExe) ? Updates.InstalledGame() : null;
             versionBranches.Clear();
@@ -73,35 +75,48 @@ namespace AO40Launcher
             {
                 versionBranches.AddRange(manifest.Branches.Where(b => b.Latest != null));
             }
-            if (installed != null && !versionBranches.Exists(b => b.Id == installed.Branch))
+            if (installed != null && !versionBranches.Exists(b => SameBranch(b.Id, installed.Branch)))
             {
                 versionBranches.Add(manifest?.Find(installed.Branch) ??
                     new Manifest.Branch { Id = installed.Branch, Name = installed.Branch });
             }
-            int previous = versionBranches.FindIndex(b => b.Id == branch);
-            branchIndex = Math.Max(0, previous);
-            KeepRowVisible(branchIndex, versionBranches.Count, ref branchOffset);
-            if (!ChoosingBranch && previous < 0)
+            int previous = versionBranches.FindIndex(b => SameBranch(b.Id, branch));
+            if (previous < 0)
             {
-                versionBranchId = null;
+                branchIndex = Math.Max(0, versionBranches.FindIndex(b => SameBranch(b.Id, GameBranch()?.Id ?? installed?.Branch)));
                 versionDetails = false;
+                versionOffset = 0;
             }
-            RefreshVersionChoices(version);
+            else
+            {
+                branchIndex = previous;
+            }
+            RefreshVersionChoices(previous >= 0 ? version : null, installed);
             if (versionDetails)
             {
                 versionDetails = SelectedBuild != null && Updates.Same(SelectedBuild.Version, version);
-                if (versionDetails) LoadVersionNotes();
+                if (versionDetails)
+                {
+                    KeepRowVisible(versionIndex, versionChoices.Count, ref versionOffset, VisibleVersionRows - ExpandedNoteRows);
+                    LoadVersionNotes();
+                }
             }
             Invalidate();
         }
 
-        void RefreshVersionChoices(string version)
+        static bool SameBranch(string left, string right)
+        {
+            return string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+        }
+
+        void RefreshVersionChoices(string version, Updates.Installed installed)
         {
             versionChoices.Clear();
-            if (ChoosingBranch) return;
-            versionChoices.AddRange(versionBranches[branchIndex].Versions);
-            var installed = gameExe != null && Updates.ManagesGame(gameExe) ? Updates.InstalledGame() : null;
-            if (installed != null && installed.Branch == versionBranchId && !versionChoices.Exists(IsInstalledVersion))
+            var branch = SelectedBranch;
+            if (branch == null) return;
+            versionChoices.AddRange(branch.Versions);
+            if (installed != null && SameBranch(installed.Branch, branch.Id) &&
+                !versionChoices.Exists(b => Updates.Same(installed.Version, b.Version)))
             {
                 versionChoices.Add(new Manifest.GameBuild { Branch = installed.Branch, Version = installed.Version });
                 Manifest.SortNewestFirst(versionChoices);
@@ -110,28 +125,26 @@ namespace AO40Launcher
             KeepRowVisible(versionIndex, versionChoices.Count, ref versionOffset);
         }
 
-        void EnterVersionBranch(int index)
+        void SelectVersionBranch(int index)
         {
-            if (index < 0 || index >= versionBranches.Count) return;
+            if (index < 0 || index >= versionBranches.Count || index == branchIndex) return;
             branchIndex = index;
-            versionBranchId = versionBranches[index].Id;
+            CollapseVersionDetails();
             versionOffset = 0;
-            RefreshVersionChoices(null);
+            var installed = gameExe != null && Updates.ManagesGame(gameExe) ? Updates.InstalledGame() : null;
+            RefreshVersionChoices(null, installed);
             Invalidate();
         }
 
-        static void KeepRowVisible(int index, int count, ref int offset)
+        static void KeepRowVisible(int index, int count, ref int offset, int capacity = VisibleVersionRows)
         {
-            offset = Math.Max(index - VisibleVersionRows + 1, Math.Min(offset, index));
-            offset = Math.Max(0, Math.Min(offset, count - VisibleVersionRows));
+            offset = Math.Max(index - capacity + 1, Math.Min(offset, index));
+            offset = Math.Max(0, Math.Min(offset, count - capacity));
         }
 
         void MoveVersionSelection(int delta)
         {
-            if (ChoosingBranch)
-                MoveBrowserSelection(delta, versionBranches.Count, ref branchIndex, ref branchOffset);
-            else
-                MoveBrowserSelection(delta, versionChoices.Count, ref versionIndex, ref versionOffset);
+            MoveBrowserSelection(delta, versionChoices.Count, ref versionIndex, ref versionOffset);
             Invalidate();
         }
 
@@ -141,28 +154,48 @@ namespace AO40Launcher
             KeepRowVisible(index, count, ref offset);
         }
 
-        void ScrollVersionBrowser(int lines)
+        void ScrollVersionBrowser(int lines, PointF pointer)
         {
-            if (versionDetails) ScrollNotes(lines);
-            else if (ChoosingBranch) ScrollBrowserList(lines, versionBranches.Count, ref branchIndex, ref branchOffset);
-            else ScrollBrowserList(lines, versionChoices.Count, ref versionIndex, ref versionOffset);
-            Invalidate();
+            if (versionDetails && versionNotesArea.Contains(pointer))
+                ScrollNotes(lines);
+            else
+                ScrollVersionList(lines);
         }
 
-        static void ScrollBrowserList(int lines, int count, ref int index, ref int offset)
+        void ScrollVersionList(int lines)
         {
-            offset = Math.Max(0, Math.Min(count - VisibleVersionRows, offset + lines));
-            index = Math.Max(offset, Math.Min(index, offset + VisibleVersionRows - 1));
+            int capacity = VisibleVersionRows - (versionDetails ? ExpandedNoteRows : 0);
+            if (versionChoices.Count <= capacity) return;
+            CollapseVersionDetails();
+            versionOffset = Math.Max(0, Math.Min(versionChoices.Count - VisibleVersionRows, versionOffset + lines));
+            versionIndex = Math.Max(versionOffset, Math.Min(versionIndex, versionOffset + VisibleVersionRows - 1));
+            Invalidate();
         }
 
         void OpenVersionDetails(int index)
         {
             if (index < 0 || index >= versionChoices.Count) return;
-            versionIndex = index;
-            KeepRowVisible(versionIndex, versionChoices.Count, ref versionOffset);
-            versionDetails = true;
-            LoadVersionNotes();
+            if (versionDetails && versionIndex == index)
+            {
+                CollapseVersionDetails();
+            }
+            else
+            {
+                versionIndex = index;
+                versionDetails = true;
+                KeepRowVisible(index, versionChoices.Count, ref versionOffset, VisibleVersionRows - ExpandedNoteRows);
+                LoadVersionNotes();
+            }
             Invalidate();
+        }
+
+        void CollapseVersionDetails()
+        {
+            if (!versionDetails) return;
+            versionDetails = false;
+            versionNotesRequest++;
+            versionExpansion = default(Reveal);
+            KeepRowVisible(versionIndex, versionChoices.Count, ref versionOffset);
         }
 
         bool IsInstalledVersion(Manifest.GameBuild build)
@@ -222,13 +255,7 @@ namespace AO40Launcher
         {
             if (versionDetails)
             {
-                versionDetails = false;
-                versionNotesRequest++;
-            }
-            else if (!ChoosingBranch)
-            {
-                versionBranchId = null;
-                versionChoices.Clear();
+                CollapseVersionDetails();
             }
             else
             {
@@ -258,8 +285,7 @@ namespace AO40Launcher
 
         void ActivateVersionSelection()
         {
-            if (versionDetails) InstallSelectedVersion();
-            else if (ChoosingBranch) EnterVersionBranch(branchIndex);
+            if (versionDetails && CanInstallVersion) InstallSelectedVersion();
             else OpenVersionDetails(versionIndex);
         }
 
@@ -268,18 +294,18 @@ namespace AO40Launcher
             switch (key)
             {
                 case Keys.Escape: BackFromVersions(); break;
-                case Keys.Enter:
-                case Keys.Space: ActivateVersionSelection(); break;
-                case Keys.Left: if (ChoosingBranch) MoveVersionSelection(-1); break;
-                case Keys.Right: if (ChoosingBranch) MoveVersionSelection(1); break;
+                case Keys.Enter: ActivateVersionSelection(); break;
+                case Keys.Space: OpenVersionDetails(versionIndex); break;
+                case Keys.Left: SelectVersionBranch(branchIndex - 1); break;
+                case Keys.Right: SelectVersionBranch(branchIndex + 1); break;
                 case Keys.Up: if (versionDetails) ScrollNotes(-2); else MoveVersionSelection(-1); break;
                 case Keys.Down: if (versionDetails) ScrollNotes(2); else MoveVersionSelection(1); break;
                 case Keys.PageUp: if (versionDetails) ScrollNotes(-notesFit + 1); else MoveVersionSelection(-VisibleVersionRows); break;
                 case Keys.PageDown: if (versionDetails) ScrollNotes(notesFit - 1); else MoveVersionSelection(VisibleVersionRows); break;
-                case Keys.Home: if (versionDetails) ScrollNotes(-notesLines); else MoveVersionSelection(-Math.Max(versionChoices.Count, versionBranches.Count)); break;
-                case Keys.End: if (versionDetails) ScrollNotes(notesLines); else MoveVersionSelection(Math.Max(versionChoices.Count, versionBranches.Count)); break;
-                case Keys.F5: if (!versionDetails) CheckForUpdate(); break;
-                case Keys.U: if (!versionDetails) UpdateLauncherFromVersions(); break;
+                case Keys.Home: if (versionDetails) ScrollNotes(-notesLines); else MoveVersionSelection(-versionChoices.Count); break;
+                case Keys.End: if (versionDetails) ScrollNotes(notesLines); else MoveVersionSelection(versionChoices.Count); break;
+                case Keys.F5: CheckForUpdate(); break;
+                case Keys.U: UpdateLauncherFromVersions(); break;
             }
             return true;
         }
@@ -301,35 +327,75 @@ namespace AO40Launcher
 
         void VersionButton(Graphics g, RectangleF rect, string id, string text, Action action, bool enabled, bool primary = false)
         {
-            FlatButton(g, rect, text, fBtn, primary, IsHover(id), !enabled);
+            FlatButton(g, rect, id, text, fBtn, primary, IsHover(id), !enabled);
             if (enabled) AddHot(rect, id, action);
         }
 
         void DrawVersions(Graphics g)
         {
-            Fill(g, Color.FromArgb(170, InkDeep), new RectangleF(0, 0, W, H));
-            const float width = 680, height = 500;
-            var box = new RectangleF((W - width) / 2, (H - height) / 2, width, height);
+            float reveal = RevealProgress(ref versionsMotion, "versions");
+            DrawMotionShade(g, new RectangleF(0, 0, W, H), 170, 0.45f + 0.55f * reveal);
+            const float width = 680, height = 532;
+            var box = new RectangleF((W - width) / 2, (H - height) / 2 + 11 * (1 - reveal), width, height);
             Panel(g, box, true);
             using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
             {
-                if (versionDetails)
-                    DrawVersionDetails(g, box, center, SelectedBuild);
-                else
-                    DrawVersionList(g, box, center);
+                Caps(g, L.T("GAME VERSIONS"), fTitle, PaperHi, new RectangleF(box.X, box.Y + 18, box.Width, 26), 2.4f);
+                DrawVersionTabs(g, box);
+                DrawVersionList(g, box, center);
+                float revealContent = RevealProgress(ref releaseMotion, (object)SelectedBranch ?? "empty", 160);
+                DrawMotionShade(g, new RectangleF(box.X + 36, box.Y + 91, box.Width - 72, box.Height - 169), 95, 1 - revealContent);
+            }
+        }
+
+        void DrawVersionTabs(Graphics g, RectangleF box)
+        {
+            if (versionBranches.Count == 0) return;
+            const float gap = 6, height = 34;
+            float left = box.X + 36, width = box.Width - 72;
+            float tabWidth = Math.Min(196, (width + gap) / versionBranches.Count - gap);
+            float top = box.Y + 54;
+            Line(g, Hairline, left, top + height, left + width, top + height);
+
+            using (var label = new StringFormat
+            {
+                Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
+                FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter,
+            })
+            {
+                for (int i = 0; i < versionBranches.Count; i++)
+                {
+                    int index = i;
+                    string id = "branch_" + i;
+                    var branch = versionBranches[i];
+                    var tab = new RectangleF(left + i * (tabWidth + gap), top, tabWidth, height);
+                    bool active = i == branchIndex;
+                    bool hover = IsHover(id);
+                    float selected = MotionValue(id + ":selected", active ? 1 : 0);
+                    float focus = MotionValue(id + ":focus", hover ? 1 : 0);
+                    if (selected < 1)
+                        FillSkew(g, Blend(Color.FromArgb(57, 41, 36), Color.FromArgb(91, 55, 47), focus), tab);
+                    FillBrush(g, tab, false, true, selected);
+                    DrawText(g, L.T(branch.Name.Length > 0 ? branch.Name : "Game"), fReading,
+                        active || hover ? Color.White : TextLight,
+                        new RectangleF(tab.X + 10, tab.Y, tab.Width - 20, tab.Height), label);
+                    AddHot(tab, id, () => SelectVersionBranch(index));
+                }
             }
         }
 
         void DrawVersionList(Graphics g, RectangleF box, StringFormat center)
         {
-            string title = ChoosingBranch ? L.T("CHOOSE A BRANCH") : L.T("GAME VERSIONS") + "  ·  " + VersionBranchName();
-            Caps(g, title, fTitle, PaperHi, new RectangleF(box.X, box.Y + 22, box.Width, 24), 2.4f);
-
-            const float rowHeight = 44;
-            var list = new RectangleF(box.X + 36, box.Y + 82, box.Width - 72, VisibleVersionRows * rowHeight);
-            int count = ChoosingBranch ? versionBranches.Count : versionChoices.Count;
-            int offset = ChoosingBranch ? branchOffset : versionOffset;
-            int selection = ChoosingBranch ? branchIndex : versionIndex;
+            versionNotesArea = RectangleF.Empty;
+            var list = new RectangleF(box.X + 36, box.Y + 120, box.Width - 72, VisibleVersionRows * VersionRowHeight);
+            int capacity = VisibleVersionRows - (versionDetails ? ExpandedNoteRows : 0);
+            if (SelectedBranch?.Runs == false)
+            {
+                DrawText(g, L.T("Incompatible with this CPU"), fSmall, Ember,
+                    new RectangleF(list.X, box.Y + 92, list.Width, 24), center);
+            }
+            int count = versionChoices.Count;
+            int offset = versionOffset;
             if (count == 0)
             {
                 string message = checkingUpdates ? L.T("Checking releases…")
@@ -342,46 +408,48 @@ namespace AO40Launcher
             using (var near = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter })
             using (var far = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center })
             {
-                int end = Math.Min(count, offset + VisibleVersionRows);
+                float y = list.Y;
+                int end = Math.Min(count, offset + capacity);
                 for (int i = offset; i < end; i++)
                 {
                     int index = i;
-                    var row = new RectangleF(list.X, list.Y + (i - offset) * rowHeight, list.Width - 10, rowHeight - 3);
-                    string id = (ChoosingBranch ? "branch_" : "release_") + i;
-                    bool focused = IsHover(id) || i == selection;
-                    Fill(g, focused ? Color.FromArgb(75, 42, 35) : Color.FromArgb(40, 29, 26), row);
-                    if (focused) Fill(g, Blood, new RectangleF(row.X, row.Y, 3, row.Height));
+                    var row = new RectangleF(list.X, y, list.Width - 10, VersionRowHeight - 3);
+                    y += VersionRowHeight;
+                    string id = "release_" + i;
+                    bool focused = IsHover(id) || i == versionIndex;
+                    float focus = MotionValue("release:slot:" + (i - offset), focused ? 1 : 0);
+                    Fill(g, Blend(Color.FromArgb(40, 29, 26), Color.FromArgb(75, 42, 35), focus), row);
+                    if (focus > 0) Fill(g, Color.FromArgb((int)(255 * focus), Blood), new RectangleF(row.X, row.Y, 3, row.Height));
 
-                    string label, meta;
-                    Action activate;
-                    if (ChoosingBranch)
-                    {
-                        var branch = versionBranches[i];
-                        label = branch.Name.Length > 0 ? L.T(branch.Name) : L.T("Game");
-                        meta = branch.Runs ? "" : L.T("Incompatible with this CPU");
-                        activate = () => EnterVersionBranch(index);
-                    }
-                    else
-                    {
-                        var build = versionChoices[i];
-                        label = "v" + build.Version;
-                        meta = IsInstalledVersion(build) ? L.T("installed") : build.Date;
-                        activate = () => OpenVersionDetails(index);
-                    }
-                    DrawText(g, label, fLabel, PaperHi, new RectangleF(row.X + 16, row.Y, 195, row.Height), near);
+                    var build = versionChoices[i];
+                    string meta = IsInstalledVersion(build) ? L.T("installed") : build.Date;
+                    DrawText(g, "v" + build.Version, fLabel, PaperHi, new RectangleF(row.X + 16, row.Y, 195, row.Height), near);
                     DrawText(g, meta, fSmall, TextLight, new RectangleF(row.X + 210, row.Y, row.Width - 256, row.Height), far);
-                    DrawText(g, "›", fLabel, PaperHi, new RectangleF(row.Right - 40, row.Y, 32, row.Height), center);
-                    AddHot(row, id, activate);
+                    bool expanded = versionDetails && i == versionIndex;
+                    float cx = row.Right - 24, cy = row.Y + row.Height / 2;
+                    float tip = expanded ? cy - 2 : cy + 2;
+                    float ends = expanded ? cy + 2 : cy - 2;
+                    Line(g, PaperHi, cx - 4, ends, cx, tip, 1.5f);
+                    Line(g, PaperHi, cx, tip, cx + 4, ends, 1.5f);
+                    AddHot(row, id, () => OpenVersionDetails(index));
+                    if (expanded)
+                    {
+                        float reveal = RevealProgress(ref versionExpansion, build, 190);
+                        float height = ExpandedNoteRows * VersionRowHeight;
+                        var details = new RectangleF(row.X, row.Bottom, row.Width, height);
+                        DrawVersionDetails(g, details, center, build, reveal);
+                        y += height * reveal;
+                    }
                 }
             }
-            if (count > VisibleVersionRows)
+            if (count > capacity)
             {
-                float thumb = list.Height * VisibleVersionRows / count;
-                float y = (list.Height - thumb) * offset / (count - VisibleVersionRows);
+                float thumb = list.Height * capacity / count;
+                float y = (list.Height - thumb) * offset / (count - capacity);
                 Fill(g, Hairline, new RectangleF(list.Right - 4, list.Y, 3, list.Height));
                 Fill(g, TextDim, new RectangleF(list.Right - 4, list.Y + y, 3, thumb));
-                AddHot(new RectangleF(list.Right - 10, list.Y, 10, list.Height / 2), "versions_page_up", () => ScrollVersionBrowser(-VisibleVersionRows));
-                AddHot(new RectangleF(list.Right - 10, list.Y + list.Height / 2, 10, list.Height / 2), "versions_page_down", () => ScrollVersionBrowser(VisibleVersionRows));
+                AddHot(new RectangleF(list.Right - 10, list.Y, 10, list.Height / 2), "versions_page_up", () => ScrollVersionList(-VisibleVersionRows));
+                AddHot(new RectangleF(list.Right - 10, list.Y + list.Height / 2, 10, list.Height / 2), "versions_page_down", () => ScrollVersionList(VisibleVersionRows));
             }
 
             float footer = box.Bottom - 66;
@@ -397,38 +465,35 @@ namespace AO40Launcher
                 DrawText(g, L.F("Launcher {0}", "v" + Updates.Current), fLabel, TextDim,
                     new RectangleF(box.X + 260, footer, 242, 40), center);
             }
-            VersionButton(g, new RectangleF(box.Right - 166, footer, 130, 40), "ver_close", L.T(ChoosingBranch ? "CLOSE" : "BACK"), BackFromVersions, true);
+            VersionButton(g, new RectangleF(box.Right - 166, footer, 130, 40), "ver_close", L.T("CLOSE"), CloseVersions, true);
         }
 
-        string VersionBranchName()
+        void DrawVersionDetails(Graphics g, RectangleF panel, StringFormat center, Manifest.GameBuild build, float reveal)
         {
-            string name = versionBranches[branchIndex].Name;
-            return L.T(name.Length > 0 ? name : "Game");
-        }
+            if (reveal <= 0) return;
+            var visible = new RectangleF(panel.X, panel.Y, panel.Width, panel.Height * reveal);
+            var state = g.Save();
+            g.SetClip(visible);
+            Fill(g, Color.FromArgb(34, 25, 22), panel);
+            Line(g, Hairline, panel.X, panel.Y, panel.Right, panel.Y);
 
-        void DrawVersionDetails(Graphics g, RectangleF box, StringFormat center, Manifest.GameBuild build)
-        {
-            string title = "v" + build.Version + "  ·  " + VersionBranchName();
-            if (IsInstalledVersion(build)) title += "  ·  " + L.T("installed");
-            DrawText(g, title, fLabel, PaperHi, new RectangleF(box.X, box.Y + 18, box.Width, 30), center);
-            Line(g, Hairline, box.X + 36, box.Y + 60, box.Right - 36, box.Y + 60);
+            bool canInstall = CanInstallVersion;
+            float actionHeight = canInstall ? 43 : 0;
+            var body = new RectangleF(panel.X + 16, panel.Y + 9, panel.Width - 42, panel.Height - 18 - actionHeight);
             string notes = versionNotes == null ? L.T("Loading release notes…") : string.IsNullOrWhiteSpace(versionNotes)
                 ? L.T("This release has no notes") : versionNotes;
-            DrawNotes(g, notes, new RectangleF(box.X + 36, box.Y + 76, box.Width - 72, box.Height - 164));
+            DrawNotes(g, notes, body);
+            versionNotesArea = RectangleF.Intersect(visible, RectangleF.FromLTRB(panel.X, body.Y, panel.Right, body.Bottom));
 
-            float footer = box.Bottom - 66;
-            VersionButton(g, new RectangleF(box.X + 36, footer, 140, 40), "ver_back", L.T("BACK"), BackFromVersions, true);
-            if (build.Url.Length > 0 && !BuildRuns(build))
+            if (canInstall)
             {
-                DrawText(g, L.T("Incompatible with this CPU"), fReading, TextDim,
-                    new RectangleF(box.Right - 350, footer, 314, 40), center);
+                var button = new RectangleF(panel.Right - 190, panel.Bottom - 41, 174, 33);
+                FlatButton(g, button, "ver_install", L.T(IsDowngrade(build) ? "DOWNGRADE" : "INSTALL"),
+                    fBtn, true, IsHover("ver_install"), false);
+                var hit = RectangleF.Intersect(button, visible);
+                if (hit.Height > 0) AddHot(hit, "ver_install", InstallSelectedVersion);
             }
-            else if (CanInstallVersion)
-            {
-                VersionButton(g, new RectangleF(box.Right - 260, footer, 224, 40), "ver_install",
-                    L.T(IsDowngrade(build) ? "DOWNGRADE" : "INSTALL"), InstallSelectedVersion, true, true);
-            }
-
+            g.Restore(state);
         }
     }
 }

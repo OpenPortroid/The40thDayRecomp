@@ -27,9 +27,6 @@ namespace AO40Launcher
             {
                 Kind = RowKind.Bind, Label = b.Label, Key = b.KbKey, Desc = BindDesc,
             }).ToList();
-            rows.Insert(0, Toggle("Keyboard button prompts", "keyboard_prompts",
-                    "The game shows the keys bound to its buttons instead of the gamepad's (tutorials, hints, menus). " +
-                    "While a gamepad is in use its buttons come back."));
             rows.Add(new Row
             {
                 Kind = RowKind.Button, Label = "Key bindings", ButtonText = () => "RESET",
@@ -227,10 +224,11 @@ namespace AO40Launcher
             return true;
         }
 
-        const int WM_KEYUP = 0x101, WM_SYSKEYUP = 0x105;
+        const int WM_KEYUP = 0x101, WM_SYSKEYUP = 0x105, WM_SETTINGCHANGE = 0x001A;
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_SETTINGCHANGE) UpdateClientAnimations();
             if (WindowProcResize(ref m))
             {
                 return;
@@ -303,7 +301,7 @@ namespace AO40Launcher
             base.OnMouseWheel(e);
             if (VersionsShown)
             {
-                ScrollVersionBrowser(-Math.Sign(e.Delta) * 3);
+                ScrollVersionBrowser(-Math.Sign(e.Delta) * 3, Logical(e.Location));
                 return;
             }
             if (screen != UiScreen.Settings || maxScroll <= 0 || capturing != null)
@@ -390,6 +388,8 @@ namespace AO40Launcher
                 return;
             }
             RectangleF box = DropRect();
+            float reveal = RevealProgress(ref dropMotion, dropRow, 145);
+            box.Offset(0, -Math.Min(box.Y, 6 * (1 - reveal)));
             // Everything else: a click there only closes the list.
             AddHot(new RectangleF(0, 0, W, H), "drop_off", CloseDrop);
             FillRound(g, InkDeep, box, 12);
@@ -400,11 +400,9 @@ namespace AO40Launcher
             {
                 var ir = new RectangleF(box.X + 4, box.Y + 4 + i * DropItemH, box.Width - 8, DropItemH);
                 bool lit = i == dropSel || IsHover("drop" + i);
-                if (lit)
-                {
-                    SelectionBar(g, ir);
-                }
-                Color c = lit ? PaperHi : TextLight;
+                float focus = MotionValue("dropdown:slot:" + i, lit ? 1 : 0);
+                SelectionBar(g, ir, focus);
+                Color c = Blend(TextLight, PaperHi, focus);
                 if (i == current)
                 {
                     DrawText(g, "✓", fLabel, c, new RectangleF(ir.X + 10, ir.Y, 20, ir.Height), fmt);

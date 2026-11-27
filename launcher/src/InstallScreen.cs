@@ -543,11 +543,11 @@ namespace AO40Launcher
                 {
                     Caps(g, L.T("INSTALLING"), fTitle, PaperHi, label, 1.2f, StringAlignment.Near);
                     DrawText(g, instStep, fSmall, TextLight, new RectangleF(label.X, r.Y + 39, label.Width, 20), oneLine);
-                    FlatButton(g, action, L.T(cancelInstall ? "CANCELLING…" : "CANCEL"), fBtn, false,
+                    FlatButton(g, action, "install", L.T(cancelInstall ? "CANCELLING…" : "CANCEL"), fBtn, false,
                         Lit(instSel, InstRows) || IsHover("install"), cancelInstall);
                     AddHot(action, "install", () => ActivateInstall(InstRows), InstRows);
                     var progress = new RectangleF(label.X, r.Y + 78, r.Width - 102, 10);
-                    Progress(g, progress, (float)instProgress);
+                    Progress(g, progress, MotionValue("install:progress", (float)instProgress, 180));
                     Caps(g, Math.Round(instProgress * 100) + "%", fTitle, PaperHi,
                         new RectangleF(progress.Right + 10, progress.Y - 8, 46, 25), 0.6f, StringAlignment.Far);
                     return;
@@ -565,7 +565,7 @@ namespace AO40Launcher
                 }
                 else
                 {
-                    FlatButton(g, action, L.T("INSTALL"), fInstall, true,
+                    FlatButton(g, action, "install", L.T("INSTALL"), fInstall, true,
                         Lit(instSel, InstRows) || IsHover("install"), !CanInstall);
                     if (CanInstall)
                     {
@@ -655,11 +655,12 @@ namespace AO40Launcher
             bool enabled = available && !installing;
             string id = "inst" + index;
             bool selected = enabled && (Lit(instSel, index) || IsHover(id));
-            if (selected)
+            float focus = MotionValue(id + ":focus", selected ? 1 : 0);
+            if (focus > 0)
             {
                 var band = RectangleF.Inflate(row, -2, -4);
-                Fill(g, Color.FromArgb(186, InkRaise), band);
-                Fill(g, Blood, new RectangleF(band.X, band.Y, 3, band.Height));
+                Fill(g, Color.FromArgb((int)(186 * focus), InkRaise), band);
+                Fill(g, Color.FromArgb((int)(255 * focus), Blood), new RectangleF(band.X, band.Y, 3, band.Height));
             }
             if (index > 0)
             {
@@ -725,11 +726,11 @@ namespace AO40Launcher
                     }
                 }
                 g.Restore(clip);
-                FlatButton(g, br, button, fBtn, false, false, !enabled);
-                if (selected)
+                FlatButton(g, br, id, button, fBtn, false, false, !enabled);
+                if (focus > 0)
                 {
                     using (var path = SkewPath(br))
-                    using (var pen = new Pen(Color.FromArgb(150, Paper), 1f))
+                    using (var pen = new Pen(Color.FromArgb((int)(150 * focus), Paper), 1f))
                     {
                         g.DrawPath(pen, path);
                     }

@@ -63,7 +63,7 @@
 
 #include "game_language.h"
 #include "gfx_script.h"
-#include "utils.h"
+#include "settings_store.h"
 
 #include <windows.h>
 
@@ -106,6 +106,13 @@ REXCVAR_DECLARE(double, ao2_volume_speech);
 REXCVAR_DECLARE(double, ao2_volume_effects);
 REXCVAR_DECLARE(double, ao2_volume_music);
 REXCVAR_DECLARE(double, ao2_subtitles_scale);
+REXCVAR_DECLARE(bool, ao2_subtitles);
+REXCVAR_DECLARE(std::string, ao2_subtitles_language);
+REXCVAR_DECLARE(bool, ao2_achievement_notices);
+REXCVAR_DECLARE(double, ao2_achievement_sound);
+REXCVAR_DECLARE(bool, ao2_auto_skip_cutscenes);
+REXCVAR_DECLARE(bool, ao2_mouse_aim);
+REXCVAR_DECLARE(bool, ao2_keyboard_prompts);
 REXCVAR_DECLARE(double, ao2_mouse_sensitivity);
 REXCVAR_DECLARE(double, ao2_mouse_zoom_sensitivity);
 REXCVAR_DECLARE(double, ao2_mouse_stick_sensitivity);
@@ -243,9 +250,10 @@ namespace
     kEffects,
     kSound,
     kMouse,
+    kGameplay,
     kPageCount
   };
-  constexpr int kItemCount = 4; // the options items: DISPLAY, EFFECTS, SOUND, MOUSE
+  constexpr int kItemCount = 5;
 
   struct Page
   {
@@ -338,25 +346,22 @@ namespace
           },
           [](double v) { REXCVAR_SET(ao2_aspect_ratio, std::string(kAspects[std::clamp(int(v), 0, kAspectCount - 1)])); },
           {0, 1, 2, 3}, {{"AUTO", "АВТО"}, {"16:10", "16:10"}, {"16:9", "16:9"}, {"21:9", "21:9"}});
+      Row fps = Slider("FPS LIMIT", "ПРЕДЕЛ FPS", "The highest frame rate; the game's own speed does not depend on it.",
+                       "Наибольшая частота кадров; скорость самой игры от неё не зависит.",
+                       AO2_GET(ao2_fps_target), [](double v) { REXCVAR_SET(ao2_fps_target, int32_t(v)); },
+                       30.0, 360.0, 1.0, false);
+      fps.whole = true;
       p[kDisplay] = Page{
           "DISPLAY", "ЭКРАН", "DISPLAY SETTINGS", "НАСТРОЙКИ ЭКРАНА",
-          {Choice("RENDER RESOLUTION", "РАЗРЕШЕНИЕ РЕНДЕРА",
-                  "The resolution the game is drawn at (the console's is 720p). Higher is sharper and heavier.",
-                  "Разрешение, в котором рисуется игра (у консоли 720p). Выше - чётче и тяжелее для видеокарты.",
+          {Slider("RENDER SCALE", "МАСШТАБ РЕНДЕРА",
+                  "The internal render scale. 1.00 is the console's 720p.",
+                  "Внутренний масштаб рендера. 1.00 — консольные 720p.",
                   AO2_GET(ao2_native_gpu_resolution_scale), AO2_SET(ao2_native_gpu_resolution_scale),
-                  {1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0},
-                  {{"720P", "720P"}, {"900P", "900P"}, {"1080P", "1080P"}, {"1440P", "1440P"},
-                   {"1800P", "1800P"}, {"2160P", "2160P"}, {"2880P", "2880P"}}),
+                  1.0, 4.0, 0.25, false),
            aspect,
-           Choice("FPS LIMIT", "ПРЕДЕЛ FPS", "The highest frame rate; the game's own speed does not depend on it.",
-                  "Наибольшая частота кадров; скорость самой игры от неё не зависит.", AO2_GET(ao2_fps_target),
-                  [](double v) {
-                    REXCVAR_SET(ao2_fps_unlock, true);
-                    REXCVAR_SET(ao2_fps_target, int32_t(v));
-                  },
-                  {30, 60, 75, 90, 120, 144, 165, 240},
-                  {{"30", "30"}, {"60", "60"}, {"75", "75"}, {"90", "90"}, {"120", "120"}, {"144", "144"},
-                   {"165", "165"}, {"240", "240"}}),
+           Toggle("UNLOCKED FPS", "БЕЗ ЛИМИТА 30 FPS", "Allow the game to run above 30 FPS.",
+                  "Разрешает игре работать выше 30 FPS.", AO2_GET_BOOL(ao2_fps_unlock), AO2_SET_BOOL(ao2_fps_unlock)),
+           fps,
            Choice("FPS COUNTER", "СЧЁТЧИК FPS", "The frame rate in the corner; Detailed adds frame times and the load.",
                   "Частота кадров в углу; «Подробно» добавляет время кадра и нагрузку.", AO2_GET(ao2_fps_overlay),
                   [](double v) { REXCVAR_SET(ao2_fps_overlay, int32_t(v)); }, {0, 1, 2},
@@ -407,22 +412,48 @@ namespace
            Toggle("MUTE IN THE BACKGROUND", "БЕЗ ЗВУКА В ФОНЕ",
                   "The sound fades out while the game's window is not in focus (Alt+Tab).",
                   "Звук затихает, пока окно игры не в фокусе (Alt+Tab).", AO2_GET_BOOL(ao2_audio_background_mute),
-                  AO2_SET_BOOL(ao2_audio_background_mute)),
+                  AO2_SET_BOOL(ao2_audio_background_mute)) }};
+      constexpr const char *subtitle_codes[] = {"auto", "ru", "en"};
+      p[kGameplay] = Page{
+          "GAMEPLAY", "ИГРА", "GAMEPLAY SETTINGS", "НАСТРОЙКИ ИГРЫ",
+          {Toggle("SUBTITLES", "СУБТИТРЫ", "Shows subtitles for dialogue.", "Показывает субтитры к репликам.",
+                  AO2_GET_BOOL(ao2_subtitles), AO2_SET_BOOL(ao2_subtitles)),
+           Choice("SUBTITLE LANGUAGE", "ЯЗЫК СУБТИТРОВ", "Auto follows Windows' language.", "«Авто» — как в Windows.",
+                  [subtitle_codes] {
+                    const auto current = REXCVAR_GET(ao2_subtitles_language);
+                    return current == subtitle_codes[1] ? 1.0 : current == subtitle_codes[2] ? 2.0 : 0.0;
+                  },
+                  [subtitle_codes](double v) { REXCVAR_SET(ao2_subtitles_language, std::string(subtitle_codes[int(v)])); },
+                  {0, 1, 2}, {{"AUTO", "АВТО"}, {"RUSSIAN", "РУССКИЙ"}, {"ENGLISH", "АНГЛИЙСКИЙ"}}),
            Choice("SUBTITLE SIZE", "РАЗМЕР СУБТИТРОВ", "The size of the voice lines' subtitles.",
                   "Размер текста субтитров к репликам.", AO2_GET(ao2_subtitles_scale), AO2_SET(ao2_subtitles_scale),
-                  {0.8, 1.0, 1.3}, {{"SMALL", "МАЛЕНЬКИЕ"}, {"MEDIUM", "СРЕДНИЕ"}, {"LARGE", "БОЛЬШИЕ"}})}};
+                  {0.8, 1.0, 1.3}, {{"SMALL", "МАЛЕНЬКИЕ"}, {"MEDIUM", "СРЕДНИЕ"}, {"LARGE", "БОЛЬШИЕ"}}),
+           Toggle("ACHIEVEMENT NOTICES", "УВЕДОМЛ. О ДОСТИЖЕНИЯХ", "Shows a notice when an achievement unlocks.",
+                  "Показывает уведомление при открытии достижения.", AO2_GET_BOOL(ao2_achievement_notices),
+                  AO2_SET_BOOL(ao2_achievement_notices)),
+           Toggle("SKIP CUTSCENES", "ПРОПУСКАТЬ РОЛИКИ", "Skips skippable cutscenes automatically.",
+                  "Автоматически пропускает ролики, которые можно пропустить.", AO2_GET_BOOL(ao2_auto_skip_cutscenes),
+                  AO2_SET_BOOL(ao2_auto_skip_cutscenes)),
+           Toggle("KEYBOARD PROMPTS", "ПОДСКАЗКИ КЛАВИШ", "Shows keyboard prompts when using keyboard and mouse.",
+                  "Показывает подсказки клавиш при игре с клавиатуры и мыши.", AO2_GET_BOOL(ao2_keyboard_prompts),
+                  AO2_SET_BOOL(ao2_keyboard_prompts)),
+           Toggle("MOUSE AIMING", "ПРИЦЕЛИВАНИЕ МЫШЬЮ", "Turns the camera directly with the mouse.",
+                  "Мышь поворачивает камеру напрямую.", AO2_GET_BOOL(ao2_mouse_aim), AO2_SET_BOOL(ao2_mouse_aim)),
+           Slider("NOTICE SOUND", "ЗВУК УВЕДОМЛЕНИЯ", "Adjusts the achievement notification volume.",
+                  "Громкость звука уведомления о достижении.", AO2_GET(ao2_achievement_sound),
+                  AO2_SET(ao2_achievement_sound), 0.0, 1.0, 0.01)}};
       p[kMouse] = Page{
           "MOUSE", "МЫШЬ", "MOUSE SETTINGS", "НАСТРОЙКИ МЫШИ",
           {Slider("SENSITIVITY", "ЧУВСТВИТЕЛЬНОСТЬ", "How fast the mouse turns the camera.",
                   "Как быстро мышь поворачивает камеру.", AO2_GET(ao2_mouse_sensitivity),
-                  AO2_SET(ao2_mouse_sensitivity), 0.25, 8.0, 0.25, false),
+                  AO2_SET(ao2_mouse_sensitivity), 0.1, 10.0, 0.01, false),
            Slider("ZOOMED SENSITIVITY", "ЧУВСТВИТЕЛЬНОСТЬ В ПРИЦЕЛЕ",
                   "Mouse speed while aiming, against the normal speed.",
                   "Скорость мыши при прицеливании относительно обычной.", AO2_GET(ao2_mouse_zoom_sensitivity),
-                  AO2_SET(ao2_mouse_zoom_sensitivity), 0.1, 3.0, 0.05, false),
+                  AO2_SET(ao2_mouse_zoom_sensitivity), 0.1, 3.0, 0.01, false),
            Slider("VEHICLES AND TURRETS", "ТЕХНИКА И ТУРЕЛИ", "Mouse speed where it acts as the right stick.",
                   "Скорость мыши там, где она работает как правый стик.", AO2_GET(ao2_mouse_stick_sensitivity),
-                  AO2_SET(ao2_mouse_stick_sensitivity), 0.25, 3.0, 0.05, false),
+                  AO2_SET(ao2_mouse_stick_sensitivity), 0.25, 3.0, 0.01, false),
            Toggle("INVERT Y-AXIS", "ИНВЕРСИЯ ОСИ Y", "Moving the mouse up looks down.", "Мышь вверх - взгляд вниз.",
                   AO2_GET_BOOL(ao2_mouse_invert_y), AO2_SET_BOOL(ao2_mouse_invert_y)),
            Toggle("TOGGLE AIM", "ПРИЦЕЛ ПО ЩЕЛЧКУ", "A click aims, the next one stops; off: aim while held.",
@@ -433,7 +464,7 @@ namespace
                   AO2_SET_BOOL(ao2_mouse_dash_smooth)),
            Slider("CAMERA SHAKE", "ТРЯСКА ЭКРАНА", "Shake from shots and explosions. 100% is the game's.",
                   "Тряска от выстрелов и взрывов. 100% - как в игре.", AO2_GET(ao2_camera_shake),
-                  AO2_SET(ao2_camera_shake), 0.0, 1.0, 0.05)}};
+                  AO2_SET(ao2_camera_shake), 0.0, 1.0, 0.01)}};
       // As the game's screen: the rows with a value first, the meters after.
       for (Page &page : p)
       {
@@ -537,107 +568,56 @@ namespace
   }
   std::string Bool(bool v) { return v ? "true" : "false"; }
 
-  // settings\<file>: each key's line set to its value (added at the end when
-  // the file has none), the other lines kept.
-  void WriteKeys(const char *file, const std::vector<std::pair<std::string, std::string>> &keys)
-  {
-    std::error_code ec;
-    std::filesystem::path dir = utils::SettingsDir();
-    std::filesystem::create_directories(dir, ec);
-    std::filesystem::path path = dir / file;
-    std::vector<std::string> lines;
-    {
-      std::ifstream in(path, std::ios::binary);
-      std::string line;
-      while (std::getline(in, line))
-      {
-        if (!line.empty() && line.back() == '\r')
-        {
-          line.pop_back();
-        }
-        lines.push_back(line);
-      }
-    }
-    if (lines.empty())
-    {
-      lines.push_back(std::string("# Written by the game's options menu."));
-    }
-    for (const auto &[key, value] : keys)
-    {
-      bool found = false;
-      for (std::string &line : lines)
-      {
-        size_t at = line.find_first_not_of(" \t");
-        if (at == std::string::npos || line.compare(at, key.size(), key) != 0)
-        {
-          continue;
-        }
-        size_t eq = line.find_first_not_of(" \t", at + key.size());
-        if (eq != std::string::npos && line[eq] == '=')
-        {
-          line = key + " = " + value;
-          found = true;
-        }
-      }
-      if (!found)
-      {
-        lines.push_back(key + " = " + value);
-      }
-    }
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    for (const std::string &line : lines)
-    {
-      out << line << '\n';
-    }
-    Debug("wrote " + rex::path_to_utf8(path));
-  }
-
-  void Save(int page)
+  portsettings::Values PageValues(int page, bool mapping = false)
   {
     switch (page)
     {
     case kGraphics:
-      WriteKeys("graphics.toml", {{"ao2_anisotropy", std::to_string(int(REXCVAR_GET(ao2_anisotropy)))},
-                                  {"ao2_sharpen", Num(REXCVAR_GET(ao2_sharpen))},
-                                  {"ao2_brightness", Num(REXCVAR_GET(ao2_brightness))},
-                                  {"ao2_contrast", Num(REXCVAR_GET(ao2_contrast))},
-                                  {"ao2_saturation", Num(REXCVAR_GET(ao2_saturation))}});
-      break;
+      return {{"ao2_anisotropy", std::to_string(int(REXCVAR_GET(ao2_anisotropy)))},
+              {"ao2_sharpen", Num(REXCVAR_GET(ao2_sharpen))},
+              {"ao2_brightness", Num(REXCVAR_GET(ao2_brightness))},
+              {"ao2_contrast", Num(REXCVAR_GET(ao2_contrast))},
+              {"ao2_saturation", Num(REXCVAR_GET(ao2_saturation))}};
     case kDisplay:
-      WriteKeys("graphics.toml",
-                {{"ao2_native_gpu_resolution_scale", Num(REXCVAR_GET(ao2_native_gpu_resolution_scale))},
-                 {"ao2_aspect_ratio", "\"" + std::string(REXCVAR_GET(ao2_aspect_ratio)) + "\""},
-                 {"ao2_fps_unlock", Bool(REXCVAR_GET(ao2_fps_unlock))},
-                 {"ao2_fps_target", std::to_string(int(REXCVAR_GET(ao2_fps_target)))},
-                 {"ao2_fps_overlay", std::to_string(int(REXCVAR_GET(ao2_fps_overlay)))},
-                 {"ao2_vsync", Bool(REXCVAR_GET(ao2_vsync))}});
-      break;
+      return {{"ao2_native_gpu_resolution_scale", Num(REXCVAR_GET(ao2_native_gpu_resolution_scale))},
+              {"ao2_aspect_ratio", "\"" + std::string(REXCVAR_GET(ao2_aspect_ratio)) + "\""},
+              {"ao2_fps_unlock", Bool(REXCVAR_GET(ao2_fps_unlock))},
+              {"ao2_fps_target", std::to_string(int(REXCVAR_GET(ao2_fps_target)))},
+              {"ao2_fps_overlay", std::to_string(int(REXCVAR_GET(ao2_fps_overlay)))},
+              {"ao2_vsync", Bool(REXCVAR_GET(ao2_vsync))}};
     case kEffects:
-      WriteKeys("graphics.toml", {{"ao2_antialiasing", std::to_string(int(REXCVAR_GET(ao2_antialiasing)))},
-                                  {"ao2_ambient_occlusion", std::to_string(int(REXCVAR_GET(ao2_ambient_occlusion)))},
-                                  {"ao2_depth_of_field", Bool(REXCVAR_GET(ao2_depth_of_field))},
-                                  {"ao2_motion_blur", Num(REXCVAR_GET(ao2_motion_blur))},
-                                  {"ao2_fov", std::to_string(int(std::lround(REXCVAR_GET(ao2_fov))))}});
-      break;
+      return {{"ao2_antialiasing", std::to_string(int(REXCVAR_GET(ao2_antialiasing)))},
+              {"ao2_ambient_occlusion", std::to_string(int(REXCVAR_GET(ao2_ambient_occlusion)))},
+              {"ao2_depth_of_field", Bool(REXCVAR_GET(ao2_depth_of_field))},
+              {"ao2_motion_blur", Num(REXCVAR_GET(ao2_motion_blur))},
+              {"ao2_fov", std::to_string(int(std::lround(REXCVAR_GET(ao2_fov))))}};
     case kSound:
-      WriteKeys("audio.toml", {{"ao2_volume", Num(REXCVAR_GET(ao2_volume))},
-                               {"ao2_audio_mute", Bool(REXCVAR_GET(ao2_audio_mute))},
-                               {"ao2_audio_background_mute", Bool(REXCVAR_GET(ao2_audio_background_mute))},
-                               {"ao2_volume_speech", Num(REXCVAR_GET(ao2_volume_speech))},
-                               {"ao2_volume_effects", Num(REXCVAR_GET(ao2_volume_effects))},
-                               {"ao2_volume_music", Num(REXCVAR_GET(ao2_volume_music))},
-                               {"ao2_subtitles_scale", Num(REXCVAR_GET(ao2_subtitles_scale))}});
-      break;
+      return {{"ao2_volume", Num(REXCVAR_GET(ao2_volume))},
+              {"ao2_audio_mute", Bool(REXCVAR_GET(ao2_audio_mute))},
+              {"ao2_audio_background_mute", Bool(REXCVAR_GET(ao2_audio_background_mute))},
+              {"ao2_volume_speech", Num(REXCVAR_GET(ao2_volume_speech))},
+              {"ao2_volume_effects", Num(REXCVAR_GET(ao2_volume_effects))},
+              {"ao2_volume_music", Num(REXCVAR_GET(ao2_volume_music))}};
+    case kGameplay:
+      if (mapping)
+        return {{"ao2_auto_skip_cutscenes", Bool(REXCVAR_GET(ao2_auto_skip_cutscenes))},
+                {"ao2_keyboard_prompts", Bool(REXCVAR_GET(ao2_keyboard_prompts))},
+                {"ao2_mouse_aim", Bool(REXCVAR_GET(ao2_mouse_aim))}};
+      return {{"ao2_subtitles", Bool(REXCVAR_GET(ao2_subtitles))},
+              {"ao2_subtitles_language", "\"" + std::string(REXCVAR_GET(ao2_subtitles_language)) + "\""},
+              {"ao2_subtitles_scale", Num(REXCVAR_GET(ao2_subtitles_scale))},
+              {"ao2_achievement_notices", Bool(REXCVAR_GET(ao2_achievement_notices))},
+              {"ao2_achievement_sound", Num(REXCVAR_GET(ao2_achievement_sound))}};
     case kMouse:
-      WriteKeys("mapping.toml", {{"ao2_mouse_sensitivity", Num(REXCVAR_GET(ao2_mouse_sensitivity))},
-                                 {"ao2_mouse_zoom_sensitivity", Num(REXCVAR_GET(ao2_mouse_zoom_sensitivity))},
-                                 {"ao2_mouse_stick_sensitivity", Num(REXCVAR_GET(ao2_mouse_stick_sensitivity))},
-                                 {"ao2_mouse_invert_y", Bool(REXCVAR_GET(ao2_mouse_invert_y))},
-                                 {"ao2_aim_toggle", Bool(REXCVAR_GET(ao2_aim_toggle))},
-                                 {"ao2_mouse_dash_smooth", Bool(REXCVAR_GET(ao2_mouse_dash_smooth))},
-                                 {"ao2_camera_shake", Num(REXCVAR_GET(ao2_camera_shake))}});
-      break;
+      return {{"ao2_mouse_sensitivity", Num(REXCVAR_GET(ao2_mouse_sensitivity))},
+              {"ao2_mouse_zoom_sensitivity", Num(REXCVAR_GET(ao2_mouse_zoom_sensitivity))},
+              {"ao2_mouse_stick_sensitivity", Num(REXCVAR_GET(ao2_mouse_stick_sensitivity))},
+              {"ao2_mouse_invert_y", Bool(REXCVAR_GET(ao2_mouse_invert_y))},
+              {"ao2_aim_toggle", Bool(REXCVAR_GET(ao2_aim_toggle))},
+              {"ao2_mouse_dash_smooth", Bool(REXCVAR_GET(ao2_mouse_dash_smooth))},
+              {"ao2_camera_shake", Num(REXCVAR_GET(ao2_camera_shake))}};
     }
+    return {};
   }
 
   // --- The pad --------------------------------------------------------------
@@ -725,7 +705,7 @@ namespace
 
   constexpr PageId ItemPage(int k)
   {
-    constexpr PageId kPages[kItemCount] = {kDisplay, kEffects, kSound, kMouse};
+    constexpr PageId kPages[kItemCount] = {kDisplay, kEffects, kSound, kMouse, kGameplay};
     return kPages[k];
   }
 
@@ -1028,6 +1008,7 @@ namespace
     int tries = 0;
     uint32_t next_look = 0;
     std::vector<RowShown> rows;
+    portsettings::Values saved_settings, saved_mapping;
     std::vector<double> saved; // the values when the screen came up
   } g_page;
 
@@ -1207,6 +1188,9 @@ namespace
     g_page.focus = 0;
     RowHighlight(ctx, base, view, 0, true);
 
+    g_page.saved_settings = PageValues(g_page.page);
+    if (g_page.page == kGameplay)
+      g_page.saved_mapping = PageValues(kGameplay, true);
     g_page.saved.clear();
     for (const Row &r : p.rows)
     {
@@ -1239,7 +1223,12 @@ namespace
     }
     else if (g_page.dirty)
     {
-      Save(g_page.page);
+      const char *file = (g_page.page == kSound || g_page.page == kGameplay) ? "audio.toml" : g_page.page == kMouse ? "mapping.toml" : "graphics.toml";
+      if (!portsettings::SaveChanges(file, g_page.saved_settings, PageValues(g_page.page)))
+        Debug(std::string("could not save ") + file);
+      if (g_page.page == kGameplay &&
+          !portsettings::SaveChanges("mapping.toml", g_page.saved_mapping, PageValues(kGameplay, true)))
+        Debug("could not save mapping.toml");
     }
     g_page = PageState{};
   }

@@ -48,7 +48,7 @@
 #include "subtitles.h"
 #include "ue3_reflect.h"
 #include "ui_theme.h"
-#include "utils.h"
+#include "settings_store.h"
 
 #include <algorithm>
 #include <atomic>
@@ -96,6 +96,8 @@ REXCVAR_DECLARE(double, ao2_mouse_zoom_sensitivity);
 REXCVAR_DECLARE(double, ao2_mouse_stick_sensitivity);
 REXCVAR_DECLARE(bool, ao2_mouse_invert_y);
 REXCVAR_DECLARE(bool, ao2_aim_toggle);
+REXCVAR_DECLARE(bool, ao2_mouse_aim);
+REXCVAR_DECLARE(bool, ao2_keyboard_prompts);
 REXCVAR_DECLARE(bool, ao2_subtitles);
 REXCVAR_DECLARE(std::string, ao2_subtitles_language);
 REXCVAR_DECLARE(bool, ao2_fps_unlock);
@@ -1396,9 +1398,58 @@ namespace
       PopTheme();
     }
 
+    std::string SettingNumber(double value)
+    {
+      char text[32];
+      std::snprintf(text, sizeof(text), "%.2f", value);
+      return text;
+    }
+
+#define SETTING_NUMBER(key) {#key, SettingNumber(REXCVAR_GET(key))}
+#define SETTING_INT(key) {#key, std::to_string(int(REXCVAR_GET(key)))}
+#define SETTING_BOOL(key) {#key, REXCVAR_GET(key) ? "true" : "false"}
+
+    portsettings::Values GraphicsSettings()
+    {
+      return {SETTING_NUMBER(ao2_native_gpu_resolution_scale),
+              {"ao2_aspect_ratio", "\"" + std::string(REXCVAR_GET(ao2_aspect_ratio)) + "\""},
+              SETTING_BOOL(ao2_fps_unlock), SETTING_INT(ao2_fps_target), SETTING_INT(ao2_fps_overlay),
+              SETTING_BOOL(ao2_vsync), SETTING_INT(ao2_anisotropy), SETTING_NUMBER(ao2_sharpen),
+              SETTING_NUMBER(ao2_brightness), SETTING_NUMBER(ao2_contrast), SETTING_NUMBER(ao2_saturation),
+              SETTING_INT(ao2_antialiasing), SETTING_INT(ao2_ambient_occlusion), SETTING_BOOL(ao2_depth_of_field),
+              SETTING_NUMBER(ao2_motion_blur), SETTING_NUMBER(ao2_fov)};
+    }
+
+    portsettings::Values AudioSettings()
+    {
+      return {SETTING_NUMBER(ao2_volume), SETTING_BOOL(ao2_audio_mute), SETTING_BOOL(ao2_audio_background_mute),
+              SETTING_NUMBER(ao2_volume_speech), SETTING_NUMBER(ao2_volume_effects), SETTING_NUMBER(ao2_volume_music),
+              SETTING_NUMBER(ao2_subtitles_scale), SETTING_BOOL(ao2_subtitles),
+              {"ao2_subtitles_language", "\"" + std::string(REXCVAR_GET(ao2_subtitles_language)) + "\""},
+              SETTING_BOOL(ao2_achievement_notices), SETTING_NUMBER(ao2_achievement_sound)};
+    }
+
+    portsettings::Values MouseSettings()
+    {
+      return {SETTING_NUMBER(ao2_mouse_sensitivity), SETTING_NUMBER(ao2_mouse_zoom_sensitivity),
+              SETTING_NUMBER(ao2_mouse_stick_sensitivity), SETTING_BOOL(ao2_mouse_invert_y),
+              SETTING_BOOL(ao2_mouse_dash_smooth), SETTING_BOOL(ao2_aim_toggle), SETTING_NUMBER(ao2_camera_shake),
+              SETTING_BOOL(ao2_mouse_aim)};
+    }
+
+    portsettings::Values GameplayInputSettings()
+    {
+      return {SETTING_BOOL(ao2_auto_skip_cutscenes), SETTING_BOOL(ao2_keyboard_prompts)};
+    }
+
+#undef SETTING_NUMBER
+#undef SETTING_INT
+#undef SETTING_BOOL
+
     // --- Display: the frame rate, the picture's resolution, the decoupled simulation.
     float DrawDisplay(ImVec2 o, float w, float a, bool live)
     {
+      const auto before = GraphicsSettings();
       StartRows(o, w, a, live);
       const char *saved = L("SAVED  ·  GRAPHICS.TOML", "СОХРАНЯЕТСЯ  ·  GRAPHICS.TOML");
       BeginRows(L("RENDER RESOLUTION", "РАЗРЕШЕНИЕ РЕНДЕРА"), saved);
@@ -1408,18 +1459,33 @@ namespace
                      1.0, 4.0, "x%.2f", 0.25, 1.0, true);
       EndRows();
 
+      BeginRows(L("DISPLAY", "ЭКРАН"), saved);
+      {
+        static const char *const aspects[] = {"auto", "16:10", "16:9", "21:9"};
+        const std::string current = REXCVAR_GET(ao2_aspect_ratio);
+        int index = 0;
+        for (int i = 1; i < int(std::size(aspects)); ++i)
+        {
+          if (current == aspects[i])
+            index = i;
+        }
+        const int picked = ChoiceRow("aspect_ratio", L("Aspect ratio", "Соотношение сторон"),
+                                     L("Auto follows the game window.", "«Авто» следует за окном игры."),
+                                     {L("Auto", "Авто"), "16:10", "16:9", "21:9"}, index);
+        if (picked >= 0 && picked != index)
+          REXCVAR_SET(ao2_aspect_ratio, std::string(aspects[picked]));
+      }
+      EndRows();
+
       BeginRows(L("FRAME RATE", "ЧАСТОТА КАДРОВ"), saved);
       {
-        const std::string key = REXCVAR_GET(ao2_fps_overlay_key);
-        static std::string help;
-        help = std::string(L("Shows the frame rate in the corner. Key: ",
-                             "Показывает частоту кадров в углу. Клавиша: ")) + (key.empty() ? "-" : key);
-        bool on;
-        if (ToggleRow("fps_counter", L("FPS counter", "Счётчик FPS"), help.c_str(),
-                      ao2::perf::GetMode() != ao2::perf::kOff, &on))
-        {
-          ao2::perf::SetMode(on ? ao2::perf::kFps : ao2::perf::kOff);
-        }
+        const int mode = ao2::perf::GetMode();
+        const int picked = ChoiceRow("fps_counter", L("FPS counter", "Счётчик FPS"),
+                                     L("Shows the frame rate and optional performance details.",
+                                       "Показывает частоту кадров и подробную статистику."),
+                                     {L("Off", "Выкл"), "FPS", L("Detailed", "Подробно")}, mode);
+        if (picked >= 0 && picked != mode)
+          ao2::perf::SetMode(picked);
       }
       AO2_TOGGLE_ROW(ao2_fps_unlock, L("Unlocked frame rate", "Без ограничения 30 FPS"),
                      L("The game runs faster than the console's 30 frames a second, up to the limit below.",
@@ -1433,14 +1499,15 @@ namespace
                      true);
       EndRows();
 
-      SaveGraphicsWhenChanged();
 
+      portsettings::SaveChanges("graphics.toml", before, GraphicsSettings());
       return ry;
     }
 
     // --- Graphics: the picture and the game's effects.
     float DrawGraphics(ImVec2 o, float w, float a, bool live)
     {
+      const auto before = GraphicsSettings();
       StartRows(o, w, a, live);
       if (TakeReset())
       {
@@ -1531,55 +1598,14 @@ namespace
                        "меняются."),
                      50.0, 120.0, "%.0f", 1.0, 1.0, true);
       EndRows();
-      SaveGraphicsWhenChanged();
+      portsettings::SaveChanges("graphics.toml", before, GraphicsSettings());
       return ry;
-    }
-
-    // settings\graphics.toml: the picture settings, written when one of them
-    // changes (read at start with the other settings files, utils.h).
-    void SaveGraphicsWhenChanged()
-    {
-      char text[1024];
-      std::snprintf(text, sizeof(text),
-                    "# Written by the game's F1 menu (Graphics).\n"
-                    "ao2_native_gpu_resolution_scale = %.2f\nao2_aspect_ratio = \"%s\"\nao2_fps_unlock = %s\n"
-                    "ao2_fps_target = %d\nao2_fps_overlay = %d\n"
-                    "ao2_vsync = %s\nao2_anisotropy = %d\nao2_sharpen = %.2f\nao2_brightness = %.2f\n"
-                    "ao2_contrast = %.2f\nao2_saturation = %.2f\nao2_antialiasing = %d\n"
-                    "ao2_ambient_occlusion = %d\nao2_depth_of_field = %s\nao2_motion_blur = %.2f\nao2_fov = %.0f\n",
-                    double(REXCVAR_GET(ao2_native_gpu_resolution_scale)),
-                    std::string(REXCVAR_GET(ao2_aspect_ratio)).c_str(), REXCVAR_GET(ao2_fps_unlock) ? "true" : "false",
-                    int(REXCVAR_GET(ao2_fps_target)), int(REXCVAR_GET(ao2_fps_overlay)),
-                    REXCVAR_GET(ao2_vsync) ? "true" : "false", int(REXCVAR_GET(ao2_anisotropy)),
-                    double(REXCVAR_GET(ao2_sharpen)), double(REXCVAR_GET(ao2_brightness)),
-                    double(REXCVAR_GET(ao2_contrast)), double(REXCVAR_GET(ao2_saturation)),
-                    int(REXCVAR_GET(ao2_antialiasing)), int(REXCVAR_GET(ao2_ambient_occlusion)),
-                    REXCVAR_GET(ao2_depth_of_field) ? "true" : "false", double(REXCVAR_GET(ao2_motion_blur)),
-                    double(REXCVAR_GET(ao2_fov)));
-      static std::string written;
-      if (written.empty())
-      {
-        written = text; // the values the game started with: nothing to write
-        return;
-      }
-      if (written == text)
-      {
-        return;
-      }
-      written = text;
-      std::error_code ec;
-      std::filesystem::path dir = utils::SettingsDir();
-      std::filesystem::create_directories(dir, ec);
-      if (FILE *f = _wfopen((dir / "graphics.toml").c_str(), L"wb"))
-      {
-        std::fputs(text, f);
-        std::fclose(f);
-      }
     }
 
     // --- Sound: the game's output (audio_settings.cpp).
     float DrawSound(ImVec2 o, float w, float a, bool live)
     {
+      const auto before = AudioSettings();
       StartRows(o, w, a, live);
       if (TakeReset())
       {
@@ -1615,49 +1641,16 @@ namespace
                      L("The score and the stingers.", "Саундтрек и музыкальные акценты."), 0.0, 1.0, "%.0f%%", 0.01,
                      100.0, !muted);
       EndRows();
-      SaveSoundWhenChanged();
       Note(L("A few of the partner's and the enemies' calls go past the speech slider, only the volume moves them.",
              "Часть реплик напарника и врагов идёт мимо ползунка речи: их меняет только общая громкость."));
+      portsettings::SaveChanges("audio.toml", before, AudioSettings());
       return ry;
-    }
-
-    // settings\audio.toml: as graphics.toml.
-    void SaveSoundWhenChanged()
-    {
-      char text[512];
-      std::snprintf(text, sizeof(text),
-                    "# Written by the game's F1 menu (Sound).\n"
-                    "ao2_volume = %.2f\nao2_audio_mute = %s\nao2_audio_background_mute = %s\n"
-                    "ao2_volume_speech = %.2f\nao2_volume_effects = %.2f\nao2_volume_music = %.2f\n"
-                    "ao2_subtitles_scale = %.2f\n",
-                    double(REXCVAR_GET(ao2_volume)), REXCVAR_GET(ao2_audio_mute) ? "true" : "false",
-                    REXCVAR_GET(ao2_audio_background_mute) ? "true" : "false", double(REXCVAR_GET(ao2_volume_speech)),
-                    double(REXCVAR_GET(ao2_volume_effects)), double(REXCVAR_GET(ao2_volume_music)),
-                    double(REXCVAR_GET(ao2_subtitles_scale)));
-      static std::string written;
-      if (written.empty())
-      {
-        written = text;
-        return;
-      }
-      if (written == text)
-      {
-        return;
-      }
-      written = text;
-      std::error_code ec;
-      std::filesystem::path dir = utils::SettingsDir();
-      std::filesystem::create_directories(dir, ec);
-      if (FILE *f = _wfopen((dir / "audio.toml").c_str(), L"wb"))
-      {
-        std::fputs(text, f);
-        std::fclose(f);
-      }
     }
 
     // --- Controls: the mouse and the camera.
     float DrawControls(ImVec2 o, float w, float a, bool live)
     {
+      const auto before = MouseSettings();
       StartRows(o, w, a, live);
       if (TakeReset())
       {
@@ -1669,7 +1662,9 @@ namespace
         REXCVAR_SET(ao2_aim_toggle, false);
         REXCVAR_SET(ao2_camera_shake, 0.5);
       }
-      BeginRows(L("MOUSE", "МЫШЬ"));
+      BeginRows(L("MOUSE", "МЫШЬ"), L("SAVED  ·  MAPPING.TOML", "СОХРАНЯЕТСЯ  ·  MAPPING.TOML"));
+      AO2_TOGGLE_ROW(ao2_mouse_aim, L("Mouse aiming", "Прицеливание мышью"),
+                     L("Turns the camera directly with the mouse.", "Мышь поворачивает камеру напрямую."), true);
       AO2_SLIDER_ROW(ao2_mouse_sensitivity, L("Sensitivity", "Чувствительность"),
                      L("How fast the mouse turns the camera.", "Как быстро мышь поворачивает камеру."), 0.1, 10.0, "%.2f",
                      0.01, 1.0, true);
@@ -1697,16 +1692,19 @@ namespace
                      0.0, 1.0, "%.2f", 0.01, 1.0, true);
       EndRows();
 
+      portsettings::SaveChanges("mapping.toml", before, MouseSettings());
       return ry;
     }
 
     // --- Game: cutscenes, subtitles, the achievement notice.
     float DrawGame(ImVec2 o, float w, float a, bool live)
     {
+      const auto before = AudioSettings();
+      const auto input_before = GameplayInputSettings();
       StartRows(o, w, a, live);
-      const char *until = L("UNTIL THE GAME IS CLOSED", "ДО ЗАКРЫТИЯ ИГРЫ");
+      const char *saved = L("SAVED  ·  AUDIO.TOML", "СОХРАНЯЕТСЯ  ·  AUDIO.TOML");
       bool subs = REXCVAR_GET(ao2_subtitles);
-      BeginRows(L("SUBTITLES", "СУБТИТРЫ"));
+      BeginRows(L("SUBTITLES", "СУБТИТРЫ"), saved);
       AO2_TOGGLE_ROW(ao2_subtitles, L("Subtitles", "Субтитры"),
                      L("Subtitles for the voice lines.", "Субтитры к репликам."), true);
       {
@@ -1749,7 +1747,7 @@ namespace
       EndRows();
 
       bool notices = REXCVAR_GET(ao2_achievement_notices);
-      BeginRows(L("ACHIEVEMENT NOTICES", "УВЕДОМЛЕНИЯ О ДОСТИЖЕНИЯХ"), until);
+      BeginRows(L("ACHIEVEMENT NOTICES", "УВЕДОМЛЕНИЯ О ДОСТИЖЕНИЯХ"), saved);
       AO2_TOGGLE_ROW(ao2_achievement_notices, L("Unlock notice", "Уведомление об открытии"),
                      L("The notice at the bottom of the screen when an achievement unlocks. Off: they still unlock, "
                        "silently.",
@@ -1759,13 +1757,23 @@ namespace
                      L("Volume of the unlock sound. 0 turns it off.", "Громкость звука открытия. 0 - без звука."), 0.0,
                      1.0, "%.0f%%", 0.01, 100.0, notices);
       EndRows();
+      BeginRows(L("CONTROLS AND CUTSCENES", "УПРАВЛЕНИЕ И РОЛИКИ"),
+                L("SAVED  ·  MAPPING.TOML", "СОХРАНЯЕТСЯ  ·  MAPPING.TOML"));
+      AO2_TOGGLE_ROW(ao2_keyboard_prompts, L("Keyboard prompts", "Подсказки клавиш"),
+                     L("Shows keyboard prompts when using keyboard and mouse.",
+                       "Показывает подсказки клавиш при игре с клавиатуры и мыши."), true);
+      AO2_TOGGLE_ROW(ao2_auto_skip_cutscenes, L("Skip cutscenes automatically", "Пропускать ролики автоматически"),
+                     L("Skips skippable cutscenes automatically.", "Автоматически пропускает ролики, которые можно пропустить."), true);
+      EndRows();
+      portsettings::SaveChanges("mapping.toml", input_before, GameplayInputSettings());
+      portsettings::SaveChanges("audio.toml", before, AudioSettings());
       return ry;
     }
 
     float DrawDiagnostics(ImVec2 o, float w, float a, bool live, const uint8_t *base)
     {
+      const auto before = GraphicsSettings();
       StartRows(o, w, a, live);
-      SaveGraphicsWhenChanged();
       BeginRows(L("PERFORMANCE OVERLAY", "ДИАГНОСТИКА ПРОИЗВОДИТЕЛЬНОСТИ"),
                 L("SAVED  ·  GRAPHICS.TOML", "СОХРАНЯЕТСЯ  ·  GRAPHICS.TOML"));
       bool detailed;
@@ -1775,7 +1783,7 @@ namespace
                     ao2::perf::GetMode() == ao2::perf::kDetailed, &detailed))
       {
         ao2::perf::SetMode(detailed ? ao2::perf::kDetailed : ao2::perf::kFps);
-        SaveGraphicsWhenChanged();
+        portsettings::SaveChanges("graphics.toml", before, GraphicsSettings());
       }
       EndRows();
 
@@ -1808,8 +1816,6 @@ namespace
 
       const char *until = L("UNTIL THE GAME IS CLOSED", "ДО ЗАКРЫТИЯ ИГРЫ");
       BeginRows(L("CUTSCENES", "РОЛИКИ"), until);
-      AO2_TOGGLE_ROW(ao2_auto_skip_cutscenes, L("Skip every cutscene at once", "Пропускать все ролики сразу"),
-                     L("Every cutscene is skipped without a key.", "Каждый ролик пропускается без клавиши."), true);
       EndRows();
 
       BeginRows(L("NOTIFICATION TEST", "ПРОВЕРКА УВЕДОМЛЕНИЙ"), until);

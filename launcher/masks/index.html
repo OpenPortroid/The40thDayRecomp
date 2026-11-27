@@ -283,6 +283,18 @@ input[type=color] {
   input[type=range] { appearance: auto; background: none; }
   input[type=range]::-webkit-slider-thumb { appearance: auto; }
 }
+@media (prefers-reduced-motion: no-preference) {
+  button, select, textarea, input, .layers li {
+    transition: background-color 125ms ease-out, border-color 125ms ease-out, color 125ms ease-out;
+  }
+  button { transition-property: background-color, border-color, color, transform; }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  .tabpane.on { animation: tab-enter 160ms ease-out both; }
+  @keyframes tab-enter {
+    from { opacity: .55; }
+    to { opacity: 1; }
+  }
+}
 </style>
 </head>
 <body>

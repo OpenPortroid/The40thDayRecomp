@@ -32,6 +32,7 @@ namespace AO40Launcher
         void ApplyChoice(Row r, string v)
         {
             S[r.Key] = v;
+            SaveSharedSetting(r.Key);
             if (r.Key == "language")
             {
                 LanguageChanged();

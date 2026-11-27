@@ -3,6 +3,18 @@
 The code is in `port/src/menu_settings.cpp`; the file's header comment describes the mechanism. This file holds
 the state of the work and what is still to be done.
 
+## Shared settings (27.11)
+
+- The launcher, the game's options and F1 share display and mouse values in
+  `settings/graphics.toml` and `settings/mapping.toml`. The launcher reloads them
+  when it regains focus and before launching the game. The launcher's INI supplies
+  fallbacks for keys missing in the game files.
+- Both in-game menus also share effects and sound. F1 saves its mouse controls and
+  subtitle size. All editors update only the keys they change, keeping other keys
+  and comments in the file.
+- Display controls share the same render-scale range and FPS limit. The
+  30 FPS lock, VSync and the three counter modes are available on all three surfaces.
+
 ## Done (16.11)
 
 - Main menu → «Настройки» (`AO3Screens.F03_Options`) has the items ВИДЕО, УПРАВЛЕНИЕ, **ЭКРАН**, **ЭФФЕКТЫ**,

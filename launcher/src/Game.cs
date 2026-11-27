@@ -80,8 +80,9 @@ namespace AO40Launcher
 
         // The game's settings folder: as the game finds it (utils.h RepoRoot),
         // the first folder up from the exe with the manifest or the assets.
-        static string GameSettingsDir(string exe)
+        internal static string GameSettingsDir(string exe)
         {
+            if (string.IsNullOrEmpty(exe)) return null;
             try
             {
                 var dir = new DirectoryInfo(Path.GetDirectoryName(exe));
@@ -99,102 +100,6 @@ namespace AO40Launcher
             {
                 return null;
             }
-        }
-
-        // The settings the launcher passes as flags (which win over the game's
-        // files) can also be changed in the game: its options menu writes the
-        // mouse's to settings\mapping.toml, the display's (aspect ratio, render
-        // scale, frame rate limit and counter) to settings\graphics.toml. When
-        // such a file is newer than the launcher's settings, its values are
-        // taken, so the next start keeps them.
-        public static void ImportGameSettings(Settings s, string exe)
-        {
-            if (string.IsNullOrEmpty(exe))
-            {
-                return;
-            }
-            try
-            {
-                string dir = GameSettingsDir(exe);
-                if (dir == null)
-                {
-                    return;
-                }
-                DateTime own = File.Exists(s.FilePath) ? File.GetLastWriteTimeUtc(s.FilePath) : DateTime.MinValue;
-                bool changed = ImportFile(s, Path.Combine(dir, "mapping.toml"), own, new Dictionary<string, string>
-                {
-                    { "ao2_mouse_sensitivity", "mouse_sens" },
-                    { "ao2_mouse_zoom_sensitivity", "mouse_zoom" },
-                    { "ao2_mouse_invert_y", "invert_y" },
-                    { "ao2_mouse_stick_sensitivity", "stick_sens" },
-                });
-                changed |= ImportFile(s, Path.Combine(dir, "graphics.toml"), own, new Dictionary<string, string>
-                {
-                    { "ao2_aspect_ratio", "aspect_ratio" },
-                    { "ao2_native_gpu_resolution_scale", "render_scale" },
-                    { "ao2_fps_target", "fps" },
-                    { "ao2_fps_overlay", "fps_overlay" },
-                });
-                if (changed)
-                {
-                    s.Save();
-                }
-            }
-            catch
-            {
-                // Unreadable: the launcher's own values stay.
-            }
-        }
-
-        // The `keys` (game key -> launcher key) of a game settings file newer than `than`.
-        static bool ImportFile(Settings s, string path, DateTime than, Dictionary<string, string> keys)
-        {
-            if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) <= than)
-            {
-                return false;
-            }
-            bool changed = false;
-            foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
-            {
-                string line = raw.Trim();
-                int hash = line.IndexOf('#');
-                if (hash >= 0)
-                {
-                    line = line.Substring(0, hash).Trim();
-                }
-                int eq = line.IndexOf('=');
-                string own;
-                if (eq <= 0 || !keys.TryGetValue(line.Substring(0, eq).Trim(), out own))
-                {
-                    continue;
-                }
-                string value = line.Substring(eq + 1).Trim();
-                string mine;
-                double v;
-                if (value.Length >= 2 && value[0] == '"' && value[value.Length - 1] == '"')
-                {
-                    mine = value.Substring(1, value.Length - 2);
-                }
-                else if (value == "true" || value == "false")
-                {
-                    mine = value == "true" ? "1" : "0";
-                }
-                else if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out v))
-                {
-                    mine = Num(v);
-                }
-                else
-                {
-                    continue;
-                }
-                if (mine.Length > 0 && s[own] != mine)
-                {
-                    string previous = s[own];
-                    s[own] = mine;
-                    changed |= s[own] != previous;
-                }
-            }
-            return changed;
         }
 
         static string Flag(string name, bool on)
@@ -240,9 +145,13 @@ namespace AO40Launcher
             return sb.ToString();
         }
 
-        public static List<string> BuildArgs(Settings s, string hostIp)
+        public static List<string> BuildArgs(Settings s, string hostIp, ISet<string> shared = null)
         {
             var a = new List<string>();
+            Action<string, string> fallback = (key, argument) =>
+            {
+                if (shared == null || !shared.Contains(key)) a.Add(argument);
+            };
 
             bool fullscreen = s.Bool("fullscreen");
             a.Add(Flag("fullscreen", fullscreen));
@@ -267,21 +176,23 @@ namespace AO40Launcher
                 a.Add("--game_data_root=" + s["game_data_root"]);
             }
             a.Add("--ao2_game_language=" + (string.IsNullOrEmpty(s["language"]) ? "auto" : s["language"]));
-            a.Add("--ao2_aspect_ratio=" + s["aspect_ratio"]);
-            a.Add("--ao2_native_gpu_resolution_scale=" + Num(Math.Max(1.0, Math.Min(4.0, s.Double("render_scale")))));
-            a.Add("--ao2_fps_unlock");
-            a.Add("--ao2_fps_target=" + s.Int("fps"));
-            a.Add("--ao2_fps_overlay=" + Math.Max(0, Math.Min(2, s.Int("fps_overlay"))));
+            fallback("aspect_ratio", "--ao2_aspect_ratio=" + s["aspect_ratio"]);
+            fallback("render_scale", "--ao2_native_gpu_resolution_scale=" + Num(Math.Max(1.0, Math.Min(4.0, s.Double("render_scale")))));
+            fallback("fps_unlock", Flag("ao2_fps_unlock", s.Bool("fps_unlock")));
+            fallback("vsync", Flag("ao2_vsync", s.Bool("vsync")));
+            fallback("fps", "--ao2_fps_target=" + s.Int("fps"));
+            fallback("fps_overlay", "--ao2_fps_overlay=" + Math.Max(0, Math.Min(2, s.Int("fps_overlay"))));
 
-            a.Add(Flag("ao2_mouse_aim", s.Bool("mouse_aim")));
-            a.Add(Flag("ao2_keyboard_prompts", s.Bool("keyboard_prompts")));
-            a.Add("--ao2_mouse_sensitivity=" + Num(s.Double("mouse_sens")));
-            a.Add("--ao2_mouse_zoom_sensitivity=" + Num(s.Double("mouse_zoom")));
-            a.Add(Flag("ao2_mouse_invert_y", s.Bool("invert_y")));
-            a.Add("--ao2_mouse_stick_sensitivity=" + Num(s.Double("stick_sens")));
+            fallback("mouse_aim", Flag("ao2_mouse_aim", s.Bool("mouse_aim")));
+            fallback("keyboard_prompts", Flag("ao2_keyboard_prompts", s.Bool("keyboard_prompts")));
+            fallback("mouse_sens", "--ao2_mouse_sensitivity=" + Num(s.Double("mouse_sens")));
+            fallback("mouse_zoom", "--ao2_mouse_zoom_sensitivity=" + Num(s.Double("mouse_zoom")));
+            fallback("invert_y", Flag("ao2_mouse_invert_y", s.Bool("invert_y")));
+            fallback("stick_sens", "--ao2_mouse_stick_sensitivity=" + Num(s.Double("stick_sens")));
 
             a.Add(Flag("ao2_god_mode", s.Bool("god_mode")));
-            a.Add(Flag("ao2_achievement_notices", s.Bool("ach_notices")));
+            fallback("ach_notices", Flag("ao2_achievement_notices", s.Bool("ach_notices")));
+            a.AddRange(SharedGameSettings.ChangedFallbacks(s, shared));
 
             string mode = s["net_mode"];
             a.Add("--ao2_net_mode=" + (mode == "lan" ? "lan" : mode == "steam" ? "steam" : "openportroid"));
@@ -342,9 +253,9 @@ namespace AO40Launcher
             return a;
         }
 
-        public static string CommandLine(Settings s, string hostIp)
+        public static string CommandLine(Settings s, string hostIp, ISet<string> shared = null)
         {
-            string line = string.Join(" ", BuildArgs(s, hostIp).Select(Quote));
+            string line = string.Join(" ", BuildArgs(s, hostIp, shared).Select(Quote));
             string extra = s["extra_args"].Trim();
             if (extra.Length > 0)
             {
@@ -372,7 +283,8 @@ namespace AO40Launcher
         // Starts the game, counts its time played and hands off the foreground window.
         public static async Task Start(string exe, Settings s, string hostIp, IntPtr launcherWindow)
         {
-            var psi = new ProcessStartInfo(exe, CommandLine(s, hostIp))
+            var shared = SharedGameSettings.Load(s, exe);
+            var psi = new ProcessStartInfo(exe, CommandLine(s, hostIp, shared))
             {
                 WorkingDirectory = Path.GetDirectoryName(exe),
                 UseShellExecute = false,

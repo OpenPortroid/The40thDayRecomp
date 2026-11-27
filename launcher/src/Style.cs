@@ -50,13 +50,6 @@ namespace AO40Launcher
             }
         }
 
-        // The lit item: a slanted stroke of red paint (strong: a menu item, its end dry and streaky; else a row,
-        // fading to a tint).
-        void HighlightBar(Graphics g, RectangleF r, bool fadeOut)
-        {
-            FillBrush(g, r, fadeOut, false);
-        }
-
         // Paint strokes, built per size in device pixels (they are drawn many times a frame, the same few sizes).
         readonly Dictionary<string, Bitmap> strokes = new Dictionary<string, Bitmap>();
 
@@ -71,8 +64,9 @@ namespace AO40Launcher
 
         // A stroke over the parallelogram in r: lit at the top edge, darker below, bristle streaks along it and a
         // worn outline. fadeOut: the right end runs dry in streaks; solid: opaque across; else it fades to a tint.
-        void FillBrush(Graphics g, RectangleF r, bool fadeOut, bool solid)
+        void FillBrush(Graphics g, RectangleF r, bool fadeOut, bool solid, float opacity = 1)
         {
+            if (opacity <= 0) return;
             int pw = Math.Max(4, (int)Math.Ceiling(r.Width * scale)), ph = Math.Max(4, (int)Math.Ceiling(r.Height * scale));
             string key = pw + "x" + ph + (fadeOut ? "f" : solid ? "s" : "t");
             Bitmap bmp;
@@ -88,7 +82,20 @@ namespace AO40Launcher
             GraphicsState st = g.Save();
             g.InterpolationMode = InterpolationMode.Bilinear;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.DrawImage(bmp, new RectangleF(r.X, r.Y, pw / scale, ph / scale));
+            var dest = new RectangleF(r.X, r.Y, pw / scale, ph / scale);
+            if (opacity >= 1)
+            {
+                g.DrawImage(bmp, dest);
+            }
+            else
+            {
+                using (var attributes = new ImageAttributes())
+                {
+                    attributes.SetColorMatrix(new ColorMatrix { Matrix33 = opacity });
+                    var corners = new[] { dest.Location, new PointF(dest.Right, dest.Top), new PointF(dest.Left, dest.Bottom) };
+                    g.DrawImage(bmp, corners, new RectangleF(0, 0, pw, ph), GraphicsUnit.Pixel, attributes);
+                }
+            }
             g.Restore(st);
         }
 
@@ -223,9 +230,9 @@ namespace AO40Launcher
         }
 
         // The options menu's white arrow before the lit row.
-        static void RowArrow(Graphics g, float x, float cy)
+        static void RowArrow(Graphics g, float x, float cy, float opacity)
         {
-            using (var p = new Pen(Color.White, 2.4f) { StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Miter })
+            using (var p = new Pen(Color.FromArgb((int)(255 * opacity), Color.White), 2.4f) { StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Miter })
             {
                 g.DrawLines(p, new[] { new PointF(x, cy - 5), new PointF(x + 5, cy), new PointF(x, cy + 5) });
             }
