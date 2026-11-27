@@ -192,6 +192,8 @@ namespace
   // FOVAngle, c_aspect AspectRatio, c_ml / c_mr CameraModifiers_Location / _Rotation, c_prd
   // PreciseRotationDelta, c_scl StableCameraLocation, c_ref
   // ReferenceLocation, c_ut UpdateTime, c_fvl FocusViewportLocation.
+  // c_look is the character's look input, c_wr and c_hr the controller's
+  // weapon and hit recoil velocities feeding the next look update.
   void AppendCameraState(const uint8_t *base, uint32_t controller, std::string &out)
   {
     struct Field
@@ -217,6 +219,9 @@ namespace
         {"c_ut", "TCCameraActor", "UpdateTime", 1, 0, -2},
         {"c_fvl", "TCCameraActor", "FocusViewportLocation", 3, 0, -2},
     };
+    static Field look{"c_look", "AO2Character", "AbsoluteLookingRotation", 3, 0, -2};
+    constexpr Field weapon_recoil{"c_wr", nullptr, nullptr, 3, 0, 3184};
+    constexpr Field hit_recoil{"c_hr", nullptr, nullptr, 3, 0, 3208};
     static int32_t player_camera = -2, view_target = -2;
     static uint32_t camera_actor_class = 0;
     if (player_camera == -2)
@@ -224,6 +229,7 @@ namespace
       player_camera = ao2::ue3::PropertyOffset(base, "PlayerController", "PlayerCamera");
       view_target = ao2::ue3::PropertyOffset(base, "Camera", "ViewTarget");
       camera_actor_class = ao2::ue3::FindClass(base, "CameraActor");
+      look.offset = ao2::ue3::PropertyOffset(base, look.cls, look.prop);
       for (Field &f : camera)
       {
         f.offset = ao2::ue3::PropertyOffset(base, f.cls, f.prop);
@@ -247,6 +253,15 @@ namespace
       }
       out += buf;
     };
+    // TU3's recoil fields are also used by recoil.cpp.
+    append(controller, weapon_recoil);
+    append(controller, hit_recoil);
+    constexpr uint32_t kCharacter = 2444; // AO2PlayerController's character, also used by mouse_aim.cpp
+    const uint32_t character = Load32(base, controller + kCharacter);
+    if (Plausible(character) && ao2::ue3::IsLive(base, character))
+    {
+      append(character, look);
+    }
     uint32_t cam = player_camera >= 0 ? Load32(base, controller + uint32_t(player_camera)) : 0;
     if (!Plausible(cam) || !ao2::ue3::IsLive(base, cam))
     {

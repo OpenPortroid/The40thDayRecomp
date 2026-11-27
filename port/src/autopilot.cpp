@@ -575,18 +575,37 @@ namespace
     }
   }
 
-  // Turns the view by these errors (radians) at once, with no stick: the look rotation
-  // the mouse turns too (mouse_aim.cpp). The camera follows it a frame later, so most of
-  // the error each frame: on the spot within a few frames.
-  void TurnView(const uint8_t *base, uint32_t controller, float yaw_error, float pitch_error)
+  struct AimStick
   {
+    float x = 0.0f, y = 0.0f;
+  };
+
+  // Online the right stick carries the turn in the player's lockstep input.
+  // Offline the camera can follow a direct correction to the look rotation.
+  AimStick TurnView(const uint8_t *base, uint32_t controller, float yaw_error, float pitch_error)
+  {
+    if (ao2::coop::InNetworkGame(base))
+    {
+      const float gain = float(REXCVAR_GET(ao2_autopilot_turn));
+      auto axis = [gain](float error) {
+        constexpr float kDeadZone = 0.125f;
+        constexpr float kMinDeflection = 16.0f / 127.0f; // first lockstep axis value above the dead zone
+        if (gain <= 0.0f || std::fabs(error) <= kAimTolerance * 0.5f)
+        {
+          return 0.0f;
+        }
+        const float strength = std::min(std::fabs(error) * gain, 1.0f);
+        return std::copysign(std::max(kMinDeflection, kDeadZone + (1.0f - kDeadZone) * strength), error);
+      };
+      return {axis(yaw_error), axis(pitch_error)};
+    }
     constexpr uint32_t kLookHolder = 2444, kLookRotation = 4636; // floats: pitch, yaw, roll
     constexpr float kUnitsPerRadian = 65536.0f / 6.2831853f;
     constexpr float kPerFrame = 0.6f;
     uint32_t holder = LoadU32(base, controller + kLookHolder);
     if (!holder)
     {
-      return;
+      return {};
     }
     uint8_t *memory = const_cast<uint8_t *>(base);
     auto turn = [&](uint32_t address, float error) {
@@ -595,6 +614,7 @@ namespace
     };
     turn(holder + kLookRotation, pitch_error);
     turn(holder + kLookRotation + 4, yaw_error);
+    return {};
   }
 
 
@@ -658,8 +678,8 @@ namespace
       Logf("aim: camera (%.0f %.0f %.0f) yaw error %.1f pitch error %.1f deg\n", cx, cy, cz, yaw_error * 57.29578f,
            pitch_error * 57.29578f);
     }
-    TurnView(base, controller, yaw_error, pitch_error);
-    SetPad(0, 0, 0, 0, 0, now < g_trigger_off_until ? 0 : 255, g_shot_fired ? 255 : 0);
+    const AimStick aim = TurnView(base, controller, yaw_error, pitch_error);
+    SetPad(0, 0, aim.x, aim.y, 0, now < g_trigger_off_until ? 0 : 255, g_shot_fired ? 255 : 0);
   }
 
   // The team of a pawn's controller, -1 if it has none (a civilian, a vehicle
@@ -831,8 +851,9 @@ namespace
            g_target_health, distance, yaw_error * 57.29578f, pitch_error * 57.29578f, precision ? ", aiming" : "",
            clear_shot ? ", under the crosshair" : "");
     }
-    TurnView(base, controller, yaw_error, pitch_error);
-    SetPad(0, 0, 0, 0, 0, near_view && now >= g_fight_trigger_off ? 255 : 0, now < g_burst_until ? 255 : 0);
+    const AimStick aim = TurnView(base, controller, yaw_error, pitch_error);
+    SetPad(0, 0, aim.x, aim.y, 0, near_view && now >= g_fight_trigger_off ? 255 : 0,
+           now < g_burst_until ? 255 : 0);
     return true;
   }
 
@@ -998,11 +1019,8 @@ namespace
     }
     // A route point may be short of the trigger: on towards it.
     float forward = facing && walking ? (away > kUseReach + 30.0f ? 1.0f : 0.4f) : 0.0f;
-    if (!facing)
-    {
-      TurnView(base, controller, error, 0.0f);
-    }
-    SetPad(0, forward, 0, 0, now < g_press_until ? g_use_button : uint16_t(0));
+    const AimStick aim = facing ? AimStick{} : TurnView(base, controller, error, 0.0f);
+    SetPad(0, forward, aim.x, aim.y, now < g_press_until ? g_use_button : uint16_t(0));
   }
 
   // A turret (a Vehicle pawn) within A's reach.
@@ -1088,11 +1106,8 @@ namespace
       g_press_until = now + kPressTime;
       Logf("boost: A\n");
     }
-    if (!facing)
-    {
-      TurnView(base, controller, error, 0.0f);
-    }
-    SetPad(0, 0, 0, 0, now < g_press_until ? kButtonA : uint16_t(0));
+    const AimStick aim = facing ? AimStick{} : TurnView(base, controller, error, 0.0f);
+    SetPad(0, 0, aim.x, aim.y, now < g_press_until ? kButtonA : uint16_t(0));
   }
 
   // Squared 2D distance from (x, y) to segment i, and where on it (0..1).

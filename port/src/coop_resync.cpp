@@ -40,12 +40,13 @@
 //
 // The count of differing frames is held below the limit while corrections go on
 // (at most kMaxHolds times since the last one); without them the game ends as it
-// always did. --ao2_coop_resync=false turns all of it off. A file desync.txt in
+// always did. --ao2_coop_resync=false turns off recovery. A file desync.txt in
 // the working folder with 0 to 3 (the console is off in a network game; the
 // debug menu's button is 0) breaks this machine's state for a test: 0 own
 // character's place, 1 rand(), 2 own character's speed, 3 the two streams.
 #include "coop.h"
 #include "coop_invite.h"
+#include "decouple.h"
 #include "guest_call.h"
 #include "log_files.h"
 #include "ue3_reflect.h"
@@ -714,7 +715,10 @@ namespace
 template <typename F> static void WithCosmeticRand(int stream, PPCContext &ctx, uint8_t *base, F call)
 {
   uint32_t at = 0;
-  if (t_cosmetic == stream || !ao2::coop::InNetworkGame(base) || std::this_thread::get_id() != g_tick_thread.load())
+  // DrawOnly already restores the guest RNG. Leave the simulation's cosmetic
+  // stream untouched when the number of extra draws can differ across peers.
+  if (t_cosmetic == stream || ao2::decouple::InExtraDraw() || !ao2::coop::InNetworkGame(base) ||
+      std::this_thread::get_id() != g_tick_thread.load())
   {
     call();
     return;
@@ -866,16 +870,16 @@ namespace ao2::coop
 
   void ResyncBeforeWorldTick(PPCContext &ctx, uint8_t *base)
   {
-    if (!REXCVAR_GET(ao2_coop_resync))
-    {
-      return;
-    }
+    // The cosmetic random streams are part of lockstep. Turning off recovery
+    // for a diagnostic run must not change which stream the game consumes.
     g_tick_thread = std::this_thread::get_id();
     if (!InNetworkGame(base))
     {
       if (g_last_frame)
       {
         g_last_frame = 0;
+        g_cosmetic[0] = kCosmeticStart[0];
+        g_cosmetic[1] = kCosmeticStart[1];
         Reset();
       }
       return;
@@ -894,7 +898,7 @@ namespace ao2::coop
       Reset();
     }
     g_last_frame = frame;
-    if (frame < kFirstFrame)
+    if (!REXCVAR_GET(ao2_coop_resync) || frame < kFirstFrame)
     {
       return;
     }

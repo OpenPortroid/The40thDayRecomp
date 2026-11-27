@@ -199,6 +199,13 @@ namespace
     return std::min<uint64_t>(width, (uint64_t(height) * 16 + 4) / 9);
   }
 
+  bool IsOversizedConsoleMovie(uint32_t width, uint32_t height, uint32_t left, uint32_t top,
+                               uint32_t movie_width, uint32_t movie_height)
+  {
+    return width > 0 && width < kOriginalWidth && height == kOriginalHeight && left == 0 && top == 0 &&
+           movie_width == kOriginalWidth && movie_height == kOriginalHeight;
+  }
+
   void FitMovies(PPCContext &ctx, uint8_t *base, bool now)
   {
     if ((g_old_sizes.empty() && g_height == kOriginalHeight) || (!now && int32_t(GetTickCount() - g_next_movie_look) < 0))
@@ -214,17 +221,20 @@ namespace
       uint32_t vp = view + kMovieViewport;
       uint32_t w = LoadU32(base, vp + 0), h = LoadU32(base, vp + 4);
       const uint32_t left = LoadU32(base, vp + 8), movie_w = LoadU32(base, vp + 16);
+      const uint32_t movie_top = LoadU32(base, vp + 12), movie_h = LoadU32(base, vp + 20);
       const uint32_t target_w = StageWidth(width, height), target_left = (width - target_w) / 2;
       const bool current = w == width && h == height;
-      if (current && left == target_left && movie_w == target_w)
+      if (current && left == target_left && movie_w == target_w && movie_top == 0 && movie_h == height)
         continue;
       const uint64_t size = uint64_t(w) << 32 | h;
       if (!current && size != (uint64_t(kOriginalWidth) << 32 | kOriginalHeight) &&
           std::find(g_old_sizes.begin(), g_old_sizes.end(), size) == g_old_sizes.end())
         continue;
-      // Only a full-screen movie or its previously fitted rectangle.
-      if (LoadU32(base, vp + 12) || LoadU32(base, vp + 20) != h ||
-          !((left == 0 && movie_w == w) || (movie_w == StageWidth(w, h) && left == (w - movie_w) / 2)))
+      // H06_Crosshair can keep the console rectangle in a narrower buffer.
+      const bool full_screen = movie_top == 0 && movie_h == h &&
+                               ((left == 0 && movie_w == w) ||
+                                (movie_w == StageWidth(w, h) && left == (w - movie_w) / 2));
+      if (!full_screen && !IsOversizedConsoleMovie(w, h, left, movie_top, movie_w, movie_h))
         continue;
       std::memcpy(base + desc, base + vp, 52);
       StoreU32(base, desc + 0, width);
@@ -428,8 +438,8 @@ extern "C" REX_FUNC(sub_8247F5B0) // partner interaction prompt
 }
 
 // Gameplay places its HUD into a centered title-safe rectangle. Some HUD
-// movies calculate both axes from 1280x720, others already use the live
-// height. Fit their horizontal extent to the same stage as the menus.
+// movies calculate their safe margins from 1280x720. Map those margins to
+// the local frame before fitting the horizontal extent to the menu stage.
 extern "C" REX_FUNC(__imp__sub_8320ED58);
 extern "C" REX_FUNC(sub_8320ED58)
 {
@@ -444,20 +454,24 @@ extern "C" REX_FUNC(sub_8320ED58)
   {
     return std::abs(2.0 * start + size - extent) <= 8;
   };
-  if (ctx.lr == 0x82E38C1C && w == g_width && h == g_height && stage < w && left && top &&
-      centered(left, rw, w) && (centered(top, rh, h) || centered(top, rh, kOriginalHeight)))
+  const uint32_t source_w = centered(left, rw, w) ? w : kOriginalWidth;
+  const uint32_t source_h = centered(top, rh, h) ? h : kOriginalHeight;
+  const bool title_safe = left && top && (stage != source_w || h != source_h) &&
+                          centered(left, rw, source_w) && centered(top, rh, source_h);
+  const bool full_screen = IsOversizedConsoleMovie(w, h, left, top, rw, rh);
+  if (ctx.lr == 0x82E38C1C && w == g_width && h == g_height && (title_safe || full_screen))
   {
     const uint32_t copy = ctx.r1.u32 - 64;
     std::memcpy(base + copy, base + desc, 52);
-    const uint32_t fitted = uint32_t(std::lround(double(rw) * stage / w));
+    const uint32_t fitted = full_screen ? w : uint32_t(std::lround(double(rw) * stage / source_w));
     StoreU32(base, copy + 8, (w - fitted) / 2);
     StoreU32(base, copy + 16, fitted);
     const float scale = std::bit_cast<float>(LoadU32(base, desc + 40));
     StoreU32(base, copy + 40, std::bit_cast<uint32_t>(scale * w / stage));
-    if (centered(top, rh, kOriginalHeight))
+    if (source_h != h)
     {
-      StoreU32(base, copy + 12, uint32_t(std::lround(double(top) * h / kOriginalHeight)));
-      StoreU32(base, copy + 20, uint32_t(std::lround(double(rh) * h / kOriginalHeight)));
+      StoreU32(base, copy + 12, uint32_t(std::lround(double(top) * h / source_h)));
+      StoreU32(base, copy + 20, uint32_t(std::lround(double(rh) * h / source_h)));
     }
     ctx.r1.u32 -= 128;
     ctx.r4.u32 = copy;
