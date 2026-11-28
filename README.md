@@ -12,11 +12,11 @@
 # Army of Two: The 40th Day Recompilation
 
 > [!WARNING]
-> **Work in progress.** The port is still in alpha. Expect bugs and occasional crashes.
+> **Work in progress.** The port is still being developed. Expect bugs and occasional crashes.
 
 An unofficial Windows port of *Army of Two: The 40th Day* for Xbox 360. ReXGlue converts the game's PowerPC code to C++ for an x64 build, and the port renders through Direct3D 12.
 
-The alpha supports the campaign solo, in local split-screen and in online co-op. You need your own copy of the Xbox 360 game and Title Update 3.
+The port currently fully supports the campaign in solo, local split-screen, and online co-op, though with some graphical issues. You need your own copy of the Xbox 360 game and Title Update 3.
 
 [Download](https://github.com/OpenPortroid/The40thDayRecomp/releases/latest) · [Discord](https://discord.gg/jp9QhKPz3Z) · [Report a bug](https://github.com/OpenPortroid/The40thDayRecomp/issues)
 
