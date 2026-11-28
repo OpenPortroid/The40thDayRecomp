@@ -50,7 +50,7 @@ namespace AO40Launcher
             { "language", "auto" },
             // The selected game version (empty for latest) and whether the startup update prompt is muted.
             { "game_pick", "" },
-            { "game_update_muted", "0" },
+            { "game_update_muted", "" },
             { "mouse_aim", "1" },
             { "keyboard_prompts", "1" },
             { "mouse_sens", "2" },

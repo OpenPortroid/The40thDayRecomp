@@ -12,13 +12,13 @@ set(AO40MP_SOURCES
 )
 
 if(WIN32)
-    add_executable(ao40mp WIN32 ${AO40MP_SOURCES})
+    add_executable(ao40mp WIN32 ${AO40MP_SOURCES} ../src/ao40recomp.rc)
 else()
     add_executable(ao40mp ${AO40MP_SOURCES})
 endif()
 
 rexglue_setup_target(ao40mp GPU_PLUGINS xenos)
-target_include_directories(ao40mp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+target_include_directories(ao40mp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src" "${CMAKE_BINARY_DIR}")
 
 if(TARGET ao40mp_recomp)
     target_precompile_headers(ao40mp_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/recomp_memory.h")

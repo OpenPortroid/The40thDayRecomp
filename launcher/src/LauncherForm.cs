@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -161,15 +161,11 @@ namespace AO40Launcher
         bool toastBad;
         DateTime toastUntil;
         string gameExe;
-        Manifest.Data manifest;     // versions.json; null until known (or offline)
-        Manifest.GameBuild gameNew; // the newer build of the game's branch; null when it is the latest (or unknown)
-        Manifest.GameBuild gameTarget; // what the update window installs
-        bool checkingUpdates;
-        bool updLauncher;           // the update window replaces the launcher (not the game)
-        bool manualGameUpdate;
-        bool updatePrompt;          // the update window is open
-        int promptSel;              // in it: 0 = download, 1 = later
-        // Debug (--snapshot): versions.json opens the update window but nothing is downloaded.
+        ReleaseCatalog.ListingResult catalog;
+        Updates.Offer offer = new Updates.Offer();
+        ReleaseCatalog.Release gameNew, gameTarget;
+        bool checkingUpdates, manualGameUpdate, updatePrompt;
+        int promptSel;
         public static bool NoAutoUpdate;
 
         public LauncherForm()
@@ -208,6 +204,8 @@ namespace AO40Launcher
             {
                 RefreshStats();
                 SharedGameSettings.Load(S, gameExe, sliderBeingEdited);
+                if (catalog?.Complete == true && DateTime.UtcNow - catalog.CheckedAt >= TimeSpan.FromMinutes(5))
+                    CheckForUpdate();
                 if (screen == UiScreen.Settings && tab == AchievementsTab)
                 {
                     LayoutRows(false);
@@ -244,128 +242,63 @@ namespace AO40Launcher
             };
             timer.Start();
             LayoutRows();
-            Updates.CleanUp();
-            CheckForUpdate();
+            Shown += (s, e) => CheckForUpdate();
         }
 
-        // Reads the release catalog off the UI thread (a local --manifest fixture is read at once).
         void CheckForUpdate()
         {
-            if (checkingUpdates || updatePrompt) return;
+            if (checkingUpdates || updatePrompt || NoAutoUpdate) return;
             checkingUpdates = true;
-            if (Manifest.Source != null && Manifest.Source.IndexOf("://", StringComparison.Ordinal) < 0)
+            Updates.RefreshInstallation();
+            string installedTag = ManagedInstall()?.Version;
+            var worker = new System.Threading.Thread(() =>
             {
-                OnManifest(Manifest.Fetch());
-                return;
-            }
-            var th = new System.Threading.Thread(() =>
-            {
-                Manifest.Data m = Manifest.Fetch();
-                UiDo(() => OnManifest(m));
+                var result = ReleaseCatalog.Read(installedTag);
+                UiDo(() => OnCatalog(result));
             });
-            th.IsBackground = true;
-            th.Start();
+            worker.IsBackground = true;
+            worker.Start();
         }
 
-        void OnManifest(Manifest.Data m)
+        Updates.Installed ManagedInstall()
+        {
+            return gameExe != null && Updates.ManagesGame(gameExe) ? Updates.InstalledGame(gameExe) : null;
+        }
+
+        internal void OnCatalog(ReleaseCatalog.ListingResult result)
         {
             checkingUpdates = false;
             if (IsDisposed || Disposing || updatePrompt) return;
-            if (m == null)
-            {
-                if (gameExe == null && !versionsOpen && !NoAutoUpdate)
-                {
-                    ShowToast(L.T(Manifest.AccessDenied
-                        ? "Sign in with gh auth login, then retry."
-                        : "Could not load GitHub releases. Check your connection and repository access."), true);
-                }
-                Invalidate();
-                return;
-            }
-            manifest = m;
-            if (versionsOpen)
-            {
-                CheckGame(false);
-                RefreshVersionBrowser();
-            }
-            else if (Updates.AfterUpdate == null && LauncherUpdateAvailable)
-            {
-                CheckGame(false);
-                OpenLauncherPrompt();
-            }
-            else
-            {
-                CheckGame(true);
-            }
+            catalog = result;
+            CheckGame(!versionsOpen);
+            if (versionsOpen) RefreshVersionBrowser();
+            if (!result.Complete) ShowToast(L.T("Could not check for updates."), true);
         }
 
-        bool LauncherUpdateAvailable
-        {
-            get { return Updates.LauncherUpdateAvailable(manifest); }
-        }
-
-        void OpenLauncherPrompt()
-        {
-            updLauncher = true;
-            updatePrompt = true;
-            updState = UpdState.Ask;
-            promptSel = 0;
-            Invalidate();
-        }
-
-        // The branch, the newest build of it, and (ask) the question when the game is not that build. LATER keeps the
-        // question away (game_update_muted) until the game is the latest again; the ! by the version stays.
         void CheckGame(bool ask)
         {
-            gameNew = null;
-            if (manifest == null || !Updates.ManagesGame(gameExe))
-            {
-                RefreshVersionRows();
-                return;
-            }
-            Updates.Installed inst = Updates.InstalledGame();
-            Manifest.Branch br = GameBranch();
+            bool managed = Updates.ManagesGame(gameExe);
+            offer = managed ? Updates.Decide(catalog, ManagedInstall(), gameExe != null) : new Updates.Offer();
+            gameNew = offer.Target;
             RefreshVersionRows();
-            Manifest.GameBuild top = br == null ? null : br.Latest;
-            if (top == null)
-            {
-                if (ask && gameExe == null && !NoAutoUpdate)
-                {
-                    ShowToast(L.T("No compatible game build was found in GitHub releases."), true);
-                }
-                return;
-            }
-            bool current = gameExe != null && inst != null && string.Equals(inst.Branch, br.Id, StringComparison.OrdinalIgnoreCase) &&
-                !Updates.Newer(top.Version, inst.Version);
-            if (current)
-            {
-                if (S.Bool("game_update_muted"))
-                {
-                    S["game_update_muted"] = "0";
-                    S.Save();
-                }
-                return;
-            }
-            gameNew = top;
-            if (ask && (gameExe == null || !S.Bool("game_update_muted")))
-            {
-                OpenGamePrompt(top);
-                if (gameExe == null && !NoAutoUpdate) StartUpdate();
-            }
-            Invalidate();
+            if (ask && gameNew != null && S["game_update_muted"] != OfferKey(gameNew)) OpenGamePrompt(gameNew);
         }
 
-        Manifest.Branch GameBranch()
+        string OfferKey(ReleaseCatalog.Release target)
         {
-            if (manifest == null) return null;
-            var installed = gameExe != null && Updates.ManagesGame(gameExe) ? Updates.InstalledGame() : null;
-            return manifest.BranchFor(installed?.Branch);
+            return ReleaseCatalog.ProjectPage + "|" + (ManagedInstall()?.Version ?? Updates.Current) + "|" +
+                target.Version + "|" + (offer.Removed ? "removed" : "available");
         }
 
-        void OpenGamePrompt(Manifest.GameBuild b, bool manual = false)
+        ReleaseCatalog.Channel GameChannel()
         {
-            updLauncher = false;
-            gameTarget = b;
+            return catalog?.Find(ManagedInstall()?.Channel ?? Updates.InitialChannel);
+        }
+
+        void OpenGamePrompt(ReleaseCatalog.Release build, bool manual = false)
+        {
+            if (catalog?.Complete != true || !Updates.ManagesGame(gameExe)) return;
+            gameTarget = build;
             manualGameUpdate = manual;
             updatePrompt = true;
             updState = UpdState.Ask;
@@ -377,82 +310,51 @@ namespace AO40Launcher
 
         bool VersionRowsShown
         {
-            get { return GameBranch()?.Latest != null && Updates.ManagesGame(gameExe); }
+            get { return catalog?.Complete == true && GameChannel() != null && Updates.ManagesGame(gameExe); }
         }
 
         void RefreshVersionRows()
         {
             if (pickRow == null) return;
             var picks = new List<string> { "" };
-            Manifest.Branch br = GameBranch();
-            if (br != null)
-            {
-                picks.AddRange(br.Versions.Select(v => v.Version));
-            }
+            var channel = GameChannel();
+            if (channel != null) picks.AddRange(channel.Versions.Select(v => v.Version));
             pickRow.Values = picks.ToArray();
-            if (Array.IndexOf(pickRow.Values, S["game_pick"]) < 0)
-            {
-                S["game_pick"] = "";
-            }
-            if (screen == UiScreen.Settings)
-            {
-                LayoutRows(false);
-            }
+            if (Array.IndexOf(pickRow.Values, S["game_pick"]) < 0) S["game_pick"] = "";
+            if (screen == UiScreen.Settings) LayoutRows(false);
             Invalidate();
         }
 
         string PickName(int i)
         {
-            Manifest.Branch br = GameBranch();
-            Updates.Installed inst = Updates.InstalledGame();
-            Func<string, bool> installed = v => inst != null && br != null &&
-                string.Equals(inst.Branch, br.Id, StringComparison.OrdinalIgnoreCase) && Updates.Same(inst.Version, v);
-            string v0 = pickRow.Values[i];
-            if (v0.Length == 0)
-            {
-                return br == null || br.Latest == null ? L.T("Latest")
-                    : L.F("Latest ({0})", "v" + br.Latest.Version) + (installed(br.Latest.Version) ? " · " + L.T("installed") : "");
-            }
-            Manifest.GameBuild b = br == null ? null : br.Find(v0);
-            return "v" + v0 + (b != null && b.Date.Length > 0 ? " · " + b.Date : "") + (installed(v0) ? " · " + L.T("installed") : "");
+            var channel = GameChannel();
+            string version = pickRow.Values[i];
+            var build = version.Length == 0 ? channel?.Latest : channel?.Find(version);
+            if (build == null) return L.T("Latest");
+            string label = version.Length == 0 ? L.F("Latest ({0})", build.Version) : build.Version;
+            return label + (IsInstalledVersion(build) ? " · " + L.T("installed") : "");
         }
 
-        // INSTALL in Advanced: the chosen build and version, in the update window over the main screen.
         void InstallPicked()
         {
-            Manifest.Branch br = GameBranch();
-            Manifest.GameBuild b = br == null ? null : S["game_pick"].Length > 0 ? br.Find(S["game_pick"]) : br.Latest;
-            if (b == null)
+            var channel = GameChannel();
+            var selection = S["game_pick"];
+            var build = selection.Length == 0 ? channel?.Latest : channel?.Find(selection);
+            if (build == null || catalog?.Complete != true) return;
+            if (IsInstalledVersion(build))
             {
-                ShowToast(L.T("This build has no versions yet"), true);
-                return;
-            }
-            Updates.Installed inst = Updates.InstalledGame();
-            if (gameExe != null && inst != null && string.Equals(inst.Branch, b.Branch, StringComparison.OrdinalIgnoreCase) &&
-                Updates.Same(inst.Version, b.Version))
-            {
-                ShowToast(L.F("{0} is already installed", "v" + b.Version), false);
+                ShowToast(L.F("{0} is already installed", build.Version), false);
                 return;
             }
             SetScreen(UiScreen.Main);
-            OpenGamePrompt(b, true);
-            StartUpdate();
+            OpenGamePrompt(build, true);
         }
 
-        bool UpdateAvailable
-        {
-            get { return gameNew != null; }
-        }
+        bool UpdateAvailable { get { return gameNew != null; } }
 
         string InstalledText()
         {
-            var installed = gameExe != null ? Updates.InstalledGame(gameExe) : null;
-            if (installed == null) return null;
-            string name = manifest?.Find(installed.Branch)?.Name ?? installed.Branch;
-            if (string.Equals(name, "main", StringComparison.OrdinalIgnoreCase)) name = "Main";
-            if (string.Equals(name, "avx1", StringComparison.OrdinalIgnoreCase)) name = "AVX1";
-            string version = "v" + installed.Version;
-            return name.Length > 0 ? L.T(name) + " · " + version : version;
+            return gameExe == null ? null : Updates.InstalledGame(gameExe)?.Version;
         }
 
         // The update window is shown over the main screen only, and not while the game is being installed.
@@ -591,74 +493,37 @@ namespace AO40Launcher
             get { return updatePrompt && (updState == UpdState.Downloading || updState == UpdState.Installing); }
         }
 
-        // The update window's download: the launcher of versions.json, or gameTarget. The folder must be writable;
-        // otherwise (or when the game is running) the window says so.
         void StartUpdate()
         {
-            if (UpdateBusy) return;
-            if (!Updates.CanWriteDir())
+            if (UpdateBusy || catalog?.Complete != true || gameTarget == null || NoAutoUpdate) return;
+            if (searching || startingGame || Game.IsRunning())
             {
-                updState = UpdState.Failed;
-                updError = L.T("The launcher's folder is read-only. Move the game to a folder you can write to.");
-                Invalidate();
-                return;
-            }
-            if (!updLauncher && (searching || startingGame || Game.IsRunning()))
-            {
-                updState = UpdState.Failed;
-                updError = L.T("Close the game first.");
-                Invalidate();
+                UpdateFailed(L.T("Close the game first."));
                 return;
             }
             updState = UpdState.Downloading;
             updDone = 0;
             updTotal = -1;
-            updProgress = 0;
             updError = null;
             cancelUpdate = false;
-            bool launcher = updLauncher;
-            Manifest.LauncherBuild lb = manifest.Launcher;
-            Manifest.GameBuild gb = gameTarget;
-            var th = new System.Threading.Thread(() =>
+            var target = gameTarget;
+            bool backup = offer.Removed || IsDowngrade(target);
+            var worker = new System.Threading.Thread(() =>
             {
-                string error = null;
-                bool cancelled = false;
-                string launcherFile = null;
-                Action<long, long> dl = (done, total) =>
-                {
-                    System.Threading.Interlocked.Exchange(ref updDone, done);
-                    System.Threading.Interlocked.Exchange(ref updTotal, total);
-                };
                 try
                 {
-                    if (launcher)
+                    Updates.Prepare(target, (done, total) =>
                     {
-                        launcherFile = Updates.DownloadLauncher(lb, dl, () => cancelUpdate);
-                    }
-                    else
-                    {
-                        string zip = Updates.DownloadGame(gb, dl, () => cancelUpdate);
-                        Invoke((Action)(() =>
-                        {
-                            if (cancelUpdate) throw new OperationCanceledException();
-                            if (Game.IsRunning()) throw new IOException(L.T("Close the game first."));
-                            updState = UpdState.Installing;
-                        }));
-                        Updates.InstallGame(gb, zip, p => updProgress = p);
-                    }
+                        System.Threading.Interlocked.Exchange(ref updDone, done);
+                        System.Threading.Interlocked.Exchange(ref updTotal, total);
+                    }, () => cancelUpdate);
+                    UiDo(() => FinishDownload(target, backup));
                 }
-                catch (Exception ex) when (ex is OperationCanceledException || ex.InnerException is OperationCanceledException)
-                {
-                    cancelled = true;
-                }
-                catch (Exception ex)
-                {
-                    error = ex.Message;
-                }
-                UiDo(() => FinishUpdate(error, cancelled || cancelUpdate, launcherFile));
+                catch (OperationCanceledException) { UiDo(CancelDownload); }
+                catch (Exception ex) { UiDo(() => UpdateFailed(ex.Message)); }
             });
-            th.IsBackground = true;
-            th.Start();
+            worker.IsBackground = true;
+            worker.Start();
         }
 
         void UiDo(Action a)
@@ -673,104 +538,54 @@ namespace AO40Launcher
             }
         }
 
-        void FinishUpdate(string error, bool cancelled, string launcherFile)
+        void FinishDownload(ReleaseCatalog.Release target, bool backup)
         {
-            if (cancelled)
+            if (cancelUpdate) { CancelDownload(); return; }
+            if (Game.IsRunning()) { UpdateFailed(L.T("Close the game first.")); return; }
+            updState = UpdState.Installing;
+            try
             {
-                Updates.CleanUp();
-                updState = UpdState.Ask;
-                updatePrompt = false;
-                ShowToast(L.T("Update cancelled"), true);
-                AfterLauncherStep();
-                return;
-            }
-            if (error != null)
-            {
-                updState = UpdState.Failed;
-                updError = error;
-                promptSel = 0;
-                Invalidate();
-                return;
-            }
-            if (updLauncher)
-            {
-                try
-                {
-                    string args = string.Join(" ", Environment.GetCommandLineArgs().Skip(1)
-                        .Where(arg => !arg.StartsWith("--after-update=", StringComparison.Ordinal) &&
-                            !arg.StartsWith("--pretend-version=", StringComparison.Ordinal))
-                        .Concat(new[] { "--after-update=" + manifest.Launcher.Version }).Select(Game.Quote));
-                    Updates.ReplaceLauncher(launcherFile, () =>
-                    {
-                        using (var process = System.Diagnostics.Process.Start(
-                            new System.Diagnostics.ProcessStartInfo(Application.ExecutablePath, args)
-                            {
-                                WorkingDirectory = Environment.CurrentDirectory,
-                                UseShellExecute = false,
-                            }))
-                        {
-                            if (process == null) throw new IOException(L.T("Could not restart the launcher."));
-                        }
-                    });
-                }
-                catch (Exception ex)
-                {
-                    updState = UpdState.Failed;
-                    updError = ex.Message;
-                    Invalidate();
-                    return;
-                }
+                var latest = catalog.Find(target.Channel)?.Latest;
+                S["game_update_muted"] = manualGameUpdate && latest != null && latest.Version != target.Version
+                    ? ReleaseCatalog.ProjectPage + "|" + target.Version + "|" + latest.Version + "|available"
+                    : "";
+                S.Save();
+                Updates.StartApply(backup);
                 restarting = true;
                 Close();
-                return;
             }
-            // The game: a build that is not its branch's latest was chosen by hand (an older one), so no question
-            // about it; the latest clears it.
-            Manifest.Branch br = manifest.Find(gameTarget.Branch);
-            S["game_update_muted"] = br != null && br.Latest != null && Updates.Newer(br.Latest.Version, gameTarget.Version) ? "1" : "0";
-            S.Save();
-            updatePrompt = false;
-            updState = UpdState.Ask;
-            bool firstInstall = gameExe == null;
-            gameExe = Game.Find(S);
-            SharedGameSettings.Load(S, gameExe);
-            RefreshInstalled();
-            if (firstInstall && gameExe != null && !Installed) SetScreen(UiScreen.Install);
-            RefreshStats();
-            CheckGame(false);
-            ShowToast(L.F("Game updated to {0}", "v" + gameTarget.Version), false);
+            catch (Exception ex) { UpdateFailed(ex.Message); }
+        }
+
+        void UpdateFailed(string error)
+        {
+            updState = UpdState.Failed;
+            updError = error;
+            promptSel = 0;
             Invalidate();
         }
 
-        // The launcher's own update is over (done elsewhere, cancelled or given up): on to the game.
-        void AfterLauncherStep()
+        void CancelDownload()
         {
-            if (updLauncher)
-            {
-                updLauncher = false;
-                CheckGame(!versionsOpen);
-            }
+            updState = UpdState.Ask;
+            updatePrompt = false;
+            ShowToast(L.T("Update cancelled"), true);
         }
 
         void ClosePrompt()
         {
             if (UpdateBusy)
             {
-                if (updState == UpdState.Downloading)
-                {
-                    cancelUpdate = true; // the download thread stops and closes the window
-                }
+                if (updState == UpdState.Downloading) cancelUpdate = true;
                 return;
             }
-            // LATER to the game's update: not asked again until the game is the latest of its branch.
-            if (!updLauncher && !manualGameUpdate && updState == UpdState.Ask && gameExe != null)
+            if (!manualGameUpdate && updState == UpdState.Ask)
             {
-                S["game_update_muted"] = "1";
+                S["game_update_muted"] = OfferKey(gameTarget);
                 S.Save();
             }
             updatePrompt = false;
             updState = UpdState.Ask;
-            AfterLauncherStep();
             Invalidate();
         }
 
@@ -790,7 +605,7 @@ namespace AO40Launcher
             }
         }
 
-        // Debug (--snapshot with --manifest): the update window in a given state.
+        // Debug: render the update window in a given state.
         public void SnapshotUpdate(UpdState st, double p)
         {
             if (!updatePrompt)
@@ -798,7 +613,7 @@ namespace AO40Launcher
                 return;
             }
             updState = st;
-            updTotal = updLauncher ? 1 << 20 : 34 << 20;
+            updTotal = 34 << 20;
             updDone = (long)(updTotal * p);
             updProgress = p;
             updError = st == UpdState.Failed ? "The remote server returned an error: (404) Not Found." : null;
@@ -1311,8 +1126,8 @@ namespace AO40Launcher
                 new Row
                 {
                     Kind = RowKind.Info,
-                    Text = () => L.F("Launcher {0}", "v" + Updates.Current) + "   ·   " + L.T("Game") + " " +
-                        (InstalledText() ?? L.T("version unknown")) + (UpdateAvailable ? "   ·   " + L.F("! {0} is out", "v" + gameNew.Version) : "")
+                    Text = () => L.F("Launcher {0}", Updates.Current) + "   ·   " + L.T("Game") + " " +
+                        (InstalledText() ?? L.T("version unknown")) + (UpdateAvailable ? "   ·   " + L.F("! {0} is out", gameNew.Version) : "")
                 },
                 pickRow,
                 new Row
@@ -1929,7 +1744,10 @@ namespace AO40Launcher
                     if (gameNew != null)
                     {
                         OpenGamePrompt(gameNew);
-                        StartUpdate();
+                    }
+                    else if (offer.ChooseChannel)
+                    {
+                        OpenVersions();
                     }
                     else
                     {
@@ -2024,7 +1842,7 @@ namespace AO40Launcher
                 return;
             }
             searching = false;
-            if (UpdateBusy && !updLauncher) return;
+            if (UpdateBusy) return;
             S["tab"] = settingsTab.ToString(CultureInfo.InvariantCulture);
             S.Save();
             startingGame = true;
@@ -2801,7 +2619,7 @@ namespace AO40Launcher
 
             // Bottom right: the project's links on red plates; before them, the gamepad's hints while it is in use.
             const float linkCy = 612;
-            float px = LinkPlate(g, W - 40, linkCy, GitHubMarkPath, 16, Updates.ProjectPage, "GITHUB", L.T("SOURCE CODE"));
+            float px = LinkPlate(g, W - 40, linkCy, GitHubMarkPath, 16, ReleaseCatalog.ProjectPage, "GITHUB", L.T("SOURCE CODE"));
             px = LinkPlate(g, px - 12, linkCy, DiscordMarkPath, 24, DiscordInvite, "DISCORD", L.T("COMMUNITY"));
             if (padInput)
             {
@@ -2812,16 +2630,9 @@ namespace AO40Launcher
 
         bool VersionsUpToDate()
         {
-            if (checkingUpdates || manifest == null || Manifest.Error != null ||
-                UpdateAvailable || LauncherUpdateAvailable || gameExe == null)
-            {
-                return false;
-            }
-
-            var installed = Updates.InstalledGame(gameExe);
-            var branch = installed == null ? null : manifest.Find(installed.Branch);
-            return branch != null && branch.Runs && branch.Latest != null &&
-                !Updates.Newer(branch.Latest.Version, installed.Version);
+            var latest = GameChannel()?.Latest;
+            return !checkingUpdates && catalog?.Complete == true && latest != null &&
+                Updates.IsInstalled(latest, ManagedInstall());
         }
 
         void DrawVersionTag(Graphics g)
@@ -2830,11 +2641,16 @@ namespace AO40Launcher
             string title = L.T("Versions");
             string version = InstalledText();
             bool upToDate = VersionsUpToDate();
-            string status = UpdateAvailable ? "↑ v" + gameNew.Version : upToDate ? L.T("Up to date") : "";
+            string status = catalog != null && !catalog.Complete ? L.T("Could not check for updates.")
+                : offer.ChooseChannel ? L.T("Choose a release channel.")
+                : UpdateAvailable ? (offer.Removed ? "! " : "↑ ") + gameNew.Version
+                : offer.Unavailable ? L.T("Installed release unavailable")
+                : offer.OtherChannel ? L.T("New releases in other channels")
+                : upToDate ? L.T("Up to date") : "";
             bool hover = IsHover(id);
             float titleWidth = CapsWidth(g, title, fMenu, 1.6f);
-            float labelWidth = version == null ? titleWidth : Math.Max(titleWidth, g.MeasureString(version, fReading).Width);
-            float statusWidth = status.Length == 0 ? 0 : g.MeasureString(status, fReading).Width + 22;
+            float labelWidth = version == null ? titleWidth : Math.Max(titleWidth, Math.Min(216, g.MeasureString(version, fReading).Width));
+            float statusWidth = status.Length == 0 ? 0 : Math.Min(270, g.MeasureString(status, fReading).Width + 22);
             var button = new RectangleF(40, 28, 110 + labelWidth + statusWidth, 60);
 
             FillSkew(g, Color.FromArgb(150, 0, 0, 0), new RectangleF(button.X + 3, button.Y + 4, button.Width, button.Height));
@@ -2863,8 +2679,8 @@ namespace AO40Launcher
             float textX = button.X + 66;
             Caps(g, title, fMenu, PaperHi,
                 new RectangleF(textX, button.Y + (version == null ? 16 : 6), labelWidth + 4, 28), 1.6f, StringAlignment.Near);
-            using (var near = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-            using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            using (var near = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
+            using (var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
             {
                 if (version != null)
                     DrawText(g, version, fReading, hover ? PaperHi : TextLight,
@@ -3108,21 +2924,19 @@ namespace AO40Launcher
         // The update window: over the art, the rest of the main screen dimmed and not clickable.
         void DrawPrompt(Graphics g)
         {
-            float reveal = RevealProgress(ref promptMotion, updLauncher ? (object)manifest?.Launcher : gameTarget);
+            float reveal = RevealProgress(ref promptMotion, gameTarget);
             DrawMotionShade(g, new RectangleF(0, 0, W, H), 170, 0.45f + 0.55f * reveal);
             var box = new RectangleF((W - 520) / 2, 196 + 11 * (1 - reveal), 520, 210);
             Panel(g, box, true);
             var text = new StringFormat { Alignment = StringAlignment.Center };
             var line1 = new RectangleF(box.X + 30, box.Y + 62, box.Width - 60, 42);
             var line2 = new RectangleF(box.X + 30, box.Y + 98, box.Width - 60, 36);
-            Updates.Installed inst = updLauncher ? null : Updates.InstalledGame();
-            Manifest.Branch br = updLauncher || manifest == null ? null : manifest.Find(gameTarget.Branch);
-            string ver = updLauncher ? "v" + manifest.Launcher.Version
-                : "v" + gameTarget.Version + (br != null ? " · " + L.T(br.Name) : "");
+            var installed = ManagedInstall();
+            string ver = gameTarget.Version + " · " + gameTarget.Isa.ToUpperInvariant();
 
             if (updState == UpdState.Downloading || updState == UpdState.Installing)
             {
-                Caps(g, L.F(updLauncher ? "UPDATING THE LAUNCHER TO {0}" : "UPDATING TO {0}", ver), fTitle, PaperHi,
+                Caps(g, L.F("UPDATING TO {0}", ver), fTitle, PaperHi,
                     new RectangleF(box.X, box.Y + 22, box.Width, 22), 2.4f);
                 bool dl = updState == UpdState.Downloading;
                 float t;
@@ -3143,7 +2957,7 @@ namespace AO40Launcher
                 DrawText(g, status, fLabel, TextLight, line1, text);
                 float progress = MotionValue("update:progress", t, 180);
                 Progress(g, new RectangleF(box.X + 40, box.Y + 104, box.Width - 80, 4), progress);
-                DrawText(g, L.T(updLauncher ? "The launcher restarts by itself when the update is installed." : "Do not close the launcher."),
+                DrawText(g, L.T("The launcher restarts after installation."),
                     fSmall, TextDim, new RectangleF(box.X + 30, box.Y + 118, box.Width - 60, 22), text);
                 if (dl)
                 {
@@ -3155,29 +2969,23 @@ namespace AO40Launcher
             }
 
             bool failed = updState == UpdState.Failed;
-            bool noGame = !updLauncher && gameExe == null;
-            bool downgrade = !updLauncher && IsDowngrade(gameTarget);
+            bool noGame = gameExe == null;
+            bool downgrade = IsDowngrade(gameTarget);
             Caps(g, L.T(failed ? "UPDATE FAILED" : noGame ? "DOWNLOAD THE GAME" : downgrade ? "DOWNGRADE" : "UPDATE AVAILABLE"), fTitle, failed ? Crimson : PaperHi,
                 new RectangleF(box.X, box.Y + 22, box.Width, 22), 2.4f);
             if (failed)
             {
                 DrawText(g, updError, fLabel, TextLight, line1, text);
-                DrawText(g, L.T(updLauncher ? "Try again, or go on with this launcher for now: it updates on the next start."
-                    : "Try again, or download the archive from GitHub and extract it over this folder."), fSmall, TextDim, line2, text);
+                DrawText(g, L.T("Try again when the installation folder is available."), fSmall, TextDim, line2, text);
             }
             else
             {
-                string have = inst == null ? null : "v" + inst.Version;
-                DrawText(g, noGame ? L.F("The game program is not downloaded yet. Download {0}?", ver)
-                    : updLauncher ? L.F("Update the launcher from {0} to {1}?", "v" + Updates.Current, ver)
-                    : downgrade ? L.F("Downgrade the game from {0} to {1}?", have, ver)
-                    : have != null && !Updates.Newer(gameTarget.Version, inst.Version) ? L.F("Install {0}?", ver)
-                    : have == null ? L.F("Version {0} is out. Update now?", ver)
-                    : L.F("Version {0} is out, you have {1}. Update now?", ver, have), fLabel, TextLight, line1, text);
-                DrawText(g, L.T(noGame ? "The launcher downloads and installs it by itself."
-                    : updLauncher ? "The launcher restarts by itself when the update is installed."
-                    : downgrade ? "Settings and saves are kept."
-                    : "Settings and saves are kept. After LATER the launcher stops asking; the ! by the version stays until you update."),
+                DrawText(g, offer.Removed ? L.F("Your release was removed. Install {0}?", ver)
+                    : installed?.Released == true && installed.Channel != gameTarget.Channel
+                        ? L.F("Switch to channel {0} and install {1}?", gameTarget.Channel, ver)
+                    : L.F("Install {0} for the game and launcher?", ver), fLabel, TextLight, line1, text);
+                DrawText(g, L.T(offer.Removed || downgrade ? "A backup of your saves is made before installation."
+                    : "The launcher restarts after installation."),
                     fSmall, TextDim, line2, text);
             }
 
@@ -3185,7 +2993,7 @@ namespace AO40Launcher
             var later = new RectangleF(box.X + box.Width / 2 + 10, box.Bottom - 66, 180, 42);
             bool onButton = IsHover("upd_go") || IsHover("upd_later");
             FlatButton(g, go, "upd_go", L.T(failed ? "RETRY" : noGame ? "DOWNLOAD" : downgrade ? "DOWNGRADE" : "UPDATE"), fBtn, true, IsHover("upd_go") || (!onButton && promptSel == 0), false);
-            FlatButton(g, later, "upd_later", L.T(downgrade ? "CANCEL" : "LATER"), fBtn, false, IsHover("upd_later") || (!onButton && promptSel == 1), false);
+            FlatButton(g, later, "upd_later", L.T(manualGameUpdate ? "CANCEL" : "LATER"), fBtn, false, IsHover("upd_later") || (!onButton && promptSel == 1), false);
             AddHot(go, "upd_go", StartUpdate);
             AddHot(later, "upd_later", ClosePrompt);
         }
@@ -3617,10 +3425,19 @@ namespace AO40Launcher
                 Playtime.RunTracker(trackPid, opt("track-store"));
                 return;
             }
-            // --pretend-version=<ver>: this launcher's version as if it were <ver> (versions.json then replaces it).
-            if (opt("pretend-version") != null)
+            int parent;
+            if (int.TryParse(opt("apply-release"), out parent))
             {
-                Updates.Current = opt("pretend-version").TrimStart('v', 'V');
+                try
+                {
+                    Updates.ApplyAfterExit(parent, opt("target-exe"), args.Contains("--backup-user-data"), args.Contains("--recover-release"),
+                        args.Skip(Array.IndexOf(args, "--") + 1));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "Army of Two: The 40th Day Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                return;
             }
             string snap = opt("snapshot");
             string dump = opt("dump-args");
@@ -3630,75 +3447,26 @@ namespace AO40Launcher
                 File.WriteAllText(dump, Game.CommandLine(new Settings(), opt("host")));
                 return;
             }
-            Manifest.Source = opt("manifest"); // --manifest=<file or url>: versions.json from there
+            try { ReleaseCatalog.Configure(opt("repo") ?? Environment.GetEnvironmentVariable("AO40_RELEASE_REPO")); }
+            catch (ArgumentException ex)
+            {
+                MessageBox.Show(ex.Message);
+                return;
+            }
             Cpu.PretendNoAvx2 = args.Contains("--pretend-no-avx2");
-            Updates.AfterUpdate = opt("after-update"); // given by the launcher this one replaced
-            // --check-update=<file>: reads versions.json, writes what this launcher would do with it.
             string check = opt("check-update");
             if (check != null)
             {
-                Manifest.Data m = Manifest.Fetch();
-                var sb = new System.Text.StringBuilder();
-                if (m == null)
-                {
-                    sb.AppendLine("none: " + Manifest.Error);
-                }
-                else
-                {
-                    sb.AppendLine("launcher " + Updates.Current + " -> " + (m.Launcher == null ? "-" : m.Launcher.Version) +
-                        (Updates.LauncherUpdateAvailable(m) ? " replace" : " keep"));
-                    Updates.Installed inst = Updates.InstalledGame();
-                    sb.AppendLine("cpu avx2 " + Cpu.HasAvx2() + ", default branch " + (m.DefaultBranch() == null ? "-" : m.DefaultBranch().Id));
-                    sb.AppendLine("installed " + (inst == null ? "unknown" : inst.Branch + " " + inst.Version));
-                    foreach (Manifest.Branch b in m.Branches)
-                    {
-                        sb.AppendLine("branch " + b.Id + (b.Runs ? "" : " (needs avx2)") + ": " +
-                            string.Join(", ", b.Versions.Select(v => v.Version).ToArray()));
-                    }
-                }
-                File.WriteAllText(check, sb.ToString());
-                return;
-            }
-            // --update-game=<log> [--branch=<id>] [--version=<ver>]: downloads and installs that build (default: the
-            // latest of the chosen branch) without the window, logging the steps.
-            string updateGame = opt("update-game");
-            if (updateGame != null)
-            {
-                Action<string> log = s => File.AppendAllText(updateGame, s + Environment.NewLine);
-                try
-                {
-                    Manifest.Data m = Manifest.Fetch();
-                    if (m == null)
-                    {
-                        log("no versions.json: " + Manifest.Error);
-                        return;
-                    }
-                    var st = new Settings();
-                    Manifest.Branch br = m.Find(opt("branch")) ?? m.BranchFor(Updates.InstalledGame()?.Branch);
-                    Manifest.GameBuild b = br == null ? null : opt("version") != null ? br.Find(opt("version")) : br.Latest;
-                    if (b == null)
-                    {
-                        log("no such build");
-                        return;
-                    }
-                    log("installing " + b.Branch + " " + b.Version + " from " + b.Url);
-                    int lastPct = -1;
-                    string zip = Updates.DownloadGame(b, (done, total) =>
-                    {
-                        int pct = total > 0 ? (int)(done * 10 / total) * 10 : -1;
-                        if (pct != lastPct)
-                        {
-                            lastPct = pct;
-                            log("download " + pct + "% (" + done + " of " + total + ")");
-                        }
-                    }, () => false);
-                    Updates.InstallGame(b, zip, p => { });
-                    log("OK");
-                }
-                catch (Exception ex)
-                {
-                    log("ERROR " + ex.Message);
-                }
+                var installed = Updates.InstalledGame();
+                var listing = ReleaseCatalog.Read(installed?.Version);
+                var decision = Updates.Decide(listing, installed, File.Exists(Path.Combine(Updates.Dir, Game.ExeName)));
+                var lines = new List<string> { "launcher " + Updates.Current, "complete " + listing.Complete,
+                    "rateLimited " + listing.RateLimited, "resetAt " + listing.ResetAt?.ToString("o"),
+                    "error " + listing.Error, "target " + decision.Target?.Version,
+                    "removed " + decision.Removed, "chooseChannel " + decision.ChooseChannel };
+                lines.AddRange(listing.Channels.Select(channel => channel.Name + ": " +
+                    string.Join(", ", channel.Versions.Select(release => release.Version + " " + release.Isa))));
+                File.WriteAllLines(check, lines);
                 return;
             }
             if (probe != null)
@@ -3743,8 +3511,34 @@ namespace AO40Launcher
                 File.AppendAllText(install, result + "\r\n");
                 return;
             }
+            using (var mutex = Updates.PackageMutex(Application.ExecutablePath))
+            {
+                if (!Updates.Acquire(mutex, 3000)) return;
+                try
+                {
+                    if (Updates.HasPendingUpdate(Updates.Dir))
+                    {
+                        Updates.StartApply(false, true);
+                        return;
+                    }
+                    Updates.Recover(Updates.Dir);
+                    RunUi(args, opt, snap);
+                }
+                catch (IOException ex)
+                {
+                    MessageBox.Show(ex.Message, "Army of Two: The 40th Day Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    MessageBox.Show(ex.Message, "Army of Two: The 40th Day Launcher", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                finally { mutex.ReleaseMutex(); }
+            }
+        }
+
+        static void RunUi(string[] args, Func<string, string> opt, string snap)
+        {
             LauncherForm.NoAutoUpdate = snap != null;
-            Updates.NotesFile = opt("notes-file"); // --notes-file=<md>: the release notes from a file (with --snapshot: shown)
             LauncherForm.LogoFile = opt("logo-file");
             LauncherForm.LogoAlign = opt("logo-align") ?? LauncherForm.LogoAlign;
             float.TryParse(opt("logo-width") ?? LauncherForm.LogoWidth.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out LauncherForm.LogoWidth);
@@ -3759,6 +3553,8 @@ namespace AO40Launcher
             }
             if (snap != null)
             {
+                string fixture = opt("release-list");
+                if (fixture != null) form.OnCatalog(ReleaseCatalog.ReadFixture(fixture));
                 form.padInput = opt("hints") == "pad"; // --hints=pad: the controller's buttons in the hints
                 form.SnapshotDrop = args.Contains("--drop");
                 if (opt("hover") != null) // --hover=<id>: drawn as if the mouse were over that item (net_lan...)
@@ -3768,7 +3564,7 @@ namespace AO40Launcher
                 int t = 0, sl = 0;
                 int.TryParse(opt("tab"), out t);
                 int.TryParse(opt("sel"), out sl);
-                // --update-ui=downloading|installing|failed[:<0..1>] (with --manifest): the update window in that state.
+                // --update-ui=downloading|installing|failed[:<0..1>]: render the update window in that state.
                 string ui = opt("update-ui");
                 if (ui != null)
                 {

@@ -14,6 +14,37 @@ namespace AO40Launcher
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "ao40recomp"); }
         }
 
+        public static void Backup()
+        {
+            if (!Directory.Exists(Root)) return;
+            string backup = Root + ".backup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff");
+            string staging = backup + ".tmp-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                CopyDirectory(Root, staging);
+                Directory.Move(staging, backup);
+            }
+            finally
+            {
+                if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            }
+        }
+
+        static void CopyDirectory(string from, string to)
+        {
+            if ((File.GetAttributes(from) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Cannot back up linked user data: " + from);
+            Directory.CreateDirectory(to);
+            foreach (string file in Directory.GetFiles(from))
+            {
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Cannot back up linked user data: " + file);
+                File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+            }
+            foreach (string folder in Directory.GetDirectories(from))
+                CopyDirectory(folder, Path.Combine(to, Path.GetFileName(folder)));
+        }
+
         // Deletes the saves, the game profile and the achievements (not the downloadable content, not the cache).
         public static void DeleteSaves()
         {

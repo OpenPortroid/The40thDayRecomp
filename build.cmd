@@ -1,5 +1,5 @@
 @echo off
-rem Usage: build.cmd [sdk | pdb | codegen | pgo-gen | pgo-merge]
+rem Usage: build.cmd [sdk | pdb | codegen | pgo-gen | pgo-merge | release TAG avx1/avx2 OUTPUT]
 rem   build.cmd           release build of port\ (out\build\win-amd64-release)
 rem   build.cmd sdk       rexruntime from sdk\ (Release), copied next to the game - after changing the SDK
 rem   build.cmd pdb       release with debug symbols
@@ -24,8 +24,10 @@ if /i "%~1"=="codegen-mp" goto codegen_mp
 call :vcvars || exit /b 1
 set "PATH=C:\Program Files\LLVM\bin;C:\Program Files\CMake\bin;%PATH%"
 if /i "%~1"=="sdk" goto sdk
+if /i "%~1"=="release-sdk" goto release_sdk
 if /i "%~1"=="pgo-gen" goto pgo_gen
 if /i "%~1"=="pgo-merge" goto pgo_merge
+if /i "%~1"=="release" goto release
 cd /d "%ROOT%port" || exit /b 1
 if /i "%~1"=="pdb" (
   cmake --preset win-amd64-release "-DCMAKE_EXE_LINKER_FLAGS=-Wl,/debug" || exit /b 1
@@ -37,6 +39,32 @@ cmake --build --preset win-amd64-release || exit /b 1
 rem The build copies the stock rexruntime.dll; the port needs the one built
 rem from the modified SDK sources.
 call :copy_runtime "%GAME%"
+exit /b %errorlevel%
+
+:release
+if "%~2"=="" exit /b 1
+if "%~4"=="" exit /b 1
+if "%~3"=="avx1" (
+  set "CPU_ARCH=x86-64-v2"
+  set "AVX1=ON"
+) else if "%~3"=="avx2" (
+  set "CPU_ARCH=x86-64-v3"
+  set "AVX1=OFF"
+) else (
+  exit /b 1
+)
+cd /d "%ROOT%port" || exit /b 1
+cmake --preset win-amd64-release -B "%~4" "-DAO40_RELEASE_TAG=%~2" "-DAO2_CPU_ARCH=%CPU_ARCH%" -DAO40_AVX1=%AVX1% || exit /b 1
+cmake --build "%~4" || exit /b 1
+call :copy_runtime "%~4"
+if errorlevel 1 exit /b 1
+copy /y "%ROOT%sdk\out\win-amd64\Release\rexgpu-xenos.dll" "%~4\rexgpu-xenos.dll" >nul
+exit /b %errorlevel%
+
+:release_sdk
+cd /d "%ROOT%sdk" || exit /b 1
+cmake --preset win-amd64 "-DCMAKE_C_FLAGS=-march=x86-64-v2" "-DCMAKE_CXX_FLAGS=-march=x86-64-v2" || exit /b 1
+cmake --build out\build\win-amd64 --config Release --target rexruntime rexgpu-xenos
 exit /b %errorlevel%
 
 :sdk

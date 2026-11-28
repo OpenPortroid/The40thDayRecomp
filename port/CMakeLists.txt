@@ -5,6 +5,16 @@
 cmake_minimum_required(VERSION 3.25)
 project(ao40recomp LANGUAGES CXX)
 
+set(AO40_RELEASE_TAG "" CACHE STRING "Version supplied by the release tool")
+if(AO40_RELEASE_TAG)
+    set(AO40_VERSION "${AO40_RELEASE_TAG}")
+else()
+    execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE AO40_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+    set(AO40_VERSION "local-${AO40_COMMIT}")
+endif()
+configure_file(src/version.h.in version.h @ONLY)
+
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -17,6 +27,9 @@ include(generated/rexglue.cmake)
 set(AO2_CPU_ARCH "x86-64-v3" CACHE STRING "-march for the game (empty = compiler default)")
 if(AO2_CPU_ARCH AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
     add_compile_options(-march=${AO2_CPU_ARCH} -ffp-contract=off)
+    if(AO40_AVX1)
+        add_compile_options(-mavx)
+    endif()
 endif()
 
 # Profile-guided optimization: when pgo/ao40.profdata is there (build.cmd
@@ -129,6 +142,14 @@ if(WIN32)
     add_executable(ao40recomp WIN32 ${AO40RECOMP_SOURCES})
 else()
     add_executable(ao40recomp ${AO40RECOMP_SOURCES})
+endif()
+target_include_directories(ao40recomp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+if(NOT AO40_RELEASE_TAG)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/local.version"
+        CONTENT "release_version = ${AO40_VERSION}\nchannel = \nisa = $<IF:$<BOOL:${AO40_AVX1}>,avx1,$<IF:$<STREQUAL:${AO2_CPU_ARCH},x86-64-v3>,avx2,>>\norigin = local\n")
+    add_custom_target(ao40_local_version ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_BINARY_DIR}/local.version" "$<TARGET_FILE_DIR:ao40recomp>/ao40recomp.version")
+    add_dependencies(ao40_local_version ao40recomp)
 endif()
 
 rexglue_setup_target(ao40recomp GPU_PLUGINS xenos)

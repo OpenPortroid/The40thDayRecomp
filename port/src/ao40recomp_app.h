@@ -39,6 +39,7 @@
 #include "perf_host.h"
 #include "steam_net.h"
 #include "utils.h"
+#include "version.h"
 
 REXCVAR_DECLARE(std::string, ao2_native_gpu);
 REXCVAR_DECLARE(std::string, ao2_net_mode);
@@ -57,6 +58,7 @@ public:
 
   void OnPreSetup(rex::RuntimeConfig &config) override
   {
+    REXLOG_INFO("Army of Two: The 40th Day port {}", AO40_VERSION);
     // Started again by the old process (mp_launch.cpp): it ends first.
     ao2::mp::WaitForPreviousProcess();
     if (REXCVAR_GET(ao2_native_gpu) == "on")

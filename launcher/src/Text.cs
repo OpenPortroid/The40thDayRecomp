@@ -1039,6 +1039,29 @@ namespace AO40Launcher
             a("GAME VERSIONS", "ВЕРСИИ ИГРЫ", "VERSIONS DU JEU", "SPIELVERSIONEN", "VERSIONES DEL JUEGO", "VERSIONI DEL GIOCO");
             a("CHECK UPDATES", "ПРОВЕРИТЬ ОБНОВЛЕНИЯ", "VÉRIFIER LES MISES À JOUR", "UPDATES PRÜFEN", "BUSCAR ACTUALIZACIONES", "CONTROLLA AGGIORNAMENTI");
             a("Checking releases…", "Проверка релизов…", "Recherche des versions…", "Suche nach Versionen…", "Buscando versiones…", "Ricerca delle versioni…");
+            a("Could not check for updates.", "Не удалось проверить обновления.", "Impossible de vérifier les mises à jour.",
+              "Updates konnten nicht geprüft werden.", "No se pudieron buscar actualizaciones.", "Impossibile verificare gli aggiornamenti.");
+            a("Choose a release channel.", "Выберите канал релизов.", "Choisissez un canal de publication.",
+              "Wähle einen Release-Kanal.", "Elige un canal de versiones.", "Scegli un canale di rilascio.");
+            a("Installed release unavailable", "Установленный релиз недоступен", "Version installée indisponible",
+              "Installierte Version nicht verfügbar", "Versión instalada no disponible", "Versione installata non disponibile");
+            a("New releases in other channels", "Новые релизы в других каналах", "Nouvelles versions dans d’autres canaux",
+              "Neue Versionen in anderen Kanälen", "Nuevas versiones en otros canales", "Nuove versioni in altri canali");
+            a("Stable", "Стабильный", "Stable", "Stabil", "Estable", "Stabile");
+            a("Your release was removed. Install {0}?", "Ваш релиз удалён. Установить {0}?", "Votre version a été retirée. Installer {0} ?",
+              "Deine Version wurde entfernt. {0} installieren?", "Tu versión se retiró. ¿Instalar {0}?", "La tua versione è stata ritirata. Installare {0}?");
+            a("Switch to channel {0} and install {1}?", "Перейти в канал {0} и установить {1}?", "Passer au canal {0} et installer {1} ?",
+              "Zum Kanal {0} wechseln und {1} installieren?", "¿Cambiar al canal {0} e instalar {1}?", "Passare al canale {0} e installare {1}?");
+            a("Install {0} for the game and launcher?", "Установить игру и лаунчер {0}?", "Installer la version {0} du jeu et du lanceur ?",
+              "Spiel und Launcher in Version {0} installieren?", "¿Instalar la versión {0} del juego y del lanzador?", "Installare gioco e launcher alla versione {0}?");
+            a("A backup of your saves is made before installation.", "Перед установкой будет создана копия сохранений.",
+              "Une copie des sauvegardes sera créée avant l’installation.", "Vor der Installation werden die Spielstände gesichert.",
+              "Se guardará una copia de tus partidas antes de instalar.", "Prima dell’installazione verrà eseguito un backup dei salvataggi.");
+            a("The launcher restarts after installation.", "После установки лаунчер перезапустится.", "Le lanceur redémarrera après l’installation.",
+              "Der Launcher startet nach der Installation neu.", "El lanzador se reiniciará tras la instalación.", "Il launcher si riavvierà dopo l’installazione.");
+            a("Try again when the installation folder is available.", "Повторите попытку, когда папка установки станет доступна.",
+              "Réessayez quand le dossier d’installation est disponible.", "Versuche es erneut, sobald der Installationsordner verfügbar ist.",
+              "Reinténtalo cuando la carpeta de instalación esté disponible.", "Riprova quando la cartella di installazione sarà disponibile.");
             a("Loading release notes…", "Загрузка списка изменений…", "Chargement des notes…", "Versionshinweise werden geladen…", "Cargando las notas…", "Caricamento delle note…");
             a("DOWNGRADE", "ОТКАТИТЬ", "RÉTROGRADER", "ZURÜCKSTUFEN", "VOLVER A ESTA VERSIÓN", "TORNA A QUESTA VERSIONE");
             a("Downgrade the game from {0} to {1}?", "Откатить игру с {0} до {1}?", "Revenir de {0} à {1} ?", "Spiel von {0} auf {1} zurückstufen?", "¿Volver de {0} a {1}?", "Tornare da {0} a {1}?");

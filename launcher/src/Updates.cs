@@ -1,436 +1,391 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
-using System.Net;
+using System.IO.Compression;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
-using System.Web.Script.Serialization;
+using System.Threading;
+using System.Windows.Forms;
 
 namespace AO40Launcher
 {
-    // The launcher is replaced independently of the game package beside it.
     static class Updates
     {
-        // This launcher's version: the one versions.json names once it is released.
-        public const string Version = "1.0.6";
-        // The version compared with versions.json: Version, or --pretend-version=<ver> (debug: test an update).
-        public static string Current = Version;
-        public const string Repo = "OpenPortroid/The40thDayRecomp";
-        public static readonly string ProjectPage = "https://github.com/" + Repo;
-        public static readonly string ReleasesPage = "https://github.com/" + Repo + "/releases";
-
         public const string LauncherExe = "ArmyOfTwo40thDayLauncher.exe";
-
-        // ------------------------------------------------------------------
-        // Versions
-
-        // A version as a number ("1.10" > "1.9"), null when it is not one.
-        public static System.Version Parse(string v)
-        {
-            v = (v ?? "").Trim().TrimStart('v', 'V');
-            System.Version r;
-            return System.Version.TryParse(v.IndexOf('.') < 0 ? v + ".0" : v, out r) ? r : null;
-        }
-
-        // Whether version a is newer than b; versions that are not numbers count as newer when they differ.
-        public static bool Newer(string a, string b)
-        {
-            System.Version va = Parse(a), vb = Parse(b);
-            if (va != null && vb != null)
-            {
-                return va > vb;
-            }
-            return !Same(a, b);
-        }
-
-        public static bool Same(string a, string b)
-        {
-            System.Version va = Parse(a), vb = Parse(b);
-            if (va != null && vb != null)
-            {
-                return va == vb;
-            }
-            return string.Equals((a ?? "").Trim().TrimStart('v', 'V'), (b ?? "").Trim().TrimStart('v', 'V'), StringComparison.OrdinalIgnoreCase);
-        }
-
-        // ------------------------------------------------------------------
-        // Release notes: the description of the GitHub release "v<version>".
-
-        // Debug: --notes-file=<file> takes this file as the release notes instead of asking GitHub.
-        public static string NotesFile;
-
-        // The notes of the release with this version (markdown), "" when it has none, null when GitHub could not be
-        // reached. Blocks: call off the UI thread.
-        public static string NotesFor(string version)
-        {
-            if (NotesFile != null)
-            {
-                try
-                {
-                    return File.ReadAllText(NotesFile, Encoding.UTF8);
-                }
-                catch
-                {
-                    return null;
-                }
-            }
-            try
-            {
-                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-                var req = ReleaseCatalog.CreateRequest("https://api.github.com/repos/" + Repo + "/releases/tags/v" +
-                    Uri.EscapeDataString(version.TrimStart('v', 'V')), "application/vnd.github+json", 6000);
-                req.AllowAutoRedirect = false;
-                string json;
-                using (var resp = (HttpWebResponse)req.GetResponse())
-                using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                {
-                    json = rd.ReadToEnd();
-                }
-                var o = new JavaScriptSerializer().DeserializeObject(json) as IDictionary<string, object>;
-                object body;
-                return o != null && o.TryGetValue("body", out body) && body is string ? ((string)body).Replace("\r", "") : "";
-            }
-            catch (WebException ex)
-            {
-                using (var resp = ex.Response as HttpWebResponse)
-                {
-                    return resp != null && resp.StatusCode == HttpStatusCode.NotFound ? "" : null;
-                }
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        // ------------------------------------------------------------------
-        // Files
-
-        public static string Dir
-        {
-            get { return Path.GetDirectoryName(System.Windows.Forms.Application.ExecutablePath); }
-        }
-
-        static string TempDir
-        {
-            get { return Path.Combine(Dir, "update.tmp"); }
-        }
-
-        static string OldExe
-        {
-            get { return System.Windows.Forms.Application.ExecutablePath + ".old"; }
-        }
-
-        // Leftovers of the previous update: the replaced launcher (removed once it has exited) and update.tmp.
-        public static void CleanUp()
-        {
-            try
-            {
-                if (File.Exists(OldExe))
-                {
-                    File.Delete(OldExe);
-                }
-            }
-            catch
-            {
-            }
-            try
-            {
-                if (Directory.Exists(TempDir))
-                {
-                    Directory.Delete(TempDir, true);
-                }
-            }
-            catch
-            {
-            }
-        }
-
-        public static bool CanWriteDir()
-        {
-            try
-            {
-                string probe = Path.Combine(Dir, ".ao40launcher_probe");
-                File.WriteAllText(probe, "");
-                File.Delete(probe);
-                return true;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        // Downloads url to update.tmp\name and checks its SHA-256 (versions.json must give one); progress(done,
-        // total bytes; total -1 when unknown). Returns the file. Blocks.
-        static string DownloadChecked(string url, string sha256, string name, Action<long, long> progress, Func<bool> cancel)
-        {
-            if (string.IsNullOrEmpty(sha256))
-            {
-                throw new IOException("versions.json gives no sha256 for " + url);
-            }
-            Directory.CreateDirectory(TempDir);
-            string file = Path.Combine(TempDir, name);
-            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-            var req = WebRequest.Create(url);
-            var http = req as HttpWebRequest;
-            if (http != null)
-            {
-                http.UserAgent = "ArmyOfTwo40thDayLauncher/" + Current;
-                http.ReadWriteTimeout = 30000;
-            }
-            req.Timeout = 15000;
-            using (WebResponse resp = ReleaseCatalog.IsAssetUrl(url) ? ReleaseCatalog.Download(url) : req.GetResponse())
-            using (Stream src = resp.GetResponseStream())
-            using (var dst = new FileStream(file, FileMode.Create, FileAccess.Write))
-            using (var sha = SHA256.Create())
-            {
-                long total = resp.ContentLength, done = 0;
-                var buf = new byte[1 << 16];
-                int n;
-                progress(0, total);
-                while ((n = src.Read(buf, 0, buf.Length)) > 0)
-                {
-                    if (cancel())
-                    {
-                        throw new OperationCanceledException();
-                    }
-                    dst.Write(buf, 0, n);
-                    sha.TransformBlock(buf, 0, n, null, 0);
-                    done += n;
-                    progress(done, total);
-                }
-                if (total > 0 && done != total)
-                {
-                    throw new IOException("the download was cut short");
-                }
-                sha.TransformFinalBlock(buf, 0, 0);
-                string got = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
-                if (got != sha256.Trim().ToLowerInvariant())
-                {
-                    throw new IOException("the downloaded file is damaged (SHA-256 does not match versions.json)");
-                }
-            }
-            return file;
-        }
-
-        // ------------------------------------------------------------------
-        // Launcher self-update.
-
-        // The new launcher receives --after-update=<version> to bypass the startup prompt on that launch.
-        public static string AfterUpdate;
-
-        public static bool LauncherUpdateAvailable(Manifest.Data m)
-        {
-            return m != null && m.Launcher != null && Parse(m.Launcher.Version) != null && m.Launcher.Url.Length > 0 &&
-                Newer(m.Launcher.Version, Current);
-        }
-
-        public static string DownloadLauncher(Manifest.LauncherBuild b, Action<long, long> progress, Func<bool> cancel)
-        {
-            string file = DownloadChecked(b.Url, b.Sha256, "launcher.exe", progress, cancel);
-            using (var f = File.OpenRead(file))
-            {
-                if (f.ReadByte() != 'M' || f.ReadByte() != 'Z')
-                {
-                    throw new IOException("the downloaded launcher is not a program");
-                }
-            }
-            return file;
-        }
-
-        // Windows allows renaming the running executable. Keep it until its replacement starts.
-        public static void ReplaceLauncher(string file, Action restart)
-        {
-            string exe = System.Windows.Forms.Application.ExecutablePath;
-            if (File.Exists(OldExe))
-            {
-                File.Delete(OldExe);
-            }
-            File.Move(exe, OldExe);
-            try
-            {
-                File.Move(file, exe);
-                restart();
-            }
-            catch
-            {
-                // Never leave the folder without its launcher.
-                if (File.Exists(exe))
-                {
-                    File.Delete(exe);
-                }
-                File.Move(OldExe, exe);
-                throw;
-            }
-        }
-
-        // ------------------------------------------------------------------
-        // The game package
-
-        // Which build the game next to the launcher is: "branch = main", "version = 0.2". Written after each
-        // installation; release_json.py also puts it into the package (an archive extracted by hand).
-        public const string VersionFileName = "ao40recomp.version";
+        const string VersionFileName = "ao40recomp.version";
+        public static readonly string Current = ((AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
+            typeof(Updates).Assembly, typeof(AssemblyInformationalVersionAttribute))).InformationalVersion;
+        public static string Dir { get { return Path.GetDirectoryName(Application.ExecutablePath); } }
+        static string Stage { get { return Path.Combine(Dir, "update.tmp"); } }
+        static string installedPath;
+        static Installed cachedInstall;
 
         public sealed class Installed
         {
-            public string Branch = "", Version = "";
+            public string Version, Channel, Isa, Origin;
+            public bool Released { get { return Origin == "release"; } }
         }
 
-        static Installed installedCache;
-        static string installedDirectory;
+        public sealed class Offer
+        {
+            public ReleaseCatalog.Release Target;
+            public bool Removed, ChooseChannel, OtherChannel, Unavailable;
+        }
 
-        // Read the marker beside the chosen game, or beside the launcher when no game path is supplied.
+        public static string InitialChannel { get { return ReleaseCatalog.ChannelOf(Current) ?? ReleaseCatalog.Stable; } }
+
+        public static Offer Decide(ReleaseCatalog.ListingResult listing, Installed installed, bool hasGame)
+        {
+            var offer = new Offer();
+            if (listing == null || !listing.Complete) return offer;
+            string name = hasGame ? installed?.Channel : InitialChannel;
+            var channel = listing.Find(name);
+            offer.OtherChannel = listing.Channels.Exists(other => other.Name != name &&
+                ReleaseCatalog.Compare(other.Latest.Version, installed?.Version ?? Current) >= 0);
+            if (!hasGame || installed?.Released == true)
+            {
+                offer.Removed = hasGame && listing.MissingTag == installed.Version;
+                if (channel == null)
+                {
+                    offer.ChooseChannel = listing.Channels.Count != 0;
+                    offer.Unavailable = hasGame && !offer.Removed;
+                }
+                else if (!hasGame || offer.Removed || ReleaseCatalog.Compare(channel.Latest.Version, installed.Version) > 0 ||
+                    (channel.Latest.Version == installed.Version && !IsInstalled(channel.Latest, installed)))
+                    offer.Target = channel.Latest;
+                else
+                    offer.Unavailable = channel.Find(installed.Version) == null;
+            }
+            return offer;
+        }
+
         public static Installed InstalledGame(string gameExe = null)
         {
-            string directory = gameExe == null ? Dir : Path.GetDirectoryName(gameExe);
-            if (!string.Equals(installedDirectory, directory, StringComparison.OrdinalIgnoreCase))
+            gameExe = gameExe ?? Path.Combine(Dir, Game.ExeName);
+            if (!string.Equals(installedPath, gameExe, StringComparison.OrdinalIgnoreCase))
             {
-                installedCache = ReadInstalled(directory);
-                installedDirectory = directory;
+                cachedInstall = ReadInstallation(gameExe);
+                installedPath = gameExe;
             }
-            return installedCache;
+            return cachedInstall;
         }
 
-        static Installed ReadInstalled(string directory)
+        public static void RefreshInstallation()
         {
+            installedPath = null;
+        }
+
+        static Installed ReadInstallation(string gameExe)
+        {
+            if (!File.Exists(gameExe)) return null;
             try
             {
-                string path = Path.Combine(directory, VersionFileName);
-                if (!File.Exists(path))
+                string version = FileVersionInfo.GetVersionInfo(gameExe).ProductVersion;
+                bool local = version != null && version.StartsWith("local-", StringComparison.Ordinal);
+                var data = new Dictionary<string, string>(StringComparer.Ordinal);
+                string marker = Path.Combine(Path.GetDirectoryName(gameExe), VersionFileName);
+                if (!File.Exists(marker)) return local ? new Installed { Version = version, Origin = "local" } : null;
+                foreach (string line in File.ReadAllLines(marker))
                 {
-                    return null;
+                    int split = line.IndexOf('=');
+                    if (split >= 0) data[line.Substring(0, split).Trim()] = line.Substring(split + 1).Trim();
                 }
-                var r = new Installed();
-                foreach (string raw in File.ReadAllLines(path, Encoding.UTF8))
+                string channel, recordedTag, isa, origin;
+                if (local)
                 {
-                    int eq = raw.IndexOf('=');
-                    if (eq < 0)
-                    {
-                        continue;
-                    }
-                    string k = raw.Substring(0, eq).Trim(), v = raw.Substring(eq + 1).Trim();
-                    if (k == "branch") r.Branch = v;
-                    else if (k == "version") r.Version = v.TrimStart('v', 'V');
+                    data.TryGetValue("isa", out isa);
+                    return new Installed { Version = version, Origin = "local", Isa = isa };
                 }
-                return r.Version.Length > 0 ? r : null;
+                if (data.TryGetValue("release_version", out recordedTag) && recordedTag == version &&
+                    data.TryGetValue("channel", out channel) && ReleaseCatalog.ChannelOf(version) == channel &&
+                    data.TryGetValue("isa", out isa) && (isa == "avx1" || isa == "avx2") &&
+                    data.TryGetValue("origin", out origin) && origin == "release")
+                    return new Installed { Version = version, Channel = channel, Isa = isa, Origin = origin };
             }
-            catch
-            {
-                return null;
-            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return null;
         }
 
-        static void WriteInstalled(Manifest.GameBuild b)
-        {
-            File.WriteAllText(Path.Combine(Dir, VersionFileName), "branch = " + b.Branch + "\r\nversion = " + b.Version + "\r\n",
-                new UTF8Encoding(false));
-            installedDirectory = null;
-        }
-
-        // The game the launcher found (null: none) is the package next to it, the one these updates manage. A game
-        // elsewhere (--game_path, the repository's build) is left alone.
         public static bool ManagesGame(string gameExe)
         {
-            if (gameExe == null)
+            return gameExe == null || string.Equals(Path.GetFullPath(Path.GetDirectoryName(gameExe)),
+                Dir, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsInstalled(ReleaseCatalog.Release release, Installed installed)
+        {
+            return installed != null && installed.Released && installed.Version == release.Version &&
+                installed.Isa == release.Isa && Current == release.Version;
+        }
+
+        public static Mutex PackageMutex(string exe)
+        {
+            using (var sha = SHA256.Create())
+                return new Mutex(false, "Local\\AO40Launcher-" + Convert.ToBase64String(
+                    sha.ComputeHash(Encoding.UTF8.GetBytes(exe.ToUpperInvariant()))).Replace('/', '_'));
+        }
+
+        public static bool Acquire(Mutex mutex, int timeout)
+        {
+            try { return mutex.WaitOne(timeout); }
+            catch (AbandonedMutexException) { return true; }
+        }
+
+        public static void Prepare(ReleaseCatalog.Release release, Action<long, long> progress, Func<bool> cancel)
+        {
+            Recover(Dir);
+            Directory.CreateDirectory(Stage);
+            string zip = Path.Combine(Stage, "game.zip");
+            string files = Path.Combine(Stage, "new");
+            string launcher = Path.GetFileName(Application.ExecutablePath);
+            if (GamePath(launcher)) throw new IOException("Please use the original launcher filename.");
+            Directory.CreateDirectory(files);
+            DownloadChecked(release.Launcher, Path.Combine(files, launcher), progress, cancel);
+            DownloadChecked(release.Game, zip, progress, cancel);
+            using (var archive = ZipFile.OpenRead(zip))
             {
-                return true;
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var entry in archive.Entries)
+                {
+                    string name = entry.FullName;
+                    if (!GamePath(name) || !seen.Add(name))
+                        throw new InvalidDataException("Unexpected entry in game archive: " + name);
+                    string path = SafePath(files, name);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    using (var source = entry.Open())
+                    using (var output = new FileStream(path, FileMode.CreateNew)) source.CopyTo(output);
+                    if (cancel()) throw new OperationCanceledException();
+                }
+                if (!seen.Contains(Game.ExeName) || !seen.Contains(VersionFileName) ||
+                    !seen.Contains("rexruntime.dll") || !seen.Contains("rexgpu-xenos.dll"))
+                    throw new InvalidDataException("The game archive is incomplete");
             }
+            string expected = "release_version = " + release.Version + "\nchannel = " + release.Channel +
+                "\nisa = " + release.Isa + "\norigin = release\n";
+            if (File.ReadAllText(Path.Combine(files, VersionFileName)).Replace("\r\n", "\n") != expected ||
+                FileVersionInfo.GetVersionInfo(Path.Combine(files, Game.ExeName)).ProductVersion != release.Version ||
+                FileVersionInfo.GetVersionInfo(Path.Combine(files, launcher)).ProductVersion != release.Version)
+                throw new InvalidDataException("The package version does not match the release");
+        }
+
+        static bool GamePath(string name)
+        {
+            switch (name)
+            {
+                case Game.ExeName: case VersionFileName:
+                case "rexruntime.dll": case "rexgpu-xenos.dll": case "gamecontrollerdb.txt":
+                case "steam_api64.dll": case "ao2_install.exe": case "ao40mp.exe":
+                case "settings/audio.toml": case "settings/graphics.toml": case "settings/hardware.toml":
+                case "settings/mapping.toml": case "settings/online.toml":
+                case "subtitles/en.tsv": case "subtitles/ru.tsv":
+                    return true;
+            }
+            return System.Text.RegularExpressions.Regex.IsMatch(name, @"\Alocalization/rus/(?:dlc/)?[a-zA-Z0-9_]+\.int\z");
+        }
+
+        static string SafePath(string root, string name)
+        {
+            string path = root;
+            foreach (string segment in name.Replace('\\', '/').Split('/'))
+            {
+                if (segment.Length == 0 || segment == "." || segment == ".." ||
+                    segment.EndsWith(".") || segment.EndsWith(" ") || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    throw new InvalidDataException("Invalid package path: " + name);
+                path = Path.Combine(path, segment);
+                if ((File.Exists(path) || Directory.Exists(path)) &&
+                    (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("The update path is a link: " + path);
+            }
+            return path;
+        }
+
+        static void DownloadChecked(ReleaseCatalog.Asset asset, string path, Action<long, long> progress, Func<bool> cancel)
+        {
+            if (cancel()) throw new OperationCanceledException();
+            using (var response = ReleaseCatalog.Download(asset))
+            using (var input = response.GetResponseStream())
+            using (var output = new FileStream(path, FileMode.CreateNew))
+            using (var sha = SHA256.Create())
+            {
+                long total = response.ContentLength, done = 0;
+                var buffer = new byte[1 << 16];
+                progress(done, total);
+                int count;
+                while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (cancel()) throw new OperationCanceledException();
+                    output.Write(buffer, 0, count);
+                    sha.TransformBlock(buffer, 0, count, null, 0);
+                    done += count;
+                    progress(done, total);
+                }
+                sha.TransformFinalBlock(buffer, 0, 0);
+                string hash = BitConverter.ToString(sha.Hash).Replace("-", "").ToLowerInvariant();
+                if (hash != asset.Sha256 || (total >= 0 && done != total))
+                    throw new InvalidDataException("The download does not match the release SHA-256");
+            }
+        }
+
+        public static bool HasPendingUpdate(string dir)
+        {
+            string stage = SafePath(dir, "update.tmp");
+            return File.Exists(SafePath(stage, "journal")) && !File.Exists(SafePath(stage, "committed"));
+        }
+
+        public static void StartApply(bool backup, bool recovery = false)
+        {
+            string helper = Path.Combine(Stage, "apply.exe");
+            if (!recovery || !File.Exists(helper)) File.Copy(Application.ExecutablePath, helper);
+            var argv = new List<string>
+            {
+                "--apply-release=" + Process.GetCurrentProcess().Id,
+                "--target-exe=" + Application.ExecutablePath,
+            };
+            if (backup) argv.Add("--backup-user-data");
+            if (recovery) argv.Add("--recover-release");
+            argv.Add("--");
+            string[] original = Environment.GetCommandLineArgs();
+            for (int i = 1; i < original.Length; ++i) argv.Add(original[i]);
+            Start(helper, argv);
+        }
+
+        public static void ApplyAfterExit(int parent, string exe, bool backup, bool recovery, IEnumerable<string> original)
+        {
             try
             {
-                return string.Equals(Path.GetFullPath(Path.GetDirectoryName(gameExe)).TrimEnd('\\'),
-                    Path.GetFullPath(Dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                using (var process = Process.GetProcessById(parent))
+                    if (!process.WaitForExit(30000)) throw new IOException("Close the launcher before installing the update.");
             }
-            catch
+            catch (ArgumentException) { }
+            string dir = Path.GetDirectoryName(exe);
+            using (var mutex = PackageMutex(exe))
             {
-                return false;
+                if (!Acquire(mutex, 15000)) throw new IOException("Another launcher is using the installation.");
+                try
+                {
+                    if (recovery) Recover(dir);
+                    else
+                    {
+                        if (Game.IsRunning()) throw new IOException("Close the game before installing the update.");
+                        if (backup) UserData.Backup();
+                        try
+                        {
+                            Apply(dir, Path.GetFileName(exe));
+                            try { Start(exe, original); }
+                            catch
+                            {
+                                File.Delete(Path.Combine(dir, "update.tmp", "committed"));
+                                throw;
+                            }
+                        }
+                        catch
+                        {
+                            Recover(dir);
+                            throw;
+                        }
+                    }
+                    if (recovery) Start(exe, original);
+                }
+                finally { mutex.ReleaseMutex(); }
             }
         }
 
-        // Downloads a build of the game; progress as in DownloadChecked. Returns the archive. Blocks.
-        public static string DownloadGame(Manifest.GameBuild b, Action<long, long> progress, Func<bool> cancel)
+        static void Start(string exe, IEnumerable<string> args)
         {
-            return DownloadChecked(b.Url, b.Sha256, "game.zip", progress, cancel);
+            var quoted = new List<string>();
+            foreach (string arg in args) quoted.Add(Game.Quote(arg));
+            using (var process = Process.Start(new ProcessStartInfo(exe, string.Join(" ", quoted))
+            {
+                WorkingDirectory = Path.GetDirectoryName(exe), UseShellExecute = false,
+            }))
+                if (process == null) throw new IOException("Could not start " + exe);
         }
 
-        // Unpacks the archive and copies it over the folder; progress(0..1). The user's settings\*.toml (key
-        // bindings, edited options) are kept, and so is the launcher (versions.json updates it on its own); the rest
-        // is replaced. Then the folder's ao40recomp.version names this build.
-        public static void InstallGame(Manifest.GameBuild b, string zipFile, Action<double> progress)
+        internal static void Apply(string dir, string exe)
         {
-            string dir = Dir;
-            string stage = Path.Combine(TempDir, "new");
-            if (Directory.Exists(stage))
+            string stage = SafePath(dir, "update.tmp"), files = SafePath(stage, "new"), before = SafePath(stage, "before");
+            string journal = SafePath(stage, "journal");
+            var entries = new List<string>();
+            foreach (string source in Directory.GetFiles(files, "*", SearchOption.AllDirectories))
             {
-                Directory.Delete(stage, true);
+                string name = source.Substring(files.Length + 1).Replace('\\', '/');
+                if (name == VersionFileName) continue;
+                if (name != exe && !GamePath(name)) throw new InvalidDataException("Invalid staged file: " + name);
+                entries.Add(name);
             }
-            string stageFull = Path.GetFullPath(stage) + Path.DirectorySeparatorChar;
+            if (!entries.Contains(exe) || !entries.Contains(Game.ExeName)) throw new InvalidDataException("Incomplete staged update");
+            entries.Add(VersionFileName);
+            var changes = new List<string>();
+            const string versus = "ao40mp.exe";
+            string installedVersus = SafePath(dir, versus);
+            if (!entries.Contains(versus) && File.Exists(installedVersus))
+            {
+                var installed = ReadInstallation(Path.Combine(dir, Game.ExeName));
+                if (installed?.Released == true && FileVersionInfo.GetVersionInfo(installedVersus).ProductVersion == installed.Version)
+                    changes.Add("-" + versus);
+            }
+            foreach (string name in entries)
+            {
+                bool exists = File.Exists(SafePath(dir, name));
+                if (exists && name.StartsWith("settings/", StringComparison.Ordinal)) continue;
+                changes.Add((exists ? "=" : "+") + name);
+            }
+            File.WriteAllLines(journal + ".new", changes);
+            File.Move(journal + ".new", journal);
+            foreach (string change in changes)
+            {
+                string name = change.Substring(1);
+                string path = SafePath(dir, name), source = SafePath(files, name);
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                if (change[0] != '+')
+                {
+                    string saved = SafePath(before, name);
+                    Directory.CreateDirectory(Path.GetDirectoryName(saved));
+                    if (change[0] == '-') File.Move(path, saved);
+                    else File.Replace(source, path, saved);
+                }
+                else File.Move(source, path);
+            }
+            using (File.Create(SafePath(stage, "committed"))) { }
+        }
 
-            var files = new List<string>(); // relative paths
-            long total = 0, done = 0;
-            using (System.IO.Compression.ZipArchive zip = System.IO.Compression.ZipFile.OpenRead(zipFile))
+        public static void Recover(string dir)
+        {
+            string stage = SafePath(dir, "update.tmp");
+            if (!Directory.Exists(stage)) return;
+            string journal = SafePath(stage, "journal");
+            if (File.Exists(journal) && !File.Exists(SafePath(stage, "committed")))
             {
-                // An archive of one folder (ArmyOfTwo40thDay\...): its contents are the package.
-                string root = null;
-                foreach (var e in zip.Entries)
+                string before = SafePath(stage, "before");
+                string files = SafePath(stage, "new");
+                string[] changes = File.ReadAllLines(journal);
+                for (int i = changes.Length - 1; i >= 0; --i)
                 {
-                    string name = e.FullName.Replace('\\', '/');
-                    int slash = name.IndexOf('/');
-                    string first = slash < 0 ? "" : name.Substring(0, slash + 1);
-                    root = root == null ? first : root == first ? root : "";
-                    total += e.Length;
+                    string change = changes[i];
+                    if (change.Length < 2 || (change[0] != '=' && change[0] != '+' && change[0] != '-'))
+                        throw new InvalidDataException("Invalid update journal");
+                    string name = change.Substring(1);
+                    string target = SafePath(dir, name), saved = SafePath(before, name);
+                    if (change[0] != '+' && File.Exists(saved))
+                    {
+                        if (File.Exists(target)) File.Replace(saved, target, null);
+                        else File.Move(saved, target);
+                    }
+                    else if (change[0] == '+' && !File.Exists(SafePath(files, name))) File.Delete(target);
                 }
-                root = root ?? "";
-                total = Math.Max(1, total) * 2; // unpacking, then copying
-                foreach (var e in zip.Entries)
-                {
-                    string rel = e.FullName.Replace('\\', '/').Substring(root.Length);
-                    if (rel.Length == 0 || rel.EndsWith("/"))
-                    {
-                        continue;
-                    }
-                    string dst = Path.GetFullPath(Path.Combine(stage, rel.Replace('/', Path.DirectorySeparatorChar)));
-                    if (!dst.StartsWith(stageFull, StringComparison.OrdinalIgnoreCase))
-                    {
-                        throw new IOException("bad path in the archive: " + e.FullName);
-                    }
-                    Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                    using (Stream s = e.Open())
-                    using (var f = new FileStream(dst, FileMode.Create, FileAccess.Write))
-                    {
-                        s.CopyTo(f);
-                    }
-                    files.Add(dst.Substring(stageFull.Length));
-                    done += e.Length;
-                    progress((double)done / total);
-                }
+                File.Delete(journal);
             }
-            if (!File.Exists(Path.Combine(stage, Game.ExeName)))
+            foreach (string folder in Directory.GetDirectories(stage)) Directory.Delete(folder, true);
+            foreach (string file in Directory.GetFiles(stage))
             {
-                throw new IOException("the archive is not a build of the game (no " + Game.ExeName + ")");
+                try { File.Delete(file); }
+                catch (IOException) when (Path.GetFileName(file) == "apply.exe") { }
+                catch (UnauthorizedAccessException) when (Path.GetFileName(file) == "apply.exe") { }
             }
-
-            string exeName = Path.GetFileName(System.Windows.Forms.Application.ExecutablePath);
-            foreach (string rel in files)
-            {
-                string src = Path.Combine(stage, rel);
-                string dst = Path.Combine(dir, rel);
-                long len = new FileInfo(src).Length;
-                bool userSettings = rel.StartsWith("settings" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
-                    rel.EndsWith(".toml", StringComparison.OrdinalIgnoreCase);
-                bool launcher = string.Equals(rel, LauncherExe, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(rel, exeName, StringComparison.OrdinalIgnoreCase);
-                if (!launcher && !(userSettings && File.Exists(dst)))
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(dst));
-                    File.Copy(src, dst, true);
-                }
-                done += len;
-                progress((double)done / total);
-            }
-            WriteInstalled(b);
-            progress(1);
-            CleanUp();
+            if (Directory.GetFileSystemEntries(stage).Length == 0) Directory.Delete(stage);
         }
     }
 }
