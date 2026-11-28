@@ -220,9 +220,8 @@ namespace AO40Launcher
             {
                 pad.Poll(Form.ActiveForm == this);
                 TickCapture();
-                if (pad.Connected != padConnected || installing || UpdateBusy)
+                if (pad.Connected != padConnected || UpdateBusy)
                 {
-                    // Installing: the progress bar's stripes move.
                     padConnected = pad.Connected;
                     if (!padConnected)
                     {

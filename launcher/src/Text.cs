@@ -1244,6 +1244,8 @@ namespace AO40Launcher
             a("All files", "Все файлы", "Tous les fichiers", "Alle Dateien", "Todos los archivos", "Tutti i file");
             a("DLC packages", "Пакеты DLC", "Paquets DLC", "DLC-Pakete", "Paquetes DLC", "Pacchetti DLC");
             a("Preparing", "Подготовка", "Préparation", "Vorbereitung", "Preparando", "Preparazione");
+            a("Checking selected files", "Проверка выбранных файлов", "Vérification des fichiers sélectionnés",
+              "Ausgewählte Dateien werden geprüft", "Comprobando los archivos seleccionados", "Verifica dei file selezionati");
             a("Installation cancelled", "Установка отменена", "Installation annulée", "Installation abgebrochen",
               "Instalación cancelada", "Installazione annullata");
             a("Game installed, shortcut created on the desktop", "Игра установлена, ярлык создан на рабочем столе",

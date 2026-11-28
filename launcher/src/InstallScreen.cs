@@ -1,10 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace AO40Launcher
@@ -16,6 +18,7 @@ namespace AO40Launcher
     {
         // The steps: the folder, the game, title update, DLC, the shortcut; then the install button.
         const int InstRows = 5;
+        const int InstallProgressIntervalMs = 100;
         const float InstX = ColX, InstW = ColW;
         const float InstTop = 106, InstRowH = 70, InstShortH = 48;
 
@@ -24,15 +27,19 @@ namespace AO40Launcher
         bool gameOk, updateOk, anyInstalled;
         int dlcCount;
         int instSel;
-        bool installing;
+        bool installing, probingSources;
         bool dragOver; // files are being dragged over the window
         volatile bool cancelInstall;
+        string installDir;
+        long installFree = -1;
         string instStep = "";
         double instProgress;
         string instError;
 
         static readonly Color Good = Color.FromArgb(128, 200, 140);
         static readonly Color Bad = Color.FromArgb(236, 120, 110);
+
+        bool InstallBusy { get { return installing || probingSources; } }
 
         bool Installed
         {
@@ -49,7 +56,7 @@ namespace AO40Launcher
             AllowDrop = true;
             DragEnter += (s, e) =>
             {
-                e.Effect = !installing && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Effect = !InstallBusy && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
                 dragOver = e.Effect == DragDropEffects.Copy;
                 Invalidate();
             };
@@ -62,11 +69,12 @@ namespace AO40Launcher
             {
                 dragOver = false;
                 var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (files != null && !installing)
+                if (files != null && !InstallBusy)
                 {
                     // Not inside the drag-and-drop call: Explorer waits for it.
                     BeginInvoke(new Action(() =>
                     {
+                        if (InstallBusy) return;
                         if (screen != UiScreen.Install)
                         {
                             SetScreen(UiScreen.Install);
@@ -85,41 +93,58 @@ namespace AO40Launcher
             updateOk = dir != null && Installer.UpdateInstalled(dir);
             anyInstalled = Installer.AnythingInstalled(dir);
             dlcCount = Installer.InstalledDlcCount();
+            try
+            {
+                installDir = dir != null || !string.IsNullOrEmpty(Installer.AssetsOverride) ? Installer.AssetsDir(dir) : null;
+            }
+            catch (ArgumentException)
+            {
+                installDir = null;
+            }
+            installFree = installDir == null ? -1 : Installer.FreeSpace(installDir);
         }
 
         bool CanInstall
         {
             get
             {
-                return gameExe != null && !installing && (gameOk || srcGame != null) && (updateOk || srcUpdate != null) &&
+                return gameExe != null && !InstallBusy && (gameOk || srcGame != null) && (updateOk || srcUpdate != null) &&
                        (srcGame != null || srcUpdate != null || srcDlc.Count > 0);
             }
         }
 
         // Each picked file goes where it belongs, whichever row it was picked from.
-        void AddSources(IEnumerable<string> paths)
+        async void AddSources(string[] paths)
         {
-            if (gameExe == null && !BrowseGame())
+            if (InstallBusy || (gameExe == null && !BrowseGame()))
             {
                 return;
             }
             instError = null;
+            probingSources = true;
+            Invalidate();
+            string dir = GameDir;
+            string probeError = null;
             var added = new List<string>();
             var found = new List<InstallSource>();
-            Cursor = Cursors.WaitCursor;
             try
             {
-                foreach (string path in paths)
+                await Task.Run(() =>
                 {
-                    try
+                    foreach (string path in paths)
                     {
-                        found.Add(Installer.Probe(GameDir, path));
+                        try
+                        {
+                            found.Add(Installer.Probe(dir, path));
+                        }
+                        catch (InstallException ex)
+                        {
+                            probeError = ex.Message;
+                        }
                     }
-                    catch (InstallException ex)
-                    {
-                        instError = ex.Message;
-                    }
-                }
+                });
+                if (IsDisposed || Disposing) return;
+                instError = probeError;
                 // The game, then the DLC: it needs the game (chosen now or installed).
                 Func<string, int> rank = k => k == "game" ? 0 : k == "tu" ? 1 : 2;
                 foreach (InstallSource src in found.OrderBy(f => rank(f.Kind)))
@@ -146,16 +171,20 @@ namespace AO40Launcher
                             break;
                     }
                 }
+                if (added.Count > 0 && instError == null)
+                {
+                    ShowToast(L.F("Added: {0}", string.Join(", ", added)), false);
+                }
+            }
+            catch (Exception ex)
+            {
+                instError = ex.Message;
             }
             finally
             {
-                Cursor = Cursors.Default;
+                probingSources = false;
+                if (!IsDisposed && !Disposing) Invalidate();
             }
-            if (added.Count > 0 && instError == null)
-            {
-                ShowToast(L.F("Added: {0}", string.Join(", ", added)), false);
-            }
-            Invalidate();
         }
 
         void PickSources(int row)
@@ -202,7 +231,7 @@ namespace AO40Launcher
                 }
                 return;
             }
-            if (!InstRowEnabled(i))
+            if (probingSources || !InstRowEnabled(i))
             {
                 return;
             }
@@ -242,13 +271,21 @@ namespace AO40Launcher
                 bool cancelled = false;
                 try
                 {
+                    var reportClock = Stopwatch.StartNew();
+                    string lastStep = null;
                     Installer.Run(dir, game, update, dlc, (name, p) =>
                     {
-                        instStep = name;
-                        instProgress = p;
+                        if (name == lastStep && reportClock.ElapsedMilliseconds < InstallProgressIntervalMs) return;
+                        lastStep = name;
+                        reportClock.Restart();
                         try
                         {
-                            BeginInvoke(new Action(Invalidate));
+                            BeginInvoke(new Action(() =>
+                            {
+                                instStep = name;
+                                instProgress = p;
+                                if (Visible && WindowState != FormWindowState.Minimized) Invalidate();
+                            }));
                         }
                         catch (InvalidOperationException)
                         {
@@ -327,7 +364,7 @@ namespace AO40Launcher
                     ActivateInstall(instSel);
                     return true;
                 case Keys.Escape:
-                    if (!installing)
+                    if (!InstallBusy)
                     {
                         SetScreen(UiScreen.Main);
                     }
@@ -344,7 +381,7 @@ namespace AO40Launcher
                 case Gamepad.DpadDown: MoveInstSel(1); break;
                 case Gamepad.A: ActivateInstall(instSel); break;
                 case Gamepad.B:
-                    if (!installing)
+                    if (!InstallBusy)
                     {
                         SetScreen(UiScreen.Main);
                     }
@@ -369,30 +406,10 @@ namespace AO40Launcher
 
         static readonly string[] InstTitles = { "Game folder", "Game", "Title Update 3", "Downloadable content (DLC)", "Desktop shortcut", "INSTALL" };
 
-        // The folder the game's files go to; null while it is not known (no game program and no folder chosen).
-        string InstallDir
-        {
-            get
-            {
-                if (S["game_data_root"].Length == 0 && gameExe == null)
-                {
-                    return null;
-                }
-                try
-                {
-                    return Installer.AssetsDir(GameDir);
-                }
-                catch
-                {
-                    return null;
-                }
-            }
-        }
-
         // The folder row: a folder picker; with the game installed there, OPEN shows it in Explorer.
         void PickFolder()
         {
-            string dir = InstallDir;
+            string dir = installDir;
             if (anyInstalled && dir != null)
             {
                 Game.OpenFolder(dir);
@@ -453,7 +470,7 @@ namespace AO40Launcher
             var intro = new RectangleF(SideX + 2, 128, SideW - 4, 140);
             float introH = g.MeasureString(introText, fDesc, (int)intro.Width).Height;
             DrawText(g, introText, fDesc, TextLight, intro, StringFormat.GenericDefault);
-            if (!installing)
+            if (!InstallBusy)
             {
                 DrawDropZone(g, new RectangleF(SideX, Math.Max(248, intro.Y + introH + 28), SideW, 146));
             }
@@ -476,8 +493,7 @@ namespace AO40Launcher
             Caps(g, ready + " / 3", fBtn, Paper, new RectangleF(files.Right - 77, files.Y + 12, 55, 29), 0.9f, StringAlignment.Far);
             Line(g, Hairline, files.X + 20, InstTop - 4, files.Right - 20, InstTop - 4);
 
-            string dir = InstallDir;
-            long free = dir != null ? Installer.FreeSpace(dir) : -1;
+            string dir = installDir;
             string drive = dir != null ? Path.GetPathRoot(dir) : "";
             string folderStatus = dir ?? L.T("next to the game program (not found yet)");
             DrawInstRow(g, 0, InstTop, InstRowH, L.T("Game folder"), folderStatus, dir != null ? TextLight : TextDim,
@@ -498,7 +514,7 @@ namespace AO40Launcher
             DrawInstRow(g, 4, InstTop + 4 * InstRowH, InstShortH, L.T("Desktop shortcut"), null, TextDim, null, null);
 
             float footerH = installing ? 110 : instError != null ? 132 : 76;
-            DrawInstallFooter(g, new RectangleF(InstX, files.Bottom + 14, InstW, footerH), free, drive);
+            DrawInstallFooter(g, new RectangleF(InstX, files.Bottom + 14, InstW, footerH), installFree, drive);
 
             int cur = Math.Max(0, Math.Min(InstRows, installing ? InstRows : instSel));
             if (!focusHidden || installing)
@@ -507,7 +523,7 @@ namespace AO40Launcher
                 Note(g, aside, L.T(InstTitles[cur]), L.T(InstDesc[cur]), null, aside.Height);
             }
 
-            if (!installing)
+            if (!InstallBusy)
             {
                 if (padInput)
                 {
@@ -547,9 +563,15 @@ namespace AO40Launcher
                         Lit(instSel, InstRows) || IsHover("install"), cancelInstall);
                     AddHot(action, "install", () => ActivateInstall(InstRows), InstRows);
                     var progress = new RectangleF(label.X, r.Y + 78, r.Width - 102, 10);
-                    Progress(g, progress, MotionValue("install:progress", (float)instProgress, 180));
+                    Progress(g, progress, (float)instProgress);
                     Caps(g, Math.Round(instProgress * 100) + "%", fTitle, PaperHi,
                         new RectangleF(progress.Right + 10, progress.Y - 8, 46, 25), 0.6f, StringAlignment.Far);
+                    return;
+                }
+
+                if (probingSources)
+                {
+                    DrawText(g, L.T("Checking selected files"), fSmall, TextLight, label, oneLine);
                     return;
                 }
 
@@ -609,7 +631,7 @@ namespace AO40Launcher
         {
             switch (i)
             {
-                case 0: return InstallDir != null;
+                case 0: return installDir != null;
                 case 1: return srcGame != null || gameOk;
                 case 2: return srcUpdate != null || updateOk;
                 case 3: return srcDlc.Count > 0 || dlcCount > 0;
@@ -652,7 +674,7 @@ namespace AO40Launcher
         {
             var row = new RectangleF(InstX + 10, top, InstW - 20, h);
             bool available = InstRowEnabled(index);
-            bool enabled = available && !installing;
+            bool enabled = available && !InstallBusy;
             string id = "inst" + index;
             bool selected = enabled && (Lit(instSel, index) || IsHover(id));
             float focus = MotionValue(id + ":focus", selected ? 1 : 0);

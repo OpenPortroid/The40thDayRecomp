@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -62,6 +63,16 @@ namespace AO40Launcher
         const string SkipDir = "$SystemUpdate";
         const int Tu3PackageSize = 3985408;
         const string Tu3PackageSha256 = "f8dd588f120c27c524d961cb9a93ce18dc923b04da88c91ffe254aefc68bdfc0";
+
+        const int ThreadModeBackgroundBegin = 0x00010000;
+        const int ThreadModeBackgroundEnd = 0x00020000;
+
+        [DllImport("kernel32.dll")]
+        static extern IntPtr GetCurrentThread();
+
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool SetThreadPriority(IntPtr thread, int priority);
 
         public static string Size(long bytes)
         {
@@ -648,6 +659,9 @@ namespace AO40Launcher
             long total = (game != null ? game.Bytes : 0) + (update != null ? update.Bytes : 0) + dlc.Sum(d => d.Bytes);
             long before = 0;
             Func<string, Action<long>> step = name => done => report(name, total > 0 ? Math.Min(1.0, (before + done) / (double)total) : 0);
+            // Background mode lowers disk I/O priority as well as CPU priority.
+            IntPtr thread = GetCurrentThread();
+            bool backgroundMode = SetThreadPriority(thread, ThreadModeBackgroundBegin);
             try
             {
                 if (game != null)
@@ -763,6 +777,10 @@ namespace AO40Launcher
             finally
             {
                 DeleteDir(temp);
+                if (backgroundMode)
+                {
+                    SetThreadPriority(thread, ThreadModeBackgroundEnd);
+                }
             }
         }
 
