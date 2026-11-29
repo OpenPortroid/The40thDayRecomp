@@ -98,6 +98,11 @@ void AO2CoopCameraAspectHook(PPCRegister &aspect)
   }
 }
 
+bool AO2MissingAttachmentScene(PPCRegister &scene)
+{
+  return scene.u32 == 0;
+}
+
 extern "C" REX_FUNC(__imp__sub_8243BF40);
 extern "C" REX_FUNC(sub_8243BF40)
 {

@@ -1415,7 +1415,8 @@ namespace
               {"ao2_aspect_ratio", "\"" + std::string(REXCVAR_GET(ao2_aspect_ratio)) + "\""},
               SETTING_BOOL(ao2_fps_unlock), SETTING_INT(ao2_fps_target), SETTING_INT(ao2_fps_overlay),
               SETTING_BOOL(ao2_vsync), SETTING_INT(ao2_anisotropy), SETTING_NUMBER(ao2_sharpen),
-              SETTING_NUMBER(ao2_brightness), SETTING_NUMBER(ao2_contrast), SETTING_NUMBER(ao2_saturation),
+              SETTING_NUMBER(ao2_brightness), SETTING_NUMBER(ao2_contrast),
+              SETTING_NUMBER(ao2_saturation),
               SETTING_INT(ao2_antialiasing), SETTING_INT(ao2_ambient_occlusion), SETTING_BOOL(ao2_depth_of_field),
               SETTING_NUMBER(ao2_motion_blur), SETTING_NUMBER(ao2_fov)};
     }
@@ -1807,7 +1808,7 @@ namespace
       AO2_TOGGLE_ROW(ao2_predict_camera, L("Mouse turn prediction", "Предсказание поворота мыши"),
                      L("The mouse turns the picture at once, ahead of the simulation.",
                        "Мышь поворачивает картинку сразу, не дожидаясь симуляции."),
-                     decouple);
+                     true);
       AO2_TOGGLE_ROW(ao2_decouple_world_time, L("The frame's world time", "Время мира кадра"),
                      L("Effects and materials are timed by the frame, not by the simulation's step.",
                        "Эффекты и материалы идут по времени кадра, а не шага симуляции."),

@@ -548,6 +548,7 @@ namespace AO40Launcher
             a("R3: camera shoulder", "R3: плечо камеры", "R3 : épaule de la caméra", "R3: Kameraschulter",
               "R3: hombro de la cámara", "R3: spalla della telecamera");
             a("Action (A)", "Действие (A)", "Action (A)", "Aktion (A)", "Acción (A)", "Azione (A)");
+            a("Feign death", "Притвориться мёртвым", "Feindre la mort", "Sich tot stellen", "Fingir la muerte", "Fingersi morti");
             a("Roll / take cover (A)", "Перекат / укрытие (A)", "Roulade / se mettre à couvert (A)", "Rolle / in Deckung (A)",
               "Rodar / cubrirse (A)", "Capriola / copertura (A)");
             a("Sprint (hold A) / slide down a ladder", "Бег (удерживать A) / спуск по лестнице",

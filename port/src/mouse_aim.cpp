@@ -88,7 +88,7 @@ REXCVAR_DEFINE_DOUBLE(ao2_mouse_stick_sensitivity, 1.0, "Input",
                       "speed at 1500 mouse counts per second / this")
     .range(0.01, 10.0);
 REXCVAR_DEFINE_BOOL(ao2_predict_camera, true, "Input",
-                    "With ao2_decouple: the drawn camera turns with the mouse at once, before the simulation (online: "
+                    "The drawn camera turns with the mouse at once, before the simulation (online: "
                     "before the partner's machine) has applied the turn");
 REXCVAR_DEFINE_BOOL(ao2_mouse_debug, false, "Debug", "Log native mouse aiming to mouse_aim.log");
 
@@ -1191,7 +1191,7 @@ namespace ao2::mouse
     }
   }
 
-  bool PredictedTurn(const uint8_t *base, uint32_t controller, uint32_t step, double alpha, bool interpolated,
+  bool PredictedTurn(const uint8_t *base, uint32_t controller, uint32_t step, float view_fraction,
                      float &pitch, float &yaw)
   {
     pitch = yaw = 0.0f;
@@ -1204,11 +1204,26 @@ namespace ao2::mouse
     {
       return false;
     }
-    // A cut to another camera or a cinematic is off at once, even when the
-    // game has stopped calling UpdateLookingAction and the snapshot ages.
-    if (ao2::guest::LoadU32(base, controller + kCinematicFlags) & kCinematicMode)
+    // Sprinting and cinematics own the drawn camera. Some story Matinees
+    // keep bCinematicMode clear, so check the sequence state as well.
+    if (Dashing(base, controller) || (ao2::guest::LoadU32(base, controller + kCinematicFlags) & kCinematicMode) ||
+        ao2::skip::StoryMatineePlaying() || ao2::skip::DirectedMatineePlaying() || ao2::skip::MoviePlaying())
     {
       return false;
+    }
+    // Some Matinees drive the gameplay camera directly without a director.
+    // Only use the angle check during a Matinee: the gameplay camera itself
+    // can lag behind a quick mouse turn.
+    if (ao2::skip::MatineePlaying())
+    {
+      float view[2];
+      constexpr float kMaxCameraOffset = 4096.0f; // 22.5 degrees
+      if (!CameraRotation(base, controller, view) ||
+          !(std::abs(std::remainder(view[0] - LoadF32(base, holder + kLookRotation), 65536.0f)) <= kMaxCameraOffset &&
+            std::abs(std::remainder(view[1] - LoadF32(base, holder + kLookRotation + 4), 65536.0f)) <= kMaxCameraOffset))
+      {
+        return false;
+      }
     }
     // One snapshot: the state and the mouse movement not taken yet.
     PredictState st;
@@ -1269,12 +1284,11 @@ namespace ao2::mouse
     // not look past them (it would spring back).
     ahead_pitch = KeptPitch(LoadF32(base, holder + kLookRotation), float(ahead_pitch), st.limit_bottom,
                             st.limit_top);
-    // A view between the last two steps shows only alpha of the turn applied
-    // on the last one.
-    if (interpolated && st.applied_step == step && st.applied_controller == controller)
+    // Add only the part of the last turn missing from the view drawn.
+    if (st.applied_step == step && st.applied_controller == controller)
     {
-      ahead_yaw += (1.0 - alpha) * st.applied_yaw;
-      ahead_pitch += (1.0 - alpha) * st.applied_pitch;
+      ahead_yaw += (1.0 - view_fraction) * st.applied_yaw;
+      ahead_pitch += (1.0 - view_fraction) * st.applied_pitch;
     }
     double w = st.blend * st.blend * (3.0 - 2.0 * st.blend);
     yaw = float(ahead_yaw * w);
@@ -1299,9 +1313,9 @@ extern "C" REX_FUNC(sub_82C6FF88)
     __imp__sub_82C6FF88(ctx, base);
     return;
   }
-  ao2::coop::NoteReplayedFrameMs(ao2::guest::LoadU32(base, record + 52),
-                                 int32_t(ao2::guest::LoadU32(base, record + 56)));
   uint32_t record_frame = ao2::guest::LoadU32(base, record + 52);
+  uint32_t record_ms = ao2::guest::LoadU32(base, record + 56);
+  uint32_t input_ms = uint32_t(ao2::coop::NoteReplayedFrameMs(record_frame, int32_t(record_ms)));
   uint32_t sync = ao2::guest::LoadU32(base, kFrameSync);
   bool network = sync && ao2::guest::Call(ctx, base, kSyncIsNetwork, ao2::guest::ScratchStack(ctx), sync) != 0;
   uint32_t controller_id = ao2::guest::LoadU32(base, record + (network ? 616 : 612));
@@ -1327,7 +1341,15 @@ extern "C" REX_FUNC(sub_82C6FF88)
   // The weapon keys' events (action_keys.cpp).
   ao2::actionkeys::ReplayKeys weapon_keys;
   ao2::actionkeys::BeforeReplay(base, record, weapon_keys);
+  if (input_ms != record_ms)
+  {
+    ao2::guest::StoreU32(base, record + 56, input_ms);
+  }
   __imp__sub_82C6FF88(ctx, base);
+  if (input_ms != record_ms)
+  {
+    ao2::guest::StoreU32(base, record + 56, record_ms);
+  }
   for (uint32_t n = 0; n < taken; ++n)
   {
     ao2::guest::StoreU32(base, taken_at[n], taken_value[n]);

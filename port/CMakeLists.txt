@@ -170,6 +170,12 @@ endif()
 
 if(WIN32)
     target_link_libraries(ao40recomp PRIVATE d3d12 dxgi d3dcompiler ws2_32 iphlpapi synchronization dbghelp pdh gdi32 winmm)
+
+    add_executable(ao2_install tools/ao2_install.cpp)
+    target_link_libraries(ao2_install PRIVATE rex::runtime)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        target_compile_options(ao2_install PRIVATE -march=x86-64-v2)
+    endif()
 endif()
 
 # Online play over Steam (src/steam_net.cpp) with the Steamworks SDK in

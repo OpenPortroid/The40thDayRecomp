@@ -36,4 +36,7 @@ namespace ao2::skip
 
   // Any matinee plays (an in-engine cinematic or an ambient one).
   bool MatineePlaying();
+
+  // A playing Matinee has a director group, even outside Main_Sequence.
+  bool DirectedMatineePlaying();
 } // namespace ao2::skip

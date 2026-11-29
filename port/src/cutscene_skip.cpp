@@ -11,8 +11,8 @@
 //   current frame the last one, so the movie ends on that path - exactly as
 //   if it had played through (the next movie of a playlist follows). Looping
 //   movies (the loading screen) are the game's own wait and are left alone.
-//   The startup logos (the movies of the player's playlist) end this way
-//   without a key (ao2_skip_startup_movies), every movie with
+//   The startup logos (the movies of the player's playlist) can be skipped
+//   without a key by opting in to ao2_skip_startup_movies, or every movie with
 //   ao2_auto_skip_cutscenes - which also sends CANCELMATINEE once a second
 //   while the player's controller is in cinematic mode
 //   (Controller.bCinematicMode).
@@ -62,7 +62,7 @@ REXCVAR_DEFINE_BOOL(ao2_skip_fires_events, true, "Input",
                     "A skipped in-engine cinematic still fires the events it would have fired up to its end (level "
                     "streaming, mesh swaps)");
 
-REXCVAR_DEFINE_BOOL(ao2_skip_startup_movies, true, "Input", "The startup logo movies are skipped without a key");
+REXCVAR_DEFINE_BOOL(ao2_skip_startup_movies, false, "Input", "The startup logo movies are skipped without a key");
 REXCVAR_DEFINE_BOOL(ao2_auto_skip_cutscenes, false, "Input",
                     "Every cutscene is skipped without a key: full-screen movies and, in single player, in-engine "
                     "cinematics");
@@ -102,6 +102,7 @@ namespace
   std::atomic<bool> g_story_matinee{false};
   // Any matinee plays (GameThreadTick's check, every 250 ms).
   std::atomic<bool> g_any_matinee{false};
+  std::atomic<bool> g_directed_matinee{false};
   std::atomic<int64_t> g_story_started{0}; // clock ticks of the last story matinee's start
   // Longer than a scene: the level's background matinees, which play on from its start.
   constexpr auto kStoryMatineeTime = std::chrono::seconds(60);
@@ -543,6 +544,39 @@ namespace ao2::skip
     return ao2::ue3::ObjectName(base, object) + " (in " + (outer ? ao2::ue3::ObjectName(base, outer) : "?") + ")";
   }
 
+  bool HasDirector(const uint8_t *base, uint32_t matinee)
+  {
+    static int32_t group_instances = -1;
+    static uint32_t director_class = 0;
+    if (group_instances < 0)
+      group_instances = ao2::ue3::PropertyOffset(base, "SeqAct_Interp", "GroupInst");
+    if (!director_class)
+      director_class = ao2::ue3::FindClass(base, "InterpGroupInstDirector");
+    if (group_instances < 0 || !director_class || !ao2::ue3::IsLive(base, matinee))
+      return false;
+
+    __try
+    {
+      const uint32_t array = matinee + uint32_t(group_instances);
+      const uint32_t data = LoadU32(base, array);
+      const uint32_t count = LoadU32(base, array + 4);
+      if (!data || count > 1024)
+        return false;
+
+      for (uint32_t i = 0; i < count; ++i)
+      {
+        const uint32_t group = LoadU32(base, data + i * 4);
+        if (ao2::ue3::IsLive(base, group) && ao2::ue3::IsA(base, group, director_class))
+          return true;
+      }
+    }
+    __except (1 /* EXCEPTION_EXECUTE_HANDLER */)
+    {
+      return false;
+    }
+    return false;
+  }
+
   void GameThreadTick(PPCContext &ctx, uint8_t *base)
   {
     // Cutscene state changes in the log: test scripts stop recording at the
@@ -616,6 +650,9 @@ namespace ao2::skip
         return true;
       });
       g_any_matinee.store(!matinees.empty(), std::memory_order_relaxed);
+      g_directed_matinee.store(std::any_of(now_matinees.begin(), now_matinees.end(),
+                                           [&](uint32_t m) { return HasDirector(base, m); }),
+                               std::memory_order_relaxed);
       g_story_matinee.store(std::any_of(matinees.begin(), matinees.end(), [](const auto &e) {
                               return e.second.ends_with("(in Main_Sequence)");
                             }),
@@ -647,6 +684,11 @@ namespace ao2::skip
   bool MatineePlaying()
   {
     return g_any_matinee.load(std::memory_order_relaxed);
+  }
+
+  bool DirectedMatineePlaying()
+  {
+    return g_directed_matinee.load(std::memory_order_relaxed);
   }
 
   bool StoryMatineePlaying()

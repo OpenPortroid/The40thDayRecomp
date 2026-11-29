@@ -7,6 +7,8 @@
 
 namespace ao2::prompts
 {
+  // The title screen uses the key name in its text rather than a glyph.
+  bool KeyboardInputActive();
   // Renderer, once per frame: keys or the controller's buttons, by what
   // player 1 used last.
   void Tick();

@@ -50,7 +50,9 @@
 #include "native_graphics_system.h"
 #include "overlay.h"
 #include "../../aspect_ratio.h"
+#include "../../coop.h"
 #include "../../keyboard_prompts.h"
+#include "../../log_files.h"
 #include "../../perf_overlay.h"
 #include "../../scene_view.h"
 #include "pm4.h"
@@ -63,6 +65,7 @@ using Microsoft::WRL::ComPtr;
 using rex::graphics::FormatInfo;
 
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_capture_frame);
+REXCVAR_DECLARE(int32_t, ao2_scope_trace_frames);
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_trace_ring);
 REXCVAR_DECLARE(bool, ao2_native_gpu_occlusion_depth_snap);
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_writeback_texels);
@@ -5559,6 +5562,10 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
 
     bool EnsureLowres(HostTexture &t);
 
+    // The mission-failure effect reads the frozen scene from a full-size
+    // resolve. Only the local viewport's part of that texture was drawn.
+    constexpr uint64_t kMissionFailureShader = 0x84D12D45047CB921ull;
+
     // `lowres`: the draw renders into a small target (see SmallTarget).
     void PrepareTextures(const CompiledShader *s, const RegisterFile &r, TextureTable &table,
                          uint32_t tex_info[16][4], float tex_size[16][4], uint32_t &tex_info_used, bool lowres)
@@ -5614,9 +5621,17 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
             // Host texels per guest texel (in quarters) and the part of the
             // host resource the guest texture's texels take.
             uint32_t texel4 = guest_res ? 4u : resolved->scale4;
-            uv_scale[0] = std::min(float((fetch.size_2d.width + 1) * texel4) /
+            uint32_t sample_width = fetch.size_2d.width + 1;
+            uint32_t sample_height = fetch.size_2d.height + 1;
+            if (b.fetch_constant == 0 && s->shader->ucode_data_hash() == kMissionFailureShader &&
+                ao2::coop::NetworkStatsActive())
+            {
+              sample_width = std::min(sample_width, ao2::aspect::GuestWidth());
+              sample_height = std::min(sample_height, ao2::aspect::GuestHeight());
+            }
+            uv_scale[0] = std::min(float(sample_width * texel4) /
                                        float(ScaleSize(resolved->width, texel4) * 4), 1.0f);
-            uv_scale[1] = std::min(float((fetch.size_2d.height + 1) * texel4) /
+            uv_scale[1] = std::min(float(sample_height * texel4) /
                                        float(ScaleSize(resolved->height, texel4) * 4), 1.0f);
             signs |= texel4 << 16;
             sd.Format = use_snorm ? resolved->snorm : resolved->format;
@@ -9797,6 +9812,27 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       return;
     }
     BeginFrameIfNeeded();
+
+    static int scope_samples = 0;
+    if (ao2::camera::ScopeTraceActive() && scope_samples < REXCVAR_GET(ao2_scope_trace_frames))
+    {
+      static FILE *trace = ao2::OpenLogFile("scope_present.log");
+      if (trace)
+      {
+        LARGE_INTEGER ticks, frequency;
+        QueryPerformanceCounter(&ticks);
+        QueryPerformanceFrequency(&frequency);
+        std::fprintf(trace, "%.3f submit=%llu front=%08X view=%ux%u draws=%llu skipped=%llu pending=%llu\n",
+                     1000.0 * double(ticks.QuadPart) / double(frequency.QuadPart),
+                     static_cast<unsigned long long>(g.frame_number), frontbuffer, ao2::aspect::GuestWidth(),
+                     ao2::aspect::GuestHeight(), static_cast<unsigned long long>(g.draws),
+                     static_cast<unsigned long long>(g.draws_skipped), static_cast<unsigned long long>(g.draws_pending));
+        if (++scope_samples % 30 == 0)
+        {
+          std::fflush(trace);
+        }
+      }
+    }
 
     // The frontbuffer is the destination of the frame's last resolve.
     HostTexture *source = nullptr;

@@ -9,9 +9,10 @@ namespace ao2::decouple
 {
   // Called by the frame sync tick hook (frame_time.cpp) once per game-thread
   // frame, before the tick. True: a render-only frame - skip the tick, no
-  // simulation step. False: a simulation step; *sim_dt is its fixed length
-  // in seconds when decoupling is on (both machines the same online), else 0.
-  bool BeginFrame(PPCContext &ctx, uint8_t *base, double *sim_dt);
+  // simulation step. False: a simulation step; *sim_dt is its length in
+  // seconds when decoupling is on, else 0. Online, *extra_ms is the amount
+  // to propose to the partner above the nominal step, or -1 for legacy timing.
+  bool BeginFrame(PPCContext &ctx, uint8_t *base, double *sim_dt, double *extra_ms);
 
   // Length of a simulation step in ms while decoupling is on, else 0.
   double SimPeriodMs();
@@ -19,7 +20,7 @@ namespace ao2::decouple
   // After the frame sync tick of a simulation step (frame_time.cpp), with how
   // long it took: a step that waited for the co-op partner moves the
   // schedule of the next ones (ao2_coop_step_slip).
-  void AfterSyncTick(uint8_t *base, double tick_ms);
+  void AfterSyncTick(uint8_t *base, double tick_ms, double sim_dt);
 
   // appSleep (limiter_wait.cpp): inside the sync tick's wait for the
   // partner's input, draws the last state again; true if it did (the sleep

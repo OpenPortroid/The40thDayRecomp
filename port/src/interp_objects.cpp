@@ -27,9 +27,8 @@
 // BeginRenderingViewFamily sub_8285EA90 (game thread) enqueues, one per view
 // family: Execute -> sub_8285E8D8 (r3 = FSceneRenderer) or sub_8285E878
 // (r3 = the command; also called directly without a rendering thread).
-// Render commands run in order, so a host queue next to them carries each
-// draw's step and alpha (decouple Alpha) from the game thread to the
-// rendering thread: before the scene is drawn, every object that moved on
+// The scene renderer carries its own step and alpha (decouple Alpha) from
+// the game thread to the rendering thread: before the scene is drawn, every object that moved on
 // that step gets its matrix and pose placed between the two steps'
 // (componentwise - one step is a small move), after it the step's own.
 //
@@ -52,7 +51,6 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -264,7 +262,7 @@ namespace
   // dynamic data, on the last two steps.
   struct Skin
   {
-    uint32_t step = 0;
+    uint32_t step = 0; // step of the last distinct pose
     uint32_t gap = 1;
     bool has_prev = false;
     uint32_t data = 0, bones = 0;
@@ -357,8 +355,8 @@ namespace
     uint32_t step;
     float alpha; // < 0: no interpolation
   };
-  std::mutex g_queue_mutex;
-  std::deque<Draw> g_queue;
+  std::mutex g_draw_mutex;
+  std::unordered_map<uint32_t, Draw> g_pending_draws; // by FSceneRenderer
 
   struct Stats
   {
@@ -484,21 +482,21 @@ namespace
   }
 
   // Before a scene draw on the rendering thread.
-  void BeforeScene(PPCContext &ctx, uint8_t *base)
+  void BeforeScene(PPCContext &ctx, uint8_t *base, uint32_t renderer)
   {
-    Draw d{0, -1.0f};
+    Draw d{g_rt_step, -1.0f};
     {
-      std::lock_guard lock(g_queue_mutex);
-      // More than a couple waiting: some enqueue did not happen; keep the latest.
-      while (g_queue.size() > 2)
+      std::lock_guard lock(g_draw_mutex);
+      if (auto draw = g_pending_draws.find(renderer); draw != g_pending_draws.end())
       {
-        g_queue.pop_front();
-        g_stats.dropped++;
-      }
-      if (!g_queue.empty())
-      {
-        d = g_queue.front();
-        g_queue.pop_front();
+        d = draw->second;
+        g_pending_draws.erase(draw);
+        if (g_pending_draws.size() > 64)
+        {
+          g_stats.dropped += uint32_t(std::erase_if(g_pending_draws, [&](const auto &pending) {
+            return pending.second.step + 16 < d.step;
+          }));
+        }
       }
       else
       {
@@ -510,7 +508,7 @@ namespace
     g_stats.draws++;
     g_stats.max_tracks = std::max<uint32_t>(g_stats.max_tracks, uint32_t(g_tracks.size()));
     g_stats.max_skins = std::max<uint32_t>(g_stats.max_skins, uint32_t(g_skins.size()));
-    if (d.alpha < 0)
+    if (d.step < g_rt_step)
     {
       return;
     }
@@ -550,6 +548,10 @@ namespace
         watch(s.bones);
       }
       g_filter_active.store(idle, std::memory_order_seq_cst);
+    }
+    if (d.alpha < 0)
+    {
+      return;
     }
     // How far between prev and cur an entry updated on `step`, `gap` steps
     // after the last, is drawn: one updated every step goes from prev to cur
@@ -615,21 +617,25 @@ namespace
   }
 } // namespace
 
-// BeginRenderingViewFamily (game thread): one scene draw is enqueued.
-extern "C" REX_FUNC(__imp__sub_8285EA90);
-extern "C" REX_FUNC(sub_8285EA90)
+// FSceneRenderer construction in BeginRenderingViewFamily (game thread).
+// Match the actual renderer, including additional views and synchronous draws.
+extern "C" REX_FUNC(__imp__sub_82851290);
+extern "C" REX_FUNC(sub_82851290)
 {
-  Draw d{0, -1.0f};
-  if (REXCVAR_GET(ao2_interp_objects) && ao2::decouple::Active())
+  const uint32_t caller = uint32_t(ctx.lr);
+  __imp__sub_82851290(ctx, base);
+  const uint32_t renderer = ctx.r3.u32;
+  if (!renderer || (caller != 0x8285EB68 && caller != 0x8285EC48))
   {
-    d.step = ao2::decouple::WorldStep();
+    return;
+  }
+  Draw d{ao2::decouple::WorldStep(), -1.0f};
+  if (REXCVAR_GET(ao2_interp_objects) && ao2::decouple::Active() && !ao2::decouple::DrawingPausedWorld())
+  {
     d.alpha = float(ao2::decouple::Alpha());
   }
-  {
-    std::lock_guard lock(g_queue_mutex);
-    g_queue.push_back(d);
-  }
-  __imp__sub_8285EA90(ctx, base);
+  std::lock_guard lock(g_draw_mutex);
+  g_pending_draws.insert_or_assign(renderer, d);
 }
 
 // UpdateTransform (rendering thread, r3 = command +16, scene info at +0):
@@ -715,6 +721,15 @@ extern "C" REX_FUNC(sub_82ABC4C8)
   auto [it, added] = g_skins.try_emplace(mesh);
   Skin &s = it->second;
   bool same_layout = !added && s.count == count;
+  if (same_layout && GuestIs(base, bones, s.cur_raw.size(), s.cur_raw.data()))
+  {
+    // The renderer can get another copy of the same pose on a step where
+    // animation did not tick. Rebind its storage but keep the last two
+    // distinct poses so the transition spans the animation update interval.
+    s.data = data;
+    s.bones = bones;
+    return;
+  }
   if (same_layout && s.step == step)
   {
     s.data = data;
@@ -776,7 +791,7 @@ extern "C" REX_FUNC(sub_82ABC4C8)
 extern "C" REX_FUNC(__imp__sub_8285E8D8);
 extern "C" REX_FUNC(sub_8285E8D8)
 {
-  BeforeScene(ctx, base);
+  BeforeScene(ctx, base, ctx.r3.u32);
   __imp__sub_8285E8D8(ctx, base);
   PutBack(ctx, base);
   Report();
@@ -786,7 +801,7 @@ extern "C" REX_FUNC(sub_8285E8D8)
 extern "C" REX_FUNC(__imp__sub_8285E878);
 extern "C" REX_FUNC(sub_8285E878)
 {
-  BeforeScene(ctx, base);
+  BeforeScene(ctx, base, ctx.r3.u32 ? LoadU32(base, ctx.r3.u32 + 4) : 0);
   __imp__sub_8285E878(ctx, base);
   PutBack(ctx, base);
   Report();

@@ -17,6 +17,7 @@
 //    HandSlap, CancelGrenade;
 //  - Kb_Roll (SpaceBar): Roll, Dodge, Vault, SlideIntoCover;
 //  - Kb_Sprint (LeftShift): SlideDown (a ladder; B on the pad);
+//  - Kb_FeignDeath (NumPadNine): both feign-death intentions, without LB/RB;
 //  - Kb_Thrust (NumPadEight) and Kb_Reverse (NumPadSeven): a vehicle's
 //    Vehicle_Thrust / Vehicle_ReverseTrust (RT / LT on the pad: the mouse
 //    buttons on the keyboard), so W and S drive. They have no pad button of
@@ -63,9 +64,9 @@
 // held (Q: the wheel is open) and outside the game (menus) they are the D-pad.
 //
 // Online co-op is a lockstep simulation of the exchanged pad input (coop.h):
-// a key event only this machine sees could desync it, so there the keys press
-// their pad buttons, as they do while the names are not there (the
-// configuration was not mounted, the engine has not loaded it yet). A weapon
+// most split bindings use their pad buttons online. Feign death sends its
+// NumPadNine key events through the gameplay viewport's frame recorder.
+// Each peer replays them using its mounted input configuration. A weapon
 // asked for online travels in the lockstep frame record: a key event of
 // NumPadOne / Two / Three (one per weapon class) goes into the gameplay
 // viewport's InputKey, which records it like the pad's buttons; the record's
@@ -116,6 +117,7 @@ REXCVAR_DEFINE_STRING(ao2_key_action, "E", "Input",
                       "Keyboard: the action (A's use, pick up, open...); comma-separated keys, none = nothing");
 REXCVAR_DEFINE_STRING(ao2_key_roll, "Space", "Input", "Keyboard: roll / take cover / vault (A)");
 REXCVAR_DEFINE_STRING(ao2_key_sprint, "Shift", "Input", "Keyboard: sprint (A held), slide down a ladder (B)");
+REXCVAR_DEFINE_STRING(ao2_key_feign_death, "H", "Input", "Keyboard: feign death (LB + RB on the pad)");
 REXCVAR_DEFINE_STRING(ao2_key_thrust, "W", "Input", "Keyboard: a vehicle's throttle (RT)");
 REXCVAR_DEFINE_STRING(ao2_key_reverse, "S", "Input", "Keyboard: a vehicle's brake / reverse (LT)");
 REXCVAR_DEFINE_STRING(ao2_key_weapon1, "1", "Input",
@@ -173,6 +175,7 @@ namespace
     kSprint,
     kThrust,
     kReverse,
+    kFeignDeath,
     kWeapon1,
     kWeapon2,
     kWeapon3,
@@ -185,6 +188,7 @@ namespace
       {"Kb_Sprint", "LeftShift", kPadA, false, true},
       {"Kb_Thrust", "NumPadEight", 0},
       {"Kb_Reverse", "NumPadSeven", 0},
+      {"Kb_FeignDeath", "NumPadNine", 0},
       {nullptr, nullptr, kPadUp, true},
       {nullptr, nullptr, kPadLeft, true},
       {nullptr, nullptr, kPadRight, true},
@@ -231,6 +235,8 @@ namespace
       return REXCVAR_GET(ao2_key_thrust);
     case kReverse:
       return REXCVAR_GET(ao2_key_reverse);
+    case kFeignDeath:
+      return REXCVAR_GET(ao2_key_feign_death);
     case kWeapon1:
       return REXCVAR_GET(ao2_key_weapon1);
     case kWeapon2:
@@ -485,6 +491,11 @@ namespace
     if (name == "Vehicle_ReverseTrust")
     {
       return g_actions[kReverse].input;
+    }
+    // Both intents are needed, without invoking the shoulder buttons themselves.
+    if (name == "FeighDeath_B1" || name == "FeighDeath_B2")
+    {
+      return g_actions[kFeignDeath].input;
     }
     // Dash: the sprint key holds A.
     if (inputs.find("\"A_Cross\"") == std::string::npos || name == "A_Cross" || name == "Dash")
@@ -766,6 +777,14 @@ namespace
     return 0;
   }
 
+  bool IsGameplayViewport(const uint8_t *base, uint32_t viewport)
+  {
+    using ao2::guest::LoadU32;
+    uint32_t client = LoadU32(base, viewport + 52);
+    uint32_t vtable = client ? LoadU32(base, client) : 0;
+    return vtable && LoadU32(base, vtable + 24) == kGameplayInputAxis;
+  }
+
   // A weapon asked for by its key: the controller's desired weapon class;
   // online its key event into the lockstep record (the replay asks for it).
   void SwitchWeapon(PPCContext &ctx, uint8_t *base, uint32_t viewport)
@@ -774,10 +793,8 @@ namespace
     uint32_t user = ao2::mouse::KeyboardUser();
     if (weapon >= 0 && ao2::coop::InNetworkGame(base))
     {
-      uint32_t client = ao2::guest::LoadU32(base, viewport + 52);
-      uint32_t vtable = client ? ao2::guest::LoadU32(base, client) : 0;
       uint32_t name = g_weapon_key_name[weapon].load();
-      if (user < 4 && name != UINT32_MAX && vtable && ao2::guest::LoadU32(base, vtable + 24) == kGameplayInputAxis)
+      if (user < 4 && name != UINT32_MAX && IsGameplayViewport(base, viewport))
       {
         InputKey(ctx, base, viewport, user, name, kPressed);
         InputKey(ctx, base, viewport, user, name, kReleased);
@@ -799,13 +816,15 @@ namespace
   void Poll(PPCContext &ctx, uint8_t *base, uint32_t viewport)
   {
     SwitchWeapon(ctx, base, viewport);
-    bool split = OwnKeys(base);
-    if (split || ao2::coop::InNetworkGame(base))
+    bool online = ao2::coop::InNetworkGame(base);
+    bool split = REXCVAR_GET(ao2_split_a) && g_mounted.load();
+    if (split || online)
     {
       LookUpNames(base);
     }
     uint32_t user = ao2::mouse::KeyboardUser();
     bool keys = split && user < 4 && Focused();
+    bool online_gameplay = online && IsGameplayViewport(base, viewport);
     double initial, repeat;
     RepeatDelays(base, viewport, initial, repeat);
     auto now = clock::now();
@@ -813,7 +832,15 @@ namespace
     {
       Action &a = g_actions[i];
       uint32_t name = a.name.load();
-      bool held = keys && !a.weapon && name != UINT32_MAX && Held(i);
+      if (i == kFeignDeath && online && !online_gameplay)
+      {
+        if (keys)
+        {
+          Held(i); // Block a key held in a menu until it is released.
+        }
+        continue;
+      }
+      bool held = keys && (!online || i == kFeignDeath) && !a.weapon && name != UINT32_MAX && Held(i);
       if (held && a.down)
       {
         if (now >= a.next_repeat)
@@ -928,6 +955,11 @@ namespace ao2::actionkeys
   bool UseKeyHeld()
   {
     return Focused() && KeysHeld(kUse) && !ao2::shooterkeys::MenuLayer();
+  }
+
+  bool FeignDeathAvailable()
+  {
+    return REXCVAR_GET(ao2_split_a) && g_mounted.load() && g_actions[kFeignDeath].name.load() != UINT32_MAX;
   }
 
   // The record's key events: +72, 12 bytes each (key table index, event,

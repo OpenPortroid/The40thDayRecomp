@@ -12,13 +12,13 @@
 # Army of Two: The 40th Day Recompilation
 
 > [!WARNING]
-> **Work in progress.** The port is still being developed. Expect bugs and occasional crashes.
+> **Work in progress.** The port is still in alpha. Expect bugs and occasional crashes.
 
 An unofficial Windows port of *Army of Two: The 40th Day* for Xbox 360. ReXGlue converts the game's PowerPC code to C++ for an x64 build, and the port renders through Direct3D 12.
 
-The port currently fully supports the campaign in solo, local split-screen, and online co-op, though with some graphical issues. You need your own copy of the Xbox 360 game and Title Update 3.
+The alpha supports the campaign solo, in local split-screen and in online co-op. You need your own copy of the Xbox 360 game and Title Update 3.
 
-[Download](https://github.com/OpenPortroid/The40thDayRecomp/releases/latest) · [Discord](https://discord.gg/jp9QhKPz3Z) · [Report a bug](https://github.com/OpenPortroid/The40thDayRecomp/issues)
+[Download](https://github.com/OpenPortroid/The40thDayRecomp/releases) · [Discord](https://discord.gg/jp9QhKPz3Z) · [Report a bug](https://github.com/OpenPortroid/The40thDayRecomp/issues)
 
 ## Requirements
 
@@ -36,8 +36,8 @@ Saves and achievements are stored in `Documents\ao40recomp`. You can install an 
 
 ## Features
 
-- **Unlocked FPS.** This port uses a native D3D12 renderer instead of Xenia GPU emulation, providing a major performance boost. 
-- **Keyboard and mouse.** Full keyboard and mouse support, including separate button prompts for keyboard/mouse and gamepads. 
+- **Unlocked FPS.** This port uses a native D3D12 renderer instead of Xenia GPU emulation, providing a major performance boost.
+- **Keyboard and mouse.** Full keyboard and mouse support, including separate button prompts for keyboard/mouse and gamepads.
 - **Co-op support.** The game can be played in split-screen or online co-op via our custom servers or LAN. Steam matchmaking will be available later.
 - **Mask creator.** Create your own masks to use in-game. Online is fully supported, so you will see other players' custom masks. Note that this feature is currently in beta and has limited functionality.
 - **In-game tools.** **F1** opens the port menu with graphics, sound, controls, debug and achievements. **F2** cycles the frame rate overlay.
@@ -94,10 +94,10 @@ For debug symbols, run `& .\build.cmd pdb`. To generate the experimental Versus 
 
 ## Known issues
 
-- Minor graphical artifacts may occur at random moments. 
-- Upon first launch, the game requires some time to compile shaders. 
-- Some menu and HUD elements display incorrectly in a 21:9 aspect ratio. 
-- Incorrect keyboard prompts are displayed during loading screens. 
+- Minor graphical artifacts may occur at random moments.
+- Upon first launch, the game requires some time to compile shaders.
+- Some menu and HUD elements display incorrectly in a 21:9 aspect ratio.
+- Incorrect keyboard prompts are displayed during loading screens.
 - Graphical artifacts may appear on the co-op partner's screen at certain points in the game.
 - Mouse controls do not work properly in the shop menu. Please use keyboard controls as a temporary workaround.
 ## Reporting bugs

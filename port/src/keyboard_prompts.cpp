@@ -66,7 +66,9 @@
 #include <rex/hash.h>
 #include <rex/logging.h>
 
+#include "action_keys.h"
 #include "gpu/native/texture_loader.h"
+#include "guest_call.h"
 #include "menu_mouse.h"
 #include "mouse_aim.h"
 #include "split_join.h"
@@ -1567,7 +1569,36 @@ namespace ao2::prompts
       }();
       return fn ? fn() : 0;
     }
+
+    bool FeignDeathUsesKeyboard(const uint8_t *base, uint32_t hud_item)
+    {
+      if (!REXCVAR_GET(ao2_keyboard_prompts) || !ao2::actionkeys::FeignDeathAvailable())
+        return false;
+      if (!ao2::split::Playing())
+        return LastInput() != 2;
+
+      using ao2::guest::LoadU32;
+      uint32_t keyboard = ao2::mouse::KeyboardUser();
+      uint32_t controller = LoadU32(base, hud_item + 128);
+      uint32_t engine = LoadU32(base, ao2::guest::kEngine);
+      uint32_t players = engine ? LoadU32(base, engine + 820) : 0;
+      int32_t count = players ? int32_t(LoadU32(base, engine + 824)) : 0;
+      for (int32_t i = 0; keyboard < 4 && controller && i < std::min(count, 4); ++i)
+      {
+        uint32_t player = LoadU32(base, players + i * 4);
+        if (player && LoadU32(base, player + 64) == controller)
+          return LoadU32(base, player + 96) == keyboard;
+      }
+      return false;
+    }
+
+    // The FeignDeath_Start branch in sub_8247F5B0 builds "_+`" (LB + RB)
+    // and then measures and draws it with the HUD's controller glyph font.
+    // Keep the keyboard label and the font overrides scoped to that draw.
+    thread_local uint32_t g_feign_label_stack = 0;
   } // namespace
+
+  bool KeyboardInputActive() { return LastInput() != 2; }
 
   void Tick()
   {
@@ -1607,7 +1638,7 @@ namespace ao2::prompts
     // guest's own in the other part (SplitRegions).
     float k[4], p[4];
     bool split = SplitRegions(k, p);
-    bool keys = split || LastInput() != 2;
+    bool keys = split || KeyboardInputActive();
     // Split-screen, a menu on the whole screen (pause, the shop): the button
     // pictures of the player who opened it - who pressed last when it came
     // up - until it goes.
@@ -1826,3 +1857,43 @@ namespace ao2::prompts
     return true;
   }
 } // namespace ao2::prompts
+
+extern "C" REX_FUNC(__imp__sub_82401558);
+extern "C" REX_FUNC(sub_82401558)
+{
+  using namespace ao2::prompts;
+  if (ctx.lr == 0x8247FB4C)
+  {
+    g_feign_label_stack = 0;
+    if (FeignDeathUsesKeyboard(base, ctx.r25.u32))
+    {
+      std::string key = FirstToken("ao2_key_feign_death");
+      if (!key.empty() && key.size() <= 64 &&
+          std::all_of(key.begin(), key.end(), [](unsigned char ch) { return ch >= 32 && ch <= 126; }))
+      {
+        for (char &ch : key)
+          ch = char(std::toupper(static_cast<unsigned char>(ch)));
+        std::string label = "[" + key + "]";
+        uint32_t chars = ao2::guest::ScratchStack(ctx) + 256;
+        std::memcpy(base + chars, label.c_str(), label.size() + 1);
+        ctx.r4.u64 = chars;
+        g_feign_label_stack = ctx.r1.u32;
+      }
+    }
+  }
+  __imp__sub_82401558(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__sub_8291A5C0);
+extern "C" REX_FUNC(sub_8291A5C0)
+{
+  using ao2::prompts::g_feign_label_stack;
+  if (g_feign_label_stack && g_feign_label_stack == ctx.r1.u32 &&
+      (ctx.lr == 0x8247FCB4 || ctx.lr == 0x8247FD64))
+  {
+    ctx.r3.u64 = 4; // The same text font used for the prompt's description.
+    if (ctx.lr == 0x8247FD64)
+      g_feign_label_stack = 0;
+  }
+  __imp__sub_8291A5C0(ctx, base);
+}

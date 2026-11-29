@@ -41,8 +41,8 @@ namespace ao2::mouse
 
   // Local camera prediction: the mouse turn of `controller` (rotation units)
   // the simulation has not applied yet, for the view drawn at `step`
-  // (decouple WorldStep), `alpha` past it when `interpolated`. False when
+  // (decouple WorldStep), with `view_fraction` of its turn drawn. False when
   // there is none or the view is not this player's to turn. Game thread.
-  bool PredictedTurn(const uint8_t *base, uint32_t controller, uint32_t step, double alpha, bool interpolated,
+  bool PredictedTurn(const uint8_t *base, uint32_t controller, uint32_t step, float view_fraction,
                      float &pitch, float &yaw);
 } // namespace ao2::mouse

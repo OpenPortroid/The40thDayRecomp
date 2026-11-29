@@ -65,6 +65,8 @@ REXCVAR_DEFINE_BOOL(ao2_predict_camera_orbit, true, "Input",
                     "turn (as the third-person camera orbits it)");
 REXCVAR_DEFINE_INT32(ao2_interp_debug, 0, "Debug",
                      "Log this many interpolated views (step, alpha, yaw in and out) to interp.log");
+REXCVAR_DEFINE_INT32(ao2_scope_trace_frames, 2400, "Debug",
+                     "Log up to this many online scope frames to scope_view.log and scope_present.log (0 = off)");
 
 REXCVAR_DEFINE_DOUBLE(ao2_fov, 70.0, "Gameplay",
                       "Field of view of the on-foot camera in degrees (horizontal; 70 = the game's). Aiming and "
@@ -406,6 +408,43 @@ namespace
   constexpr double kGameFov = 70.0;
   constexpr uint32_t kCinematicFlags = 544, kCinematicMode = 0x80;
   std::atomic<float> g_scene_fov{70.0f};
+  std::atomic<bool> g_scope_trace_active{false};
+
+  struct ScopeSample
+  {
+    float location[3];
+    float rotation[3];
+  };
+
+  ScopeSample ReadScopeSample(const uint8_t *base, uint32_t location, uint32_t rotation)
+  {
+    return {{LoadF32(base, location), LoadF32(base, location + 4), LoadF32(base, location + 8)},
+            {LoadF32(base, rotation), LoadF32(base, rotation + 4), LoadF32(base, rotation + 8)}};
+  }
+
+  void TraceScope(const uint8_t *base, uint32_t step, double alpha, float fraction, double fov,
+                  const ScopeSample &raw, const ScopeSample &drawn, uint32_t view_width, uint32_t view_height,
+                  FILE *log)
+  {
+    LARGE_INTEGER ticks, frequency;
+    QueryPerformanceCounter(&ticks);
+    QueryPerformanceFrequency(&frequency);
+    std::fprintf(log,
+                 "%.3f step=%u sync=%u extra=%d alpha=%.3f mix=%.3f fov=%.4f rect=%ux%u unconstrained=%d "
+                 "raw_pos=%.4f,%.4f,%.4f raw_rot=%.3f,%.3f,%.3f "
+                 "draw_pos=%.4f,%.4f,%.4f draw_rot=%.3f,%.3f,%.3f\n",
+                 1000.0 * double(ticks.QuadPart) / double(frequency.QuadPart), step, ao2::coop::SyncFrame(base),
+                 int(ao2::decouple::InExtraDraw()), alpha, fraction, fov, view_width, view_height,
+                 int(t_unconstrained_scope),
+                 raw.location[0], raw.location[1], raw.location[2], raw.rotation[0], raw.rotation[1], raw.rotation[2],
+                 drawn.location[0], drawn.location[1], drawn.location[2], drawn.rotation[0], drawn.rotation[1],
+                 drawn.rotation[2]);
+    static uint32_t samples = 0;
+    if (++samples % 30 == 0)
+    {
+      std::fflush(log);
+    }
+  }
 
   bool UsingWeaponScope(PPCContext &ctx, uint8_t *base, uint32_t controller)
   {
@@ -451,6 +490,10 @@ namespace ao2::camera
     return g_scene_fov.load(std::memory_order_relaxed);
   }
 
+  bool ScopeTraceActive()
+  {
+    return g_scope_trace_active.load(std::memory_order_relaxed);
+  }
 } // namespace ao2::camera
 
 void AO2ScopeProjectionHook(PPCRegister &constrained)
@@ -544,6 +587,18 @@ extern "C" REX_FUNC(sub_82902FC0)
     const double aspect_scale = (9.0 * width) / (16.0 * height);
     ctx.f1.f64 = std::atan(std::tan(ctx.f1.f64 * kRadiansPerHalfDegree) * aspect_scale) / kRadiansPerHalfDegree;
   }
+  FILE *scope_log = nullptr;
+  if (main_view)
+  {
+    static int samples = 0;
+    if (!paused && online_scope && samples < REXCVAR_GET(ao2_scope_trace_frames))
+    {
+      static FILE *log = ao2::OpenLogFile("scope_view.log");
+      scope_log = log;
+      ++samples;
+    }
+    g_scope_trace_active.store(scope_log != nullptr, std::memory_order_relaxed);
+  }
   if (paused)
   {
     // Start a new interpolation history when the normal camera takes over.
@@ -563,6 +618,11 @@ extern "C" REX_FUNC(sub_82902FC0)
     return;
   }
   uint32_t location = t_view_location, rotation = stack + kViewRotation;
+  ScopeSample raw_scope{};
+  if (scope_log)
+  {
+    raw_scope = ReadScopeSample(base, location, rotation);
+  }
   float yaw_in = LoadF32(base, rotation + 4);
   double fov = ctx.f1.f64;
   float fraction = 1.0f;
@@ -572,8 +632,7 @@ extern "C" REX_FUNC(sub_82902FC0)
   uint32_t step = ao2::decouple::WorldStep();
   double alpha = ao2::decouple::Alpha();
   float predict_pitch = 0.0f, predict_yaw = 0.0f, orbit = -1.0f;
-  if (!scoped && interpolate &&
-      ao2::mouse::PredictedTurn(base, controller, step, alpha, interpolated, predict_pitch, predict_yaw))
+  if (!scoped && ao2::mouse::PredictedTurn(base, controller, step, fraction, predict_pitch, predict_yaw))
   {
     orbit = Predict(base, controller, location, rotation, interpolated ? fraction : -1.0f, predict_pitch,
                     predict_yaw, fov);
@@ -586,6 +645,11 @@ extern "C" REX_FUNC(sub_82902FC0)
   if (scoped)
   {
     g_scene_fov.store(float(fov), std::memory_order_relaxed);
+    if (scope_log)
+    {
+      TraceScope(base, step, alpha, fraction, fov, raw_scope, ReadScopeSample(base, location, rotation),
+                 LoadU32(base, stack + kViewWidth), LoadU32(base, stack + kViewHeight), scope_log);
+    }
   }
   else
   {

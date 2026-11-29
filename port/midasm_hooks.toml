@@ -52,3 +52,19 @@ registers = ["f1"]
 address = 0x82BC979C
 name = "AO2ScopeProjectionHook"
 registers = ["r27"]
+
+# Primitive attachment (sub_8281FFE0). A component can reach this path
+# without a scene during level travel. Skip both scene-dependent blocks.
+[[midasm_hook]]
+address = 0x828200A8
+name = "AO2MissingAttachmentScene"
+registers = ["r3"]
+after_instruction = true
+jump_address_on_true = 0x82820108
+
+[[midasm_hook]]
+address = 0x82820114
+name = "AO2MissingAttachmentScene"
+registers = ["r11"]
+after_instruction = true
+jump_address_on_true = 0x8282016C

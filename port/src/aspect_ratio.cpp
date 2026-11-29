@@ -189,7 +189,16 @@ namespace
   // Flags), vtable +80 SetViewport(const GViewport &) (sub_8320ED58: copies
   // it and lays the stage out again, Stage.onResize).
   constexpr uint32_t kMovieViewport = 0x38;
+  constexpr uint32_t kMovieScaleMode = 0x80;
+  constexpr uint32_t kMovieNoScale = 0;
   constexpr uint32_t kSetViewportSlot = 80;
+  constexpr char kAmmoMovie[] = "AO3InGameScreens.H02_Ammo";
+
+  // The NoScale HUD's projected size is inversely proportional to GViewport.Scale.
+  uint32_t AmmoViewportScale(uint32_t height)
+  {
+    return std::bit_cast<uint32_t>(float(kOriginalHeight) / height);
+  }
   std::vector<uint64_t> g_old_sizes; // game thread: width << 32 | height
   uint32_t g_next_movie_look = 0;
 
@@ -199,11 +208,20 @@ namespace
     return std::min<uint64_t>(width, (uint64_t(height) * 16 + 4) / 9);
   }
 
+  uint32_t AmmoViewportHeight(uint32_t height)
+  {
+    // Move the bottom-aligned counter to the height of the command wheel.
+    return height - (height * 78 + 500) / 1000;
+  }
+
   bool IsOversizedConsoleMovie(uint32_t width, uint32_t height, uint32_t left, uint32_t top,
                                uint32_t movie_width, uint32_t movie_height)
   {
-    return width > 0 && width < kOriginalWidth && height == kOriginalHeight && left == 0 && top == 0 &&
-           movie_width == kOriginalWidth && movie_height == kOriginalHeight;
+    return width > 0 && width <= kOriginalWidth && height > 0 && height <= kOriginalHeight &&
+           left == 0 && top == 0 &&
+           (movie_width == width || movie_width == kOriginalWidth) &&
+           (movie_height == height || movie_height == kOriginalHeight) &&
+           (movie_width > width || movie_height > height);
   }
 
   void FitMovies(PPCContext &ctx, uint8_t *base, bool now)
@@ -216,32 +234,43 @@ namespace
     uint32_t width = g_width, height = g_height;
     uint32_t top = ao2::guest::ScratchStack(ctx);
     uint32_t desc = top + 256;
-    for (uint32_t view : ao2::menumouse::MovieViews(base))
+    for (const auto &movie : ao2::menumouse::MovieViews(base))
     {
+      const uint32_t view = movie.address;
       uint32_t vp = view + kMovieViewport;
       uint32_t w = LoadU32(base, vp + 0), h = LoadU32(base, vp + 4);
       const uint32_t left = LoadU32(base, vp + 8), movie_w = LoadU32(base, vp + 16);
       const uint32_t movie_top = LoadU32(base, vp + 12), movie_h = LoadU32(base, vp + 20);
-      const uint32_t target_w = StageWidth(width, height), target_left = (width - target_w) / 2;
+      // The lens mask and crosshair use the same rectangle as the scene.
+      const bool scene_overlay = movie.name == "AO3InGameScreens.H10_SnipingScope" ||
+                                 movie.name == "AO3InGameScreens.H06_Crosshair";
+      const uint32_t target_w = scene_overlay ? width : StageWidth(width, height);
+      const uint32_t target_left = (width - target_w) / 2;
+      const bool ammo = movie.name == kAmmoMovie && LoadU32(base, view + kMovieScaleMode) == kMovieNoScale;
+      const uint32_t target_h = ammo && target_w < width ? AmmoViewportHeight(height) : height;
       const bool current = w == width && h == height;
-      if (current && left == target_left && movie_w == target_w && movie_top == 0 && movie_h == height)
+      if (current && left == target_left && movie_w == target_w && movie_top == 0 && movie_h == target_h)
         continue;
       const uint64_t size = uint64_t(w) << 32 | h;
       if (!current && size != (uint64_t(kOriginalWidth) << 32 | kOriginalHeight) &&
           std::find(g_old_sizes.begin(), g_old_sizes.end(), size) == g_old_sizes.end())
         continue;
-      // H06_Crosshair can keep the console rectangle in a narrower buffer.
+      // The HUD may submit console extents even after the buffer shrinks.
       const bool full_screen = movie_top == 0 && movie_h == h &&
                                ((left == 0 && movie_w == w) ||
                                 (movie_w == StageWidth(w, h) && left == (w - movie_w) / 2));
-      if (!full_screen && !IsOversizedConsoleMovie(w, h, left, movie_top, movie_w, movie_h))
+      const bool fitted_ammo = ammo && movie_top == 0 && movie_w < w && movie_w == StageWidth(w, h) &&
+                               left == (w - movie_w) / 2 && movie_h == AmmoViewportHeight(h);
+      if (!full_screen && !fitted_ammo && !IsOversizedConsoleMovie(w, h, left, movie_top, movie_w, movie_h))
         continue;
       std::memcpy(base + desc, base + vp, 52);
       StoreU32(base, desc + 0, width);
       StoreU32(base, desc + 4, height);
       StoreU32(base, desc + 8, target_left);
       StoreU32(base, desc + 16, target_w);
-      StoreU32(base, desc + 20, height);
+      StoreU32(base, desc + 20, target_h);
+      if (ammo)
+        StoreU32(base, desc + 40, AmmoViewportScale(height));
       uint32_t set = LoadU32(base, LoadU32(base, view) + kSetViewportSlot);
       ao2::guest::Call(ctx, base, set, top, view, desc);
       REXLOG_INFO("aspect ratio: movie {:08X} viewport {}x{} -> {}x{}", view, w, h, width, height);
@@ -443,11 +472,17 @@ extern "C" REX_FUNC(sub_8247F5B0) // partner interaction prompt
 extern "C" REX_FUNC(__imp__sub_8320ED58);
 extern "C" REX_FUNC(sub_8320ED58)
 {
+  if (ctx.lr != 0x82E38C1C)
+  {
+    __imp__sub_8320ED58(ctx, base);
+    return;
+  }
   const uint32_t desc = ctx.r4.u32;
   const uint32_t w = LoadU32(base, desc), h = LoadU32(base, desc + 4);
   const uint32_t left = LoadU32(base, desc + 8), top = LoadU32(base, desc + 12);
   const uint32_t rw = LoadU32(base, desc + 16), rh = LoadU32(base, desc + 20);
-  const uint32_t stage = StageWidth(w, h);
+  const uint32_t width = g_width, height = g_height;
+  const uint32_t stage = StageWidth(width, height);
   // Fitted full-screen stages have top=0. Ignore split-screen and any
   // independently positioned movie: both safe margins must be symmetric.
   auto centered = [](uint32_t start, uint32_t size, uint32_t extent)
@@ -456,22 +491,49 @@ extern "C" REX_FUNC(sub_8320ED58)
   };
   const uint32_t source_w = centered(left, rw, w) ? w : kOriginalWidth;
   const uint32_t source_h = centered(top, rh, h) ? h : kOriginalHeight;
-  const bool title_safe = left && top && (stage != source_w || h != source_h) &&
+  const bool title_safe = left && top && (stage != source_w || height != source_h || w != width || h != height) &&
                           centered(left, rw, source_w) && centered(top, rh, source_h);
-  const bool full_screen = IsOversizedConsoleMovie(w, h, left, top, rw, rh);
-  if (ctx.lr == 0x82E38C1C && w == g_width && h == g_height && (title_safe || full_screen))
+  const bool local_buffer = w == width && h == height;
+  const bool console_buffer = w == kOriginalWidth && h == kOriginalHeight;
+  const bool full_screen = local_buffer && IsOversizedConsoleMovie(w, h, left, top, rw, rh);
+  // FGFxMovie's viewport setter keeps the owning GFxMovie in r31 at this call.
+  // Fit the ammo movie into the centered stage so it stays in view.
+  const bool ammo = stage < width && (local_buffer || console_buffer) &&
+                    rw >= w * 3 / 4 && rh >= h * 3 / 4 &&
+                    ao2::menumouse::MovieNamed(base, ctx.r31.u32, kAmmoMovie);
+  if (ammo || (title_safe && (local_buffer || console_buffer)) || full_screen)
   {
     const uint32_t copy = ctx.r1.u32 - 64;
     std::memcpy(base + copy, base + desc, 52);
-    const uint32_t fitted = full_screen ? w : uint32_t(std::lround(double(rw) * stage / source_w));
-    StoreU32(base, copy + 8, (w - fitted) / 2);
-    StoreU32(base, copy + 16, fitted);
-    const float scale = std::bit_cast<float>(LoadU32(base, desc + 40));
-    StoreU32(base, copy + 40, std::bit_cast<uint32_t>(scale * w / stage));
-    if (source_h != h)
+    StoreU32(base, copy + 0, width);
+    StoreU32(base, copy + 4, height);
+    if (ammo)
     {
-      StoreU32(base, copy + 12, uint32_t(std::lround(double(top) * h / source_h)));
-      StoreU32(base, copy + 20, uint32_t(std::lround(double(rh) * h / source_h)));
+      StoreU32(base, copy + 8, (width - stage) / 2);
+      StoreU32(base, copy + 12, 0);
+      StoreU32(base, copy + 16, stage);
+      const bool no_scale = LoadU32(base, ctx.r3.u32 + kMovieScaleMode) == kMovieNoScale;
+      StoreU32(base, copy + 20, no_scale ? AmmoViewportHeight(height) : height);
+      if (no_scale)
+        StoreU32(base, copy + 40, AmmoViewportScale(height));
+    }
+    else if (full_screen)
+    {
+      StoreU32(base, copy + 16, w);
+      StoreU32(base, copy + 20, h);
+    }
+    else
+    {
+      const uint32_t fitted = uint32_t(std::lround(double(rw) * stage / source_w));
+      StoreU32(base, copy + 8, (width - fitted) / 2);
+      StoreU32(base, copy + 16, fitted);
+      const float scale = std::bit_cast<float>(LoadU32(base, desc + 40));
+      StoreU32(base, copy + 40, std::bit_cast<uint32_t>(scale * width / stage));
+      if (source_h != height)
+      {
+        StoreU32(base, copy + 12, uint32_t(std::lround(double(top) * height / source_h)));
+        StoreU32(base, copy + 20, uint32_t(std::lround(double(rh) * height / source_h)));
+      }
     }
     ctx.r1.u32 -= 128;
     ctx.r4.u32 = copy;

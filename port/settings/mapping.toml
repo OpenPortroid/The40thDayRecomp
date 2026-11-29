@@ -81,6 +81,7 @@ keybind_y = "Q,MB4"                    # Y: cycle guns (tap) / customize guns (h
 # press A (the lockstep only carries pad input).
 ao2_split_a = true
 ao2_key_action = "E"                   # action: use, open, pick up, high five
+ao2_key_feign_death = "H"              # feign death
 ao2_key_roll = "Space"                 # roll / dodge, take cover, vault
 ao2_key_sprint = "Shift"               # sprint (A held), slide down a ladder (B)
 # Vehicles: throttle and brake / reverse (RT / LT on the pad, so the mouse

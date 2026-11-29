@@ -14,9 +14,9 @@
 // With ao2_decouple the simulation steps at a fixed ao2_sim_hz, by exactly
 // 1 / ao2_sim_hz seconds (frame_time.cpp), and the frames in between (the
 // frame limiter still paces all of them at ao2_fps_target) are render-only:
-// no frame sync tick, no world tick, only the viewport draw of the last
-// simulated state. Nothing is interpolated yet, so a render-only frame shows
-// the same picture again.
+// no frame sync tick, no world tick, only the interpolated viewport draw.
+// Offline, when rendering falls behind the simulation schedule, a step can
+// cover more time so that the world keeps up with the wall clock.
 //
 // Online co-op: both machines must step the same way, so they share one
 // ao2_decouple / ao2_sim_hz - the one of the player hosting the lobby game,
@@ -68,7 +68,7 @@ REXCVAR_DEFINE_BOOL(ao2_decouple_world_time, true, "Gameplay",
 int32_t FpsTarget(); // midasm_hooks.cpp
 
 REXCVAR_DEFINE_BOOL(ao2_decouple, true, "Gameplay",
-                    "The simulation steps at ao2_sim_hz, frames in between only draw (no interpolation yet). "
+                    "The simulation targets ao2_sim_hz, frames in between only draw. "
                     "Online co-op: the setting of the player hosting the game is used by both");
 REXCVAR_DEFINE_INT32(ao2_sim_hz, 60, "Gameplay", "Simulation steps per second with ao2_decouple")
     .range(20, 240);
@@ -103,9 +103,10 @@ namespace
   // A simulation step is due this close to its time (the frame limiter
   // wakes a little late or early).
   constexpr double kDueToleranceMs = 1.5;
-  // Further behind than this many steps: restart the clock (load, hitch)
-  // instead of catching up.
+  // Online, restart the clock after this many overdue steps.
   constexpr double kMaxBehindSteps = 4.0;
+  // Offline, bound a single step after a load or hitch, as in frame_time.cpp.
+  constexpr double kMaxOfflineStepMs = 100.0;
 
   double NowMs()
   {
@@ -156,10 +157,12 @@ namespace
   Settings g_settings;        // in effect
   bool g_render_only = false; // this frame: GEngine->Tick only draws
   double g_next_sim_ms = 0;   // when the next simulation step is due; 0 = off
+  double g_next_report_ms = 0; // online timing proposals, independent of wait-induced schedule slips
   double g_last_draw_ms = 0;  // start of the last frame
   uint32_t g_sim_steps = 0;   // since decoupling went on
   uint32_t g_world_steps = 0; // world ticks run (GEngine->Tick of a simulation step)
   double g_world_step_ms = 0; // start of the frame of the last world tick
+  double g_step_ms = 0;       // duration of the current simulation step
   bool g_in_extra_draw = false;
   thread_local bool t_drawing_paused_world = false;
   bool g_network = false; // in a network game last frame
@@ -178,6 +181,7 @@ namespace
     Settings own;
     own.decouple = REXCVAR_GET(ao2_decouple) && REXCVAR_GET(ao2_fps_unlock);
     own.sim_hz = std::clamp(REXCVAR_GET(ao2_sim_hz), 20, 240);
+    own.adaptive_step = own.decouple;
     Settings next = own;
     bool network = ao2::coop::InNetworkGame(base);
     if (network)
@@ -186,7 +190,11 @@ namespace
       const char *why = "";
       if (ao2::invite::HostingGame())
       {
-        if (own.decouple && !ao2::invite::PartnerHasInEffect(own))
+        if (pending.adaptive_step && !ao2::invite::PartnerHasInEffect(pending))
+        {
+          pending.adaptive_step = false;
+        }
+        if (pending.decouple && !ao2::invite::PartnerHasInEffect(pending))
         {
           pending.decouple = false;
           why = "the partner has not taken it yet";
@@ -223,6 +231,7 @@ namespace
       {
         Log("level start (lockstep frame %u after %u)", frame, g_last_sync_frame);
         next = g_pending;
+        g_next_report_ms = 0;
       }
       g_last_sync_frame = frame;
     }
@@ -348,8 +357,9 @@ namespace ao2::decouple
   // staying where it was, in the next step again by as much. A step that
   // waited puts the next one a period (plus a little slack for jitter) after
   // the wait ended: the schedules settle one lead apart.
-  void AfterSyncTick(uint8_t *base, double tick_ms)
+  void AfterSyncTick(uint8_t *base, double tick_ms, double sim_dt)
   {
+    g_step_ms = sim_dt * 1000.0;
     constexpr double kWaitedMs = 1.0;
     constexpr double kSlackMs = 1.0;
     if (!REXCVAR_GET(ao2_coop_step_slip) || !g_settings.decouple || g_next_sim_ms == 0 || tick_ms < kWaitedMs ||
@@ -411,21 +421,29 @@ namespace ao2::decouple
 
   double Alpha()
   {
-    double period = 1000.0 / g_settings.sim_hz;
-    return std::clamp((g_last_draw_ms - g_world_step_ms) / period, 0.0, 1.0);
+    return g_step_ms > 0.0 ? std::clamp((g_last_draw_ms - g_world_step_ms) / g_step_ms, 0.0, 1.0) : 0.0;
   }
 
-  bool BeginFrame(PPCContext &ctx, uint8_t *base, double *sim_dt)
+  bool BeginFrame(PPCContext &ctx, uint8_t *base, double *sim_dt, double *extra_ms)
   {
     (void)ctx;
     *sim_dt = 0;
+    *extra_ms = -1;
     g_render_only = false;
+    Settings previous = g_settings;
+    bool was_network = g_network;
     Settings settings = Update(base);
     if (!settings.decouple)
     {
       g_next_sim_ms = 0;
+      g_next_report_ms = 0;
       g_sim_steps = 0;
+      g_step_ms = 0;
       return false;
+    }
+    if (!g_network && (was_network || previous.sim_hz != settings.sim_hz))
+    {
+      g_next_sim_ms = 0;
     }
     double now = NowMs();
     g_last_draw_ms = now;
@@ -440,13 +458,36 @@ namespace ao2::decouple
         uint32_t tick = engine ? VirtualFn(base, engine, 304) : 0;
         Log("decoupling on: sim %d Hz, GEngine->Tick = %08X (expected %08X)", settings.sim_hz, tick, kEngineTick);
       }
-      if (g_next_sim_ms == 0 || now - g_next_sim_ms > kMaxBehindSteps * period)
+      if (g_next_sim_ms == 0 || (g_network && now - g_next_sim_ms > kMaxBehindSteps * period))
       {
         g_next_sim_ms = now;
       }
-      g_next_sim_ms += period;
+      double step = period;
+      if (!g_network)
+      {
+        // Allow a period of deadline jitter without changing the step.
+        // When the loop falls further behind, advance the world and the
+        // deadline by the extra time. Discard excess time after a long hitch.
+        double overdue = std::max(0.0, now - g_next_sim_ms - period);
+        step += overdue;
+      }
+      else if (settings.adaptive_step)
+      {
+        // The lockstep bounds how far one player can get ahead. Over time
+        // both clocks see the same step rate, including waits for input.
+        // Keep the proposal clock separate from the pacing clock's slips.
+        if (g_next_report_ms == 0)
+        {
+          g_next_report_ms = now;
+        }
+        const double overdue = std::max(0.0, now - g_next_report_ms - period);
+        g_next_report_ms += period + overdue;
+        *extra_ms = std::min(overdue, kMaxOfflineStepMs - period);
+      }
+      g_next_sim_ms += step;
+      g_step_ms = std::min(step, kMaxOfflineStepMs);
       g_sim_steps++;
-      *sim_dt = 1.0 / settings.sim_hz;
+      *sim_dt = step == period ? 1.0 / settings.sim_hz : g_step_ms / 1000.0;
       g_stats.Frame(now, true);
       return false;
     }
@@ -553,7 +594,7 @@ extern "C" REX_FUNC(sub_82996190)
   uint32_t time = LoadU32(base, info + kWorldInfoTimeSeconds);
   uint32_t real_time = LoadU32(base, info + kWorldInfoRealTimeSeconds);
   uint32_t delta = LoadU32(base, info + kWorldInfoDeltaSeconds);
-  float step = float(1.0 / g_settings.sim_hz);
+  float step = float(g_step_ms / 1000.0);
   float behind = float(1.0 - ao2::decouple::Alpha()) * step;
   float shown = std::bit_cast<float>(time) - behind;
   static float last_shown = 0.0f;

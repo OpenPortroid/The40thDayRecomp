@@ -54,6 +54,7 @@ namespace AO40Launcher
             new Bind("b", "Melee / back (B)", "V,Backspace"),
             new Bind("left_shoulder", "Partner orders (LB)", "F"),
             new Bind("right_shoulder", "Grenade (RB)", "G,MB5"),
+            new Bind("feign_death", "Feign death", "H", "ao2_key_feign_death"),
             new Bind("rstick_press", "Switch camera shoulder (R3)", "MMB"),
             new Bind("a", "Everything A does / confirm (A)", "Return"),
             new Bind("weapon1", "Primary weapon (with Y: D-pad up)", "1", "ao2_key_weapon1"),

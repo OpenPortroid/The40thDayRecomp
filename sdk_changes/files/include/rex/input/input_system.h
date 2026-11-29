@@ -49,7 +49,9 @@ class InputSystem : public system::IInputSystem {
   X_RESULT GetKeystroke(uint32_t user_index, uint32_t flags, X_INPUT_KEYSTROKE* out_keystroke);
   /// The gamepads with a button or trigger down, one bit per ordinal, whoever
   /// they are assigned to; `back`: those of them with B down.
-  uint32_t PressedPads(uint32_t* back);
+  /// If requested, `start` and `chord` also report physical Start and the
+  /// latched Start + Back combination before remapping.
+  uint32_t PressedPads(uint32_t* back, uint32_t* start = nullptr, uint32_t* chord = nullptr);
 
  private:
   /// Re-enumerates every driver and notifies the assignment when the set
@@ -71,6 +73,9 @@ class InputSystem : public system::IInputSystem {
   // does not renumber pad two.
   std::vector<DeviceInfo> devices_;
   std::vector<InputDriver*> device_owners_;
+  // Pads whose Start + Back are reserved until both buttons are released.
+  uint32_t pad_chords_ = 0;
+  bool pad_hotkeys_enabled_ = false;
 
   // Guest threads poll XInput concurrently, and every call re-enumerates
   // devices_, so all device bookkeeping is serialized.

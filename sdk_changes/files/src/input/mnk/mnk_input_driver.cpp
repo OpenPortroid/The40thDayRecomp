@@ -189,6 +189,7 @@ void MnkInputDriver::OnWindowAvailable(rex::ui::Window* window) {
       std::lock_guard lock(state_mutex_);
       attached_window_ = window;
     }
+    has_focus_ = window->HasFocus();
     window->AddInputListener(this, window_z_order());
     window->AddListener(this);
   }
@@ -315,10 +316,7 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
     return X_ERROR_DEVICE_NOT_CONNECTED;
   }
 
-  // Mouse look is opt in. Without this gate, keyboard input alone would hide
-  // and lock the cursor, breaking the ImGui overlays.
-  QueueMouseCaptureUpdate(IsEnabled() && REXCVAR_GET(mnk_mouse) && IsMouseLookActive() &&
-                          has_focus_ && is_active());
+  QueueMouseCaptureUpdate();
 
   if (!is_active() || !has_focus_) {
     if (out_state) {
@@ -453,8 +451,7 @@ void MnkInputDriver::EnqueueKeystroke(uint16_t vk_pad, bool down) {
   keystroke_queue_.push(ks);
 }
 
-void MnkInputDriver::QueueMouseCaptureUpdate(bool should_capture) {
-  mouse_capture_requested_.store(should_capture, std::memory_order_relaxed);
+void MnkInputDriver::QueueMouseCaptureUpdate() {
   bool already_queued = false;
   if (!mouse_capture_update_queued_.compare_exchange_strong(already_queued, true)) {
     return;
@@ -476,7 +473,10 @@ void MnkInputDriver::ApplyMouseCaptureFromUIThread() {
   if (!window) {
     return;
   }
-  bool should_capture = mouse_capture_requested_.load(std::memory_order_relaxed);
+  // A queued update may cross a focus or menu transition. Use the current
+  // state on the same thread that changes the SDL mouse capture.
+  bool should_capture = has_focus_ && IsEnabled() && REXCVAR_GET(mnk_mouse) &&
+                        IsMouseLookActive() && is_active();
   if (should_capture == mouse_captured_) {
     return;
   }
@@ -491,6 +491,7 @@ void MnkInputDriver::ApplyMouseCaptureFromUIThread() {
   relative_mouse_mode_ = window->SetRelativeMouseMode(true);
   if (!relative_mouse_mode_) {
     REXLOG_WARN("Pointer lock unavailable, mouse look falls back to recentering the cursor");
+    window->WarpMouseToCenter(prev_mouse_x_, prev_mouse_y_);
   }
   // Reset deltas to avoid a spike on capture start
   std::lock_guard lock(state_mutex_);
@@ -642,9 +643,6 @@ void MnkInputDriver::OnMouseMove(rex::ui::MouseEvent& e) {
 
 void MnkInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
   has_focus_ = false;
-  // Withdraw the request too, or an update queued before the focus loss grabs
-  // the cursor straight back.
-  mouse_capture_requested_.store(false, std::memory_order_relaxed);
   {
     std::lock_guard lock(state_mutex_);
     std::memset(key_down_, 0, sizeof(key_down_));
@@ -658,6 +656,8 @@ void MnkInputDriver::OnLostFocus(rex::ui::UISetupEvent&) {
 
 void MnkInputDriver::OnGotFocus(rex::ui::UISetupEvent&) {
   has_focus_ = true;
+  // Reapply after SDL has finished processing the focus transition.
+  QueueMouseCaptureUpdate();
 }
 
 }  // namespace rex::input::mnk

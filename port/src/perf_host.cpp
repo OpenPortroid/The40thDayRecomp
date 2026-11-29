@@ -27,6 +27,7 @@
 #include "perf_host.h"
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -49,6 +50,7 @@
 
 #include "coop.h"
 #include "coop_invite.h"
+#include "cutscene_skip.h"
 #include "debug_menu.h"
 #include "game_language.h"
 #include "gpu/native/overlay.h"
@@ -259,10 +261,72 @@ namespace
     }
   }
 
-  // UI thread: the next ImGui frame of each layer.
+  using PadHotkeys = void (*)(uint32_t *, uint32_t *);
+
+  PadHotkeys GetPadHotkeys()
+  {
+    static const auto read = reinterpret_cast<PadHotkeys>(
+        GetProcAddress(GetModuleHandleW(L"rexruntime.dll"), "rex_input_pad_hotkeys"));
+    return read;
+  }
+
+  void PollPadHotkeys()
+  {
+    static uint32_t previous_start = 0, previous_chord = 0, pending_skip = 0;
+    static bool was_focused = false;
+    auto read = GetPadHotkeys();
+    if (!read || !g_window->HasFocus())
+    {
+      was_focused = false;
+      pending_skip = 0;
+      return;
+    }
+
+    uint32_t start = 0, chord = 0;
+    ao2::menu::ReadPadsHere(true);
+    read(&start, &chord);
+    ao2::menu::ReadPadsHere(false);
+    if (was_focused)
+    {
+      // Wait for Start's release so it can still become part of the chord.
+      pending_skip = Blocking() ? 0 : (pending_skip | (start & ~previous_start)) & ~chord;
+      if (chord & ~previous_chord)
+      {
+        pending_skip = 0;
+        ao2::debug::Toggle();
+      }
+      else if (pending_skip & ~start)
+      {
+        ao2::skip::Request();
+      }
+      pending_skip &= start;
+    }
+    previous_start = start;
+    previous_chord = chord;
+    was_focused = true;
+  }
+
+  bool FrameWanted()
+  {
+    return g_frames_wanted.load(std::memory_order_relaxed) || ao2::perf::GetMode() != ao2::perf::kOff ||
+           g_notice_on.load(std::memory_order_relaxed) || ao2::subs::Active() || ao2::coop::NetworkStatsActive();
+  }
+
+  // UI thread: poll the pads and draw the layers that are active.
   void DrawFrame()
   {
     g_frame_queued = false;
+    static std::chrono::steady_clock::time_point next_poll;
+    auto now = std::chrono::steady_clock::now();
+    if (now >= next_poll)
+    {
+      next_poll = now + std::chrono::milliseconds(16);
+      PollPadHotkeys();
+    }
+    if (!FrameWanted())
+    {
+      return;
+    }
     SyncPerfDialog();
     rex::ui::AppUIDrawContext context(g_window->GetActualPhysicalWidth(), g_window->GetActualPhysicalHeight());
     if (g_dialog)
@@ -283,12 +347,16 @@ namespace
   // At each present (GPU thread).
   void RequestFrame()
   {
-    bool wanted = g_frames_wanted.load(std::memory_order_relaxed) || ao2::perf::GetMode() != ao2::perf::kOff ||
-                  g_notice_on.load(std::memory_order_relaxed) || ao2::subs::Active() ||
-                  ao2::coop::NetworkStatsActive();
-    if (!wanted || g_frame_queued.exchange(true))
+    static std::chrono::steady_clock::time_point next_poll;
+    auto now = std::chrono::steady_clock::now();
+    bool poll_due = GetPadHotkeys() && now >= next_poll;
+    if ((!poll_due && !FrameWanted()) || g_frame_queued.exchange(true))
     {
       return;
+    }
+    if (poll_due)
+    {
+      next_poll = now + std::chrono::milliseconds(16);
     }
     if (!g_window->app_context().CallInUIThreadDeferred(DrawFrame))
     {

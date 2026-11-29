@@ -50,6 +50,7 @@ namespace ao2::invite
   {
     bool decouple = false;
     int32_t sim_hz = 60;
+    bool adaptive_step = false;
     bool operator==(const SimSettings &) const = default;
   };
   // Game thread, every frame: this machine's own settings and the ones in

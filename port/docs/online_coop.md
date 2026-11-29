@@ -359,7 +359,7 @@ level does not die (no `KillZ`).
 
 ### Rendering decoupled from the simulation (`src/decouple.cpp`)
 
-With `ao2_decouple` the simulation steps at a fixed `ao2_sim_hz` and the frames
+With `ao2_decouple` the simulation targets `ao2_sim_hz` and the frames
 in between only draw. Online both machines must step the same way:
 
 - The settings travel in the presence packets (`coop_invite.cpp`, HELLO / HERE
@@ -370,8 +370,11 @@ in between only draw. Online both machines must step the same way:
   from `-1` to `0` on both machines - and keep them through the level;
   decoupling is off in the lobby. (Switching when each machine heard of it
   desynced the game: the two switched ~50 ms apart, mid-lockstep.)
-- A step is exactly 1 / `ao2_sim_hz` on both (`frame_time.cpp`); each player
-  reports that in its frame record.
+- The nominal step is 1 / `ao2_sim_hz` on both. When both builds advertise
+  adaptive timing (`sim_adaptive` / `eff_adaptive`), each player can report
+  extra time above the nominal step. Both clients extend the step by the
+  mean of the two reports for the same replay frame (`frame_time.cpp`).
+  A missing report or an older build uses the nominal step.
 - While a step waits for the partner's input, the sync tick's `appSleep(0)`
   (`sub_82CEC868`, returning to `0x82C8C668`) draws the last state again.
 - The viewport draw reaches a world update (`sub_82C000D8`) that takes

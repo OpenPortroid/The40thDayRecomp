@@ -31,6 +31,7 @@
 #include "game_language.h"
 #include "gfx_script.h"
 #include "guest_call.h"
+#include "keyboard_prompts.h"
 #include "log_files.h"
 #include "menu_settings.h"
 #include "mouse_aim.h"
@@ -484,6 +485,7 @@ namespace
   // draw those bytes as accented Latin ("BÛÕÎÄ").
   std::string ExitText() { return ao2::lang::Russian() ? ao2::lang::GameText("Выход") : std::string("EXIT"); }
   constexpr char kExitClip[] = "resizableExit";
+  const std::string kTitleScreen = "AO3Screens.F00_TitleScreen";
   const std::string kMainMenu = "AO3Screens.F01_MainMenu";
   const std::string kCampaignMenu = "AO3Screens.F02_Campaign";
 
@@ -988,48 +990,116 @@ namespace
                   });
   }
 
-  // The pad on the main menu: down from the last item goes onto the exit
-  // item, up / down leave it, A takes it (asking first: AskQuit). The presses
-  // it takes are removed; none while a popup of the port's is up.
-  uint16_t ExitKeys(PPCContext &ctx, uint8_t *base, const Movie &m, uint16_t buttons)
+  void UpdateTitlePrompt(PPCContext &ctx, uint8_t *base, const Movie &m)
+  {
+    const std::string path = kScreen + ".mScreen.mPressStart.mSubClip.mText.text";
+    static uint32_t object = 0, next_check = 0;
+    static std::string original;
+    uint32_t now = GetTickCount();
+    if (m.object != object)
+    {
+      object = m.object;
+      original.clear();
+      next_check = now;
+    }
+    if (int32_t(now - next_check) < 0)
+    {
+      return;
+    }
+    next_check = now + 100;
+    Value current = GetVariable(ctx, base, m.view, path);
+    if (current.type != kTypeString || current.s.empty())
+    {
+      return;
+    }
+    if (original.empty())
+    {
+      original = current.s;
+    }
+    bool russian = ao2::lang::Russian();
+    std::string text = ao2::prompts::KeyboardInputActive()
+                           ? (russian ? ao2::lang::GameText("Нажмите Enter") : "Press Enter")
+                           : (russian ? ao2::lang::GameText("Нажмите START") : original);
+    if (current.s != text)
+    {
+      SetString(ctx, base, m.view, path, text);
+    }
+  }
+
+  uint16_t g_main_direction = 0;
+  uint32_t g_main_next_step = 0;
+
+  // Drive the whole list with one repeat timer so the native group cannot
+  // wrap past the port's Exit item while a direction is held.
+  uint16_t ExitKeys(PPCContext &ctx, uint8_t *base, const Movie &m, uint16_t buttons, int16_t ly, bool &strip_stick)
   {
     uint16_t pressed = uint16_t(buttons & ~g_prev_pad);
     g_prev_pad = buttons;
     if (!ExitActive(m) || g_popup.open)
     {
+      g_main_direction = 0;
       return buttons;
     }
-    const std::string group = kScreen + ".mHighlightGroup";
-    if (!g_exit.highlighted)
+
+    constexpr int16_t kStickDeadzone = 16000;
+    constexpr uint16_t kVertical = kButtonUp | kButtonDown;
+    uint16_t direction = uint16_t((buttons & kVertical) | (ly > kStickDeadzone ? kButtonUp : 0) |
+                                  (ly < -kStickDeadzone ? kButtonDown : 0));
+    strip_stick = ly != 0;
+    buttons = uint16_t(buttons & ~kVertical);
+    if (direction == kVertical)
     {
-      int n = int(Number(ctx, base, m.view, group + ".mControls.length", 0.0));
-      if ((pressed & kButtonDown) && n > 0 && int(Number(ctx, base, m.view, kScreen + ".mCurrentSelection", -1.0)) == n - 1)
-      {
-        ExitHighlight(ctx, base, m.view, true);
-        buttons = uint16_t(buttons & ~kButtonDown);
-      }
-      return buttons;
+      direction = 0;
     }
-    if (pressed & kButtonA)
+    uint32_t now = GetTickCount();
+    bool step = direction && (direction != g_main_direction || int32_t(now - g_main_next_step) >= 0);
+    if (step)
+    {
+      g_main_next_step = now + (direction == g_main_direction ? 140 : 350);
+    }
+    g_main_direction = direction;
+
+    bool allowed = (step || (g_exit.highlighted && (pressed & kButtonA))) &&
+                   IsTrue(Invoke(ctx, base, m.view, kScreen + ".isInputAllowed", {}));
+    if (allowed && g_exit.highlighted && (pressed & kButtonA))
     {
       AskQuit(ctx, base, m.view);
     }
-    else if (pressed & kButtonUp)
+    else if (allowed && step)
     {
+      bool up = direction == kButtonUp;
+      const std::string group = kScreen + ".mHighlightGroup";
       int n = int(Number(ctx, base, m.view, group + ".mControls.length", 0.0));
-      ExitHighlight(ctx, base, m.view, false);
-      if (n > 0)
+      // The native group skips disabled items, so find the enabled item
+      // adjoining Exit in the direction of travel.
+      bool from_exit = g_exit.highlighted;
+      bool first = up != from_exit;
+      int edge = first ? 0 : n - 1;
+      int delta = first ? 1 : -1;
+      while (edge >= 0 && edge < n &&
+             !IsTrue(Invoke(ctx, base, m.view, Control(group, edge) + ".isEnabled", {})))
       {
-        HighlightControl(ctx, base, m.view, group, n - 1);
+        edge += delta;
+      }
+      if (edge >= 0 && edge < n)
+      {
+        if (from_exit)
+        {
+          ExitHighlight(ctx, base, m.view, false);
+          HighlightControl(ctx, base, m.view, group, edge);
+          SetNumber(ctx, base, m.view, kScreen + ".mCurrentSelection", edge);
+        }
+        else if (int(Number(ctx, base, m.view, kScreen + ".mCurrentSelection", -1.0)) == edge)
+        {
+          ExitHighlight(ctx, base, m.view, true);
+        }
+        else
+        {
+          Invoke(ctx, base, m.view, kScreen + ".localKeyDownHandler", {up ? 38 : 40, 0});
+        }
       }
     }
-    else if (pressed & kButtonDown)
-    {
-      ExitHighlight(ctx, base, m.view, false);
-      HighlightControl(ctx, base, m.view, group, 0);
-      SetNumber(ctx, base, m.view, kScreen + ".mCurrentSelection", 0);
-    }
-    return uint16_t(buttons & ~(kButtonUp | kButtonDown | kButtonA));
+    return g_exit.highlighted ? uint16_t(buttons & ~kButtonA) : buttons;
   }
 
   // What the cursor is on: `id` an item (>= 0, one number per item of the
@@ -1984,12 +2054,20 @@ namespace ao2::menumouse
 
   bool CampaignOnTop() { return g_campaign_top.load(std::memory_order_relaxed); }
 
-  std::vector<uint32_t> MovieViews(const uint8_t *base)
+  bool MovieNamed(const uint8_t *base, uint32_t movie, std::string_view name)
   {
-    std::vector<uint32_t> views;
-    for (const Movie &m : Movies(base))
+    const uint32_t data = LoadU32(base, movie + kScreenName);
+    const uint32_t count = LoadU32(base, movie + kScreenName + 4);
+    return data && count == name.size() + 1 &&
+           std::string_view(reinterpret_cast<const char *>(base + data), name.size()) == name;
+  }
+
+  std::vector<MovieView> MovieViews(const uint8_t *base)
+  {
+    std::vector<MovieView> views;
+    for (Movie &m : Movies(base))
     {
-      views.push_back(m.view);
+      views.push_back({m.view, std::move(m.name)});
     }
     return views;
   }
@@ -2219,16 +2297,23 @@ namespace ao2::menumouse
     {
       top_menu = IsMenu(m) ? &m : top_menu;
     }
+    if (menu && top_menu && top_menu->name == kTitleScreen)
+    {
+      UpdateTitlePrompt(ctx, base, *top_menu);
+    }
+    bool strip_main_stick = false;
     if (menu && top_menu && top_menu->name == kMainMenu)
     {
       ExitTick(ctx, base, *top_menu);
-      uint16_t kept = ExitKeys(ctx, base, *top_menu, buttons);
+      int16_t ly = int16_t(uint16_t(p[10] << 8 | p[11]));
+      uint16_t kept = ExitKeys(ctx, base, *top_menu, buttons, ly, strip_main_stick);
       changed = changed || kept != buttons;
       buttons = kept;
     }
     else
     {
       g_prev_pad = buttons;
+      g_main_direction = 0;
     }
     for (const Movie &m : movies)
     {
@@ -2402,7 +2487,7 @@ namespace ao2::menumouse
         // A click on an item presses its button (or the one pointing at it
         // pressed already); anywhere on the title screen ("press start") it
         // is A.
-        bool title = screen->name == "AO3Screens.F00_TitleScreen";
+        bool title = screen->name == kTitleScreen;
         if (item == kPortId)
         {
           press = 0; // taken by menu_settings.cpp
@@ -2589,6 +2674,10 @@ namespace ao2::menumouse
     if (changed)
     {
       store_buttons();
+    }
+    if (strip_main_stick)
+    {
+      StoreU16(p + 10, 0);
     }
     // A click's trigger (the shop's helpbar: LT / RT).
     if (click & kLeftTrigger)

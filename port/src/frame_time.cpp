@@ -25,8 +25,8 @@
 //    machines, so the same step.
 //
 // With ao2_decouple (decouple.cpp) render-only frames skip the tick, and a
-// simulation step reports and uses the fixed step length - online too: both
-// machines then use the same ao2_sim_hz.
+// simulation step uses the scheduler's step length offline. Online, the
+// shared nominal step can be extended using the two replayed timing reports.
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -54,6 +54,10 @@ namespace
   // A frame after a load or a hitch: at most this long (the game's own
   // smoothing would have spread it out).
   constexpr double kMaxDeltaSeconds = 0.1;
+  // The compact frame serializer (sub_82C69030) writes +56 as an unsigned
+  // byte. Reserve 128..228 for adaptive milliseconds above the nominal step.
+  constexpr int32_t kAdaptiveTimeTag = 128;
+  constexpr int32_t kMaxExtraMs = 100;
 
   double LoadF64(const uint8_t *base, uint32_t addr)
   {
@@ -98,20 +102,43 @@ namespace
   bool g_in_tick = false;
   int64_t g_replayed_ms = 0;
   int32_t g_replayed = 0;
+  uint32_t g_adaptive_frame = 0;
+  int32_t g_adaptive_records = 0;
+  int32_t g_extra_sum_ms = 0;
+  bool g_adaptive_frames_match = true;
   // This player's milliseconds not reported yet.
   double g_carry_ms = 0.0;
+  double g_extra_carry_ms = 0.0;
 } // namespace
 
 namespace ao2::coop
 {
-  void NoteReplayedFrameMs(uint32_t frame, int32_t ms)
+  int32_t NoteReplayedFrameMs(uint32_t frame, int32_t ms)
   {
+    const bool adaptive = ms >= kAdaptiveTimeTag && ms <= kAdaptiveTimeTag + kMaxExtraMs;
+    if (adaptive)
+    {
+      const int32_t extra = ms - kAdaptiveTimeTag;
+      if (g_in_tick && frame != 0xFFFFFFFFu)
+      {
+        if (g_adaptive_records == 0)
+        {
+          g_adaptive_frame = frame;
+        }
+        g_adaptive_frames_match &= g_adaptive_frame == frame;
+        ++g_adaptive_records;
+        g_extra_sum_ms += extra;
+      }
+      const double nominal = ao2::decouple::SimPeriodMs();
+      ms = std::min(int32_t(nominal > 0.0 ? nominal : 1000.0 / 30.0) + extra, kMaxExtraMs);
+    }
     // An empty record (no frame) carries the console's 33 ms.
     if (g_in_tick && frame != 0xFFFFFFFFu && ms > 0)
     {
       g_replayed_ms += ms;
       ++g_replayed;
     }
+    return ms;
   }
 } // namespace ao2::coop
 
@@ -122,16 +149,29 @@ extern "C" REX_FUNC(sub_82C9C510)
   // network tick. Set up the shared viewport before lockstep or an extra draw.
   ao2::aspect::UpdateSimulationViewport(base);
   uint32_t delta_addr = ctx.r4.u32;
+  double measured = delta_addr ? LoadF64(base, delta_addr) : 0.0;
+  bool log = REXCVAR_GET(ao2_frame_time_log) && measured > 0.0;
   double sim_dt = 0.0;
-  if (ao2::decouple::BeginFrame(ctx, base, &sim_dt))
+  double extra_ms = -1.0;
+  if (ao2::decouple::BeginFrame(ctx, base, &sim_dt, &extra_ms))
   {
+    if (log)
+    {
+      Log(measured, 0.0, true, 0);
+    }
     return;
   }
-  double measured = delta_addr ? LoadF64(base, delta_addr) : 0.0;
   bool online = ao2::coop::InNetworkGame(base);
   bool online_fix = online && REXCVAR_GET(ao2_coop_frame_time_fix) && measured > 0.0;
   bool decoupled = delta_addr && sim_dt > 0.0;
-  if (online && decoupled)
+  if (online && decoupled && extra_ms >= 0.0)
+  {
+    g_extra_carry_ms += extra_ms;
+    const double extra = std::floor(g_extra_carry_ms);
+    g_extra_carry_ms -= extra;
+    StoreF64(base, delta_addr, (kAdaptiveTimeTag + extra + 0.5) / 1000.0);
+  }
+  else if (online && decoupled)
   {
     // ao2_decouple online: this player reports the fixed step, with the
     // carried fraction as below.
@@ -157,6 +197,9 @@ extern "C" REX_FUNC(sub_82C9C510)
   g_in_tick = true;
   g_replayed_ms = 0;
   g_replayed = 0;
+  g_adaptive_records = 0;
+  g_extra_sum_ms = 0;
+  g_adaptive_frames_match = true;
   auto start = std::chrono::steady_clock::now();
   ao2::coop::ResyncBeforeSyncTick(base);
   __imp__sub_82C9C510(ctx, base);
@@ -166,13 +209,19 @@ extern "C" REX_FUNC(sub_82C9C510)
   ao2::aspect::UpdateSimulationViewport(base);
   if (decoupled)
   {
-    // A simulation step of ao2_decouple: its fixed length, on both machines
-    // online (they share ao2_sim_hz).
-    ao2::decouple::AfterSyncTick(base, std::chrono::duration<double, std::milli>(end - start).count());
-    StoreF64(base, delta_addr, sim_dt);
-    if (REXCVAR_GET(ao2_frame_time_log))
+    // Both players must have sent an adaptive report for this replay frame.
+    // Lockstep makes their long-term tick rates equal even when their render
+    // rates differ. Averaging their proposals avoids double-counting jitter.
+    if (online && g_replayed == 2 && g_adaptive_records == 2 && g_adaptive_frames_match)
     {
-      Log(sim_dt, sim_dt, true, g_replayed);
+      sim_dt = std::min(sim_dt + g_extra_sum_ms / 2000.0, kMaxDeltaSeconds);
+    }
+    // Apply the scheduler's delta after the sync tick overwrites it.
+    ao2::decouple::AfterSyncTick(base, std::chrono::duration<double, std::milli>(end - start).count(), sim_dt);
+    StoreF64(base, delta_addr, sim_dt);
+    if (log)
+    {
+      Log(measured, sim_dt, true, g_replayed);
     }
     return;
   }
@@ -187,12 +236,12 @@ extern "C" REX_FUNC(sub_82C9C510)
     double step = double(g_replayed_ms) / double(g_replayed) / 1000.0;
     StoreF64(base, delta_addr, std::min(step, kMaxDeltaSeconds));
   }
-  if (REXCVAR_GET(ao2_frame_time_log))
-  {
-    Log(measured, LoadF64(base, delta_addr), fix || online_step, g_replayed);
-  }
   if (fix)
   {
     StoreF64(base, delta_addr, std::min(measured, kMaxDeltaSeconds));
+  }
+  if (log)
+  {
+    Log(measured, LoadF64(base, delta_addr), fix || online_step, g_replayed);
   }
 }

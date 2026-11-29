@@ -32,6 +32,9 @@ namespace ao2::actionkeys
   // no pad button (a route recording notes it as A).
   bool UseKeyHeld();
 
+  // The HUD can show the dedicated feign-death bind once the game knows its input.
+  bool FeignDeathAvailable();
+
   // Online co-op, a player's lockstep frame record replayed (sub_82C6FF88,
   // game thread): BeforeReplay takes the weapon keys' events out of it (the
   // game's input does not see them), AfterReplay puts the record back and asks

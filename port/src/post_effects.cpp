@@ -118,7 +118,7 @@ namespace
       break;
     case kMotionBlur:
     {
-      shown = shown && s.blur > 0.0;
+      // This pass also draws the damage border. Zero only the blur amount.
       uint32_t amount = s.blur == 1.0 ? o.amount : std::bit_cast<uint32_t>(std::bit_cast<float>(o.amount) * float(s.blur));
       if (LoadU32(base, effect + kMotionBlurAmount) != amount)
       {

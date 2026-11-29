@@ -5,4 +5,6 @@ ao2_audio_background_mute = false
 ao2_volume_speech = 1.00
 ao2_volume_effects = 1.00
 ao2_volume_music = 1.00
-ao2_subtitles_scale = 0.80
+ao2_subtitles_scale = 0.8
+ao2_subtitles = true
+ao2_subtitles_language = "ru"

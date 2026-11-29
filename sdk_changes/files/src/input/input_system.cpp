@@ -73,6 +73,7 @@ namespace {
 // a real pad off guest user 0. SlotAssignment routes them by their synthetic
 // flag and never reads this value.
 constexpr uint32_t kSyntheticOrdinal = UINT32_MAX;
+constexpr uint16_t kPadHotkeyChord = X_INPUT_GAMEPAD_START | X_INPUT_GAMEPAD_BACK;
 
 std::atomic<uint32_t> g_last_input{0};
 
@@ -280,12 +281,17 @@ void InputSystem::SetDeviceAssignment(std::unique_ptr<DeviceAssignment> assignme
   }
 }
 
-uint32_t InputSystem::PressedPads(uint32_t* back) {
+uint32_t InputSystem::PressedPads(uint32_t* back, uint32_t* start, uint32_t* chord) {
   constexpr uint16_t kButtonB = 0x2000;
   std::lock_guard<std::mutex> lock(mutex_);
   RefreshDevices();
   uint32_t pressed = 0;
   *back = 0;
+  if (start) {
+    pad_hotkeys_enabled_ = true;
+    *start = 0;
+    *chord = 0;
+  }
   for (size_t i = 0; i < devices_.size(); i++) {
     if (devices_[i].synthetic || devices_[i].ordinal >= 32) {
       continue;
@@ -295,6 +301,18 @@ uint32_t InputSystem::PressedPads(uint32_t* back) {
       continue;
     }
     uint32_t bit = 1u << devices_[i].ordinal;
+    if (start) {
+      uint16_t buttons = state.gamepad.buttons;
+      if (buttons & X_INPUT_GAMEPAD_START) {
+        *start |= bit;
+      }
+      if ((buttons & kPadHotkeyChord) == kPadHotkeyChord) {
+        pad_chords_ |= bit;
+      } else if (!(buttons & kPadHotkeyChord)) {
+        pad_chords_ &= ~bit;
+      }
+      *chord |= pad_chords_ & bit;
+    }
     if (state.gamepad.buttons || state.gamepad.left_trigger > 64 || state.gamepad.right_trigger > 64) {
       pressed |= bit;
     }
@@ -498,6 +516,16 @@ X_RESULT InputSystem::GetState(uint32_t user_index, X_INPUT_STATE* out_state) {
     const DeviceInfo* info = DeviceInfoFor(id);
     bool pad = info && !info->synthetic;
     if (pad) {
+      if (pad_hotkeys_enabled_ && info->ordinal < 32) {
+        uint32_t bit = 1u << info->ordinal;
+        uint16_t buttons = state.gamepad.buttons;
+        if ((buttons & kPadHotkeyChord) == kPadHotkeyChord) {
+          pad_chords_ |= bit;
+        }
+        if (pad_chords_ & bit) {
+          state.gamepad.buttons = buttons & ~kPadHotkeyChord;
+        }
+      }
       RemapPad(state.gamepad);
     }
     active_devices_.Observe(user_index, id, state.gamepad);
@@ -642,4 +670,12 @@ extern "C" uint32_t rex_input_pressed_pads(uint32_t* back) {
   *back = 0;
   rex::input::InputSystem* input = rex::input::g_input_system.load(std::memory_order_acquire);
   return input ? input->PressedPads(back) : 0;
+}
+
+extern "C" void rex_input_pad_hotkeys(uint32_t* start, uint32_t* chord) {
+  *start = *chord = 0;
+  if (auto* input = rex::input::g_input_system.load(std::memory_order_acquire)) {
+    uint32_t back = 0;
+    input->PressedPads(&back, start, chord);
+  }
 }

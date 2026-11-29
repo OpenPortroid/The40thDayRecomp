@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <rex/ppc.h>
@@ -51,8 +52,15 @@ namespace ao2::menumouse
   // pad poll ("AO3Screens.F03_Options"; "" when none).
   std::string TopScreen();
 
+  struct MovieView
+  {
+    uint32_t address;
+    std::string name;
+  };
+
   // Game thread: the GFxMovieViews of the movies playing (menus, HUD).
-  std::vector<uint32_t> MovieViews(const uint8_t *base);
+  std::vector<MovieView> MovieViews(const uint8_t *base);
+  bool MovieNamed(const uint8_t *base, uint32_t movie, std::string_view name);
 
   // The pad button a wheel notch taps on the screen up now instead of the
   // menus' (the shop's parts: left / right), 0 for the menus'. Game thread.

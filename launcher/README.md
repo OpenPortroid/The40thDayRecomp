@@ -64,8 +64,8 @@ look and code, with this game's executable, files, settings and art.
   44388CF4) and `assets\AO3Game\CookedXenon` are not there, Play is replaced by the install screen. The user chooses (or
   drops on the window) their own disc image `.iso`, Games on Demand package or `default.xex` of an extracted folder and,
   optionally, DLC packages; the launcher works out which is which. Disc images (XDVDFS, as `tools\xiso.py`) and folders
-  are read by the launcher itself; Games on Demand and DLC packages (STFS) by `ao2_install.exe` (the first game's port's
-  `aot\tools\ao2_install.cpp`, built with rexruntime) next to the game or the launcher. The game is copied to `assets.tmp`
+  are read by the launcher itself; Games on Demand and DLC packages (STFS) by `ao2_install.exe` next to the game or launcher.
+  The port builds the helper from `port/tools/ao2_install.cpp` against rexruntime. The game is copied to `assets.tmp`
   (without `$SystemUpdate`) and moved to `assets` only after it has been checked; DLC goes to
   `Documents\ao40recomp\0000000000000000\454108D8\00000002\<package>`. A desktop shortcut is created after the
   installation (can be turned off). Later: Settings → Advanced → Game files and DLC. `--install=<log> --src=<path>[;...]`
@@ -74,40 +74,16 @@ look and code, with this game's executable, files, settings and art.
   applies `assets\default.xexp` as it loads the executable), and the DLC needs it. The install screen has a row for it:
   the retail package `TU_12K226O_0000008000000.00000000000O2` (SHA-256 checked) or its extracted `default.xexp`
   (SHA-1 checked). The launcher reads both directly. The patches go to `assets`. Another title update is refused.
-- **Updates** (`src\ReleaseCatalog.cs`, `src\Manifest.cs`, `src\Updates.cs`): the launcher reads GitHub Releases and
-  `versions.json` off the UI thread. The version button opens the release list. Switch branches with the tabs at the top, then open a release to read
-  its shared notes and install the selected build.
-  Stable game tags (`v<version>`) supply `ArmyOfTwo40thDay-v<version>.zip` for AVX2 and
-  `ArmyOfTwo40thDay-v<version>-avx1.zip` for AVX. Discovered assets use GitHub's SHA-256 digest.
-  `versions.json` remains available for fallback and other branches such as Experimental.
-  - **The launcher** offers the newest stable `launcher-v<version>` release with a verified executable asset.
-    The version window also offers it through UPDATE LAUNCHER. After checking the SHA-256, the launcher renames
-    the current EXE, moves the new one into place and restarts with the original command-line options.
-    If Windows cannot start the new executable, the launcher restores the previous one.
-  - **The game.** The launcher uses the installed build's branch when the CPU supports it and releases are available.
-    For a fresh install it selects a compatible branch (main with AVX2, avx1 without). The installed build is
-    `ao40recomp.version` next to the game (`branch = ...`, `version = ...`). When it is not the latest of the branch, a
-    window offers the update; LATER sets `game_update_muted` and the launcher does not ask again until the game is the
-    latest of its branch. The version badge continues to show the available update.
-    The first start without `ao40recomp.exe` automatically downloads the newest game build for the CPU, then opens the
-    game-file import screen. UPDATE downloads the branch's `.zip`, checks the SHA-256, unpacks it and copies it over the folder: the user's
-    `settings\*.toml` and the launcher itself are kept, the disc's game files (`assets`) are not in the archive.
-    Settings → Version and Files: Game version (the latest or an older one: going back is the same installation; a
-    build chosen older than the latest is not asked about) and INSTALL. A game found elsewhere (`game_path`, the
-    repository's build) is left alone.
-  - **Releasing**: publish the release as usual, then `python launcher\tools\release_json.py game --branch main
-    --version 0.2 --zip <zip> --url <asset url>` (it first writes `ao40recomp.version` into the archive, so upload the
-    archive after running it) and, for a new launcher, `release_json.py launcher --version <Updates.Version> --exe
-    bin\ArmyOfTwo40thDayLauncher.exe --url <asset url>`; commit and push `versions.json`. `Updates.Version` must be
-    the version written for the launcher. Publish each launcher build under a stable `launcher-v<version>` tag.
-    For a private repository, sign in with `gh auth login` using an account with repository access.
-    The launcher uses the active GitHub CLI login if anonymous access is denied. It also accepts an explicit
-    `AO40_GITHUB_TOKEN` with repository read access and Contents permission.
-  - Debug: `--manifest=<file or url>` (download URLs may be `file:///`), `--pretend-version=<ver>`,
-    `--pretend-no-avx2`, `--check-update=<out>` (what the launcher would do), `--update-game=<log> [--branch=]
-    [--version=]` (install without the window), `--update-ui=downloading|installing|failed[:<0..1>]` with `--snapshot`.
-  - Use `--snapshot=<png> --versions-ui` for the branch picker, `--versions-ui=` for the release list, and
-    `--versions-ui=<version>` for release details with a local manifest.
+- **Updates** (`src/ReleaseCatalog.cs`, `src/Updates.cs`). The launcher lists GitHub Releases by channel. Open the
+  version menu to view release notes or choose a version. Releases package the game for AVX1 and AVX2 and include
+  a matching launcher. The launcher verifies the SHA-256 digests before installing both executables. The installed
+  version, channel and CPU variant are recorded in `ao40recomp.version`.
+  - **Releasing**. Use `python tools/release.py release <tag>` from the repository root. The release tool includes
+    `ao2_install.exe` when present in the build output. See [Release tools](../tools/AGENTS.md) for publishing and
+    verification commands.
+  - **Testing**. Use `--check-update=<file>` to record the update decision and `--pretend-no-avx2` to test AVX1
+    selection. For a test repository, use `--repo=owner/test-repo`. Private repositories require
+    `AO40_GITHUB_TOKEN` with Contents read access.
 
 - **Mask Creator** opens the bundled editor in a separate window. The editor connects to the selected game's `assets`
   folder automatically. Select a slot and press the save button to write it to the game. This window uses the Microsoft
