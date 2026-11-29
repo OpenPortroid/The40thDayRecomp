@@ -392,7 +392,6 @@ namespace
 
   // Sender (game thread): turn of the current lockstep frame (rotation units).
   uint32_t g_send_frame = ~0u;
-  bool g_send_applied = false; // the replay already took this frame's codes
   double g_send_yaw = 0.0, g_send_pitch = 0.0; // this frame + carry
   int g_sent_yaw = 0, g_sent_pitch = 0;        // codes the record holds
   std::atomic<uint32_t> g_local_controller{0}; // this machine's player on foot
@@ -425,6 +424,11 @@ namespace
   uint32_t g_last_replayed_frame = 0;
   bool g_have_replayed_frame = false;
 
+  bool WasReplayed(uint32_t frame)
+  {
+    return g_have_replayed_frame && int32_t(frame - g_last_replayed_frame) <= 0;
+  }
+
   void DropOldSent()
   {
     auto now = clock::now();
@@ -443,7 +447,7 @@ namespace
     }
     // The replay may already have passed this frame (it runs after the poll
     // that finishes the record): its turn is in, do not count it twice.
-    if (g_have_replayed_frame && int32_t(frame - g_last_replayed_frame) <= 0)
+    if (WasReplayed(frame))
     {
       return;
     }
@@ -823,19 +827,25 @@ namespace
     double yaw = 0.0, pitch = 0.0;
   };
 
+  Debt UnreplayedNetworkTurn()
+  {
+    Debt d{g_send_yaw, g_send_pitch};
+    if (g_send_frame != ~0u && WasReplayed(g_send_frame))
+    {
+      d.yaw -= DecodeTurn(g_sent_yaw);
+      d.pitch -= DecodeTurn(g_sent_pitch);
+    }
+    for (const SentTurn &t : g_unapplied)
+    {
+      d.yaw += DecodeTurn(t.yaw);
+      d.pitch += DecodeTurn(t.pitch);
+    }
+    return d;
+  }
+
   Debt CurrentDebt(bool network)
   {
-    Debt d;
-    if (network)
-    {
-      d.yaw = g_send_yaw;
-      d.pitch = g_send_pitch;
-      for (const SentTurn &t : g_unapplied)
-      {
-        d.yaw += DecodeTurn(t.yaw);
-        d.pitch += DecodeTurn(t.pitch);
-      }
-    }
+    Debt d = network ? UnreplayedNetworkTurn() : Debt{};
     d.yaw += g_dash_pending;
     return d;
   }
@@ -1121,22 +1131,27 @@ namespace ao2::mouse
     uint32_t frame = ao2::coop::SyncFrame(base);
     if (frame != g_send_frame)
     {
-      if (g_send_applied)
+      if (g_send_frame != ~0u && (frame == ~0u || frame < g_send_frame))
       {
-        // The replay of this frame already took its codes out of g_send_yaw
-        // and the debt; only the carry is left.
-        g_send_applied = false;
+        g_unapplied.clear();
+        g_have_replayed_frame = false;
+        g_send_yaw = g_send_pitch = 0.0;
       }
-      else
+      else if (g_send_frame != ~0u)
       {
-        // The finished record's turn is on its way (prediction).
+        // Only the sender's own code consumes its accumulated raw motion.
+        // Replayed codes can come from earlier buffered records. Charging
+        // them to this accumulator feeds that old motion back into the input.
         NoteSent(g_send_frame, g_sent_yaw, g_sent_pitch);
-        // A new record: carry what the old one could not represent.
         g_send_yaw -= DecodeTurn(g_sent_yaw);
         g_send_pitch -= DecodeTurn(g_sent_pitch);
       }
       g_sent_yaw = g_sent_pitch = 0;
       g_send_frame = frame;
+    }
+    if (frame == ~0u)
+    {
+      return;
     }
     // Where this player's camera is not turned by UpdateLookingAction
     // (vehicles, turrets, cutscenes) the mouse stays on the right stick,
@@ -1146,7 +1161,6 @@ namespace ao2::mouse
     {
       g_send_yaw = g_send_pitch = 0.0;
       g_sent_yaw = g_sent_pitch = 0;
-      g_send_applied = false;
       return;
     }
     float dx, dy;
@@ -1158,11 +1172,7 @@ namespace ao2::mouse
     last_poll = now;
     double units = TurnUnits(base, controller);
     uint32_t holder = ao2::guest::LoadU32(base, controller + kHolder);
-    double in_flight = g_send_yaw;
-    for (const SentTurn &t : g_unapplied)
-    {
-      in_flight += DecodeTurn(t.yaw);
-    }
+    const double in_flight = UnreplayedNetworkTurn().yaw;
     g_send_yaw += holder ? DashYawTurn(base, controller, holder, dx * units, poll_dt, in_flight) : dx * units;
     if (dy != 0.0f)
     {
@@ -1196,6 +1206,10 @@ namespace ao2::mouse
   {
     pitch = yaw = 0.0f;
     if (!REXCVAR_GET(ao2_mouse_aim) || !REXCVAR_GET(ao2_predict_camera) || !controller)
+    {
+      return false;
+    }
+    if (ao2::coop::InNetworkGame(base) && !TakesMouse(base, controller))
     {
       return false;
     }
@@ -1313,9 +1327,9 @@ extern "C" REX_FUNC(sub_82C6FF88)
     __imp__sub_82C6FF88(ctx, base);
     return;
   }
+  ao2::coop::NoteReplayedFrameMs(ao2::guest::LoadU32(base, record + 52),
+                                 int32_t(ao2::guest::LoadU32(base, record + 56)));
   uint32_t record_frame = ao2::guest::LoadU32(base, record + 52);
-  uint32_t record_ms = ao2::guest::LoadU32(base, record + 56);
-  uint32_t input_ms = uint32_t(ao2::coop::NoteReplayedFrameMs(record_frame, int32_t(record_ms)));
   uint32_t sync = ao2::guest::LoadU32(base, kFrameSync);
   bool network = sync && ao2::guest::Call(ctx, base, kSyncIsNetwork, ao2::guest::ScratchStack(ctx), sync) != 0;
   uint32_t controller_id = ao2::guest::LoadU32(base, record + (network ? 616 : 612));
@@ -1341,15 +1355,7 @@ extern "C" REX_FUNC(sub_82C6FF88)
   // The weapon keys' events (action_keys.cpp).
   ao2::actionkeys::ReplayKeys weapon_keys;
   ao2::actionkeys::BeforeReplay(base, record, weapon_keys);
-  if (input_ms != record_ms)
-  {
-    ao2::guest::StoreU32(base, record + 56, input_ms);
-  }
   __imp__sub_82C6FF88(ctx, base);
-  if (input_ms != record_ms)
-  {
-    ao2::guest::StoreU32(base, record + 56, record_ms);
-  }
   for (uint32_t n = 0; n < taken; ++n)
   {
     ao2::guest::StoreU32(base, taken_at[n], taken_value[n]);
@@ -1416,21 +1422,11 @@ static void UpdateLookingAction(PPCContext &ctx, uint8_t *base)
       g_pending.erase(it);
       if (on_foot && p.sync == ao2::coop::SyncFrame(base))
       {
-        uint32_t applied_frame = p.frame != ~0u ? p.frame : p.sync;
-        if (local)
+        if (local && p.frame != ~0u)
         {
           // The frame's replay is done for this player, turn or no turn:
           // everything sent up to that frame is in.
-          NoteReplayed(applied_frame);
-          if (applied_frame == g_send_frame)
-          {
-            // The record of the frame still being built was applied after
-            // this frame's poll: its turn is in the look now, not debt. The
-            // rest of g_send_yaw is what a code could not carry.
-            g_send_yaw -= DecodeTurn(p.yaw);
-            g_send_pitch -= DecodeTurn(p.pitch);
-            g_send_applied = true;
-          }
+          NoteReplayed(p.frame);
         }
         if (p.yaw || p.pitch)
         {

@@ -371,10 +371,11 @@ in between only draw. Online both machines must step the same way:
   decoupling is off in the lobby. (Switching when each machine heard of it
   desynced the game: the two switched ~50 ms apart, mid-lockstep.)
 - The nominal step is 1 / `ao2_sim_hz` on both. When both builds advertise
-  adaptive timing (`sim_adaptive` / `eff_adaptive`), each player can report
-  extra time above the nominal step. Both clients extend the step by the
-  mean of the two reports for the same replay frame (`frame_time.cpp`).
-  A missing report or an older build uses the nominal step.
+  adaptive timing (`sim_timing` / `eff_timing`, version 2), each player reports
+  an ordinary frame duration in milliseconds. Both clients use the same
+  rolling average of the replayed time reports when it exceeds the nominal
+  step (`frame_time.cpp`). A missing report or an older build uses the
+  nominal step.
 - While a step waits for the partner's input, the sync tick's `appSleep(0)`
   (`sub_82CEC868`, returning to `0x82C8C668`) draws the last state again.
 - The viewport draw reaches a world update (`sub_82C000D8`) that takes

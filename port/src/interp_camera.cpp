@@ -127,6 +127,7 @@ namespace
   {
     uint32_t player = 0;
     uint32_t caller = 0;
+    uint32_t controller = 0;
     uint32_t step = 0;     // the last step a view was made on
     bool new_step = false; // its first view is not looked at yet
     bool missed = true;    // steps without a view before it
@@ -148,18 +149,27 @@ namespace
     return f;
   }
 
-  void DebugView(uint32_t step, double alpha, float yaw_in, float yaw_out, bool cut, float predict_yaw,
-                 float predict_pitch, float orbit, bool scoped, double fov)
+  bool TraceViewEnabled()
   {
-    static int left = -1;
-    if (left < 0)
+    static int last_limit = 0;
+    static int left = 0;
+    const int limit = REXCVAR_GET(ao2_interp_debug);
+    if (limit != last_limit)
     {
-      left = REXCVAR_GET(ao2_interp_debug);
+      last_limit = limit;
+      left = limit;
     }
     if (left <= 0)
     {
-      return;
+      return false;
     }
+    --left;
+    return true;
+  }
+
+  void DebugView(const uint8_t *base, uint32_t controller, uint32_t location, uint32_t rotation, float yaw_in,
+                 float pitch_in, double alpha, bool native, float orbit, bool scoped, double fov)
+  {
     FILE *f = InterpLog();
     if (!f)
     {
@@ -168,23 +178,30 @@ namespace
     LARGE_INTEGER t, freq;
     QueryPerformanceCounter(&t);
     QueryPerformanceFrequency(&freq);
-    std::fprintf(f, "%.3f step %u view %08X extra %d scope %d fov %.3f alpha %.3f yaw %.1f -> %.1f%s "
-                    "predict yaw %.1f pitch %.1f orbit %.0f\n",
-                 double(t.QuadPart) * 1000.0 / double(freq.QuadPart), step, t_view_caller,
-                 int(ao2::decouple::InExtraDraw()), int(scoped), fov, alpha, yaw_in, yaw_out, cut ? " cut" : "",
-                 predict_yaw, predict_pitch, orbit);
-    if (--left % 256 == 0)
-    {
-      std::fflush(f);
-    }
+    std::fprintf(f, "%.3f step %u sync %u ctrl %08X view %08X extra %d native %d slow %d scope %d "
+                    "fov %.3f alpha %.3f yaw %.1f -> %.1f pitch %.1f -> %.1f eye %.2f %.2f %.2f orbit %.0f\n",
+                 double(t.QuadPart) * 1000.0 / double(freq.QuadPart), ao2::decouple::WorldStep(),
+                 ao2::coop::SyncFrame(base), controller, t_view_caller, int(ao2::decouple::InExtraDraw()), int(native),
+                 int(ao2::decouple::SlowCameraCadence()), int(scoped), fov, alpha, yaw_in, LoadF32(base, rotation + 4),
+                 pitch_in, LoadF32(base, rotation), LoadF32(base, location), LoadF32(base, location + 4),
+                 LoadF32(base, location + 8), orbit);
+    std::fflush(f);
   }
 
-  PlayerViews &Views(uint32_t player)
+  PlayerViews &Views(uint32_t player, uint32_t controller)
   {
     for (PlayerViews &p : g_players)
     {
       if (p.player == player && p.caller == t_view_caller)
       {
+        // A scene view can reuse its LocalPlayer after its controller changes.
+        if (p.controller != controller)
+        {
+          p = PlayerViews{};
+          p.player = player;
+          p.caller = t_view_caller;
+          p.controller = controller;
+        }
         return p;
       }
     }
@@ -194,12 +211,14 @@ namespace
       {
         p.player = player;
         p.caller = t_view_caller;
+        p.controller = controller;
         return p;
       }
     }
     g_players[0] = PlayerViews{};
     g_players[0].player = player;
     g_players[0].caller = t_view_caller;
+    g_players[0].controller = controller;
     return g_players[0];
   }
 
@@ -237,7 +256,7 @@ namespace
   bool Interpolate(uint8_t *base, uint32_t controller, uint32_t location, uint32_t rotation, double &fov,
                    float &fraction, bool scoped)
   {
-    PlayerViews &p = Views(t_view_player);
+    PlayerViews &p = Views(t_view_player, controller);
     NextStep(p);
     if (p.new_step || (p.cur.has && p.cur.scoped != scoped))
     {
@@ -365,7 +384,7 @@ namespace
     }
     if (alpha >= 0.0f)
     {
-      const PlayerViews &p = Views(t_view_player);
+      const PlayerViews &p = Views(t_view_player, controller);
       if (p.prev.pawn == pawn && p.cur.pawn == pawn)
       {
         for (int i = 0; i < 3; i++)
@@ -557,7 +576,9 @@ extern "C" REX_FUNC(sub_82902FC0)
     ctx.f1.f64 = WidenFov(base, controller, ctx.f1.f64);
     return;
   }
-  const bool paused = ao2::decouple::DrawingPausedWorld();
+  // With one world update per slow frame, interleaving old camera samples
+  // and predicted mouse turns can kick the image back as the input lands.
+  const bool native_view = ao2::decouple::DrawingPausedWorld() || ao2::decouple::SlowCameraCadence();
   // IsUsingScope stays true after releasing aim. The native FOV tells us
   // when the magnified lens is actually drawn, as opposed to being selected.
   const bool scoped = ctx.f1.f64 > 1.0 && ctx.f1.f64 < kShoulderAimFov && UsingWeaponScope(ctx, base, controller);
@@ -591,7 +612,7 @@ extern "C" REX_FUNC(sub_82902FC0)
   if (main_view)
   {
     static int samples = 0;
-    if (!paused && online_scope && samples < REXCVAR_GET(ao2_scope_trace_frames))
+    if (!native_view && online_scope && samples < REXCVAR_GET(ao2_scope_trace_frames))
     {
       static FILE *log = ao2::OpenLogFile("scope_view.log");
       scope_log = log;
@@ -599,10 +620,14 @@ extern "C" REX_FUNC(sub_82902FC0)
     }
     g_scope_trace_active.store(scope_log != nullptr, std::memory_order_relaxed);
   }
-  if (paused)
+  const uint32_t location = t_view_location, rotation = stack + kViewRotation;
+  const bool trace_view = main_view && TraceViewEnabled();
+  const float yaw_in = trace_view ? LoadF32(base, rotation + 4) : 0.0f;
+  const float pitch_in = trace_view ? LoadF32(base, rotation) : 0.0f;
+  if (native_view)
   {
     // Start a new interpolation history when the normal camera takes over.
-    PlayerViews &history = Views(t_view_player);
+    PlayerViews &history = Views(t_view_player, controller);
     history.cur.has = false;
     history.prev.has = false;
     history.new_step = true;
@@ -615,20 +640,21 @@ extern "C" REX_FUNC(sub_82902FC0)
     {
       ctx.f1.f64 = WidenFov(base, controller, ctx.f1.f64);
     }
+    if (trace_view)
+    {
+      DebugView(base, controller, location, rotation, yaw_in, pitch_in, -1.0, true, -1.0f, scoped, ctx.f1.f64);
+    }
     return;
   }
-  uint32_t location = t_view_location, rotation = stack + kViewRotation;
   ScopeSample raw_scope{};
   if (scope_log)
   {
     raw_scope = ReadScopeSample(base, location, rotation);
   }
-  float yaw_in = LoadF32(base, rotation + 4);
   double fov = ctx.f1.f64;
   float fraction = 1.0f;
   bool interpolate = REXCVAR_GET(ao2_interp_camera) && ao2::decouple::Active();
   bool interpolated = interpolate && Interpolate(base, controller, location, rotation, fov, fraction, scoped);
-  float yaw_out = LoadF32(base, rotation + 4);
   uint32_t step = ao2::decouple::WorldStep();
   double alpha = ao2::decouple::Alpha();
   float predict_pitch = 0.0f, predict_yaw = 0.0f, orbit = -1.0f;
@@ -636,11 +662,6 @@ extern "C" REX_FUNC(sub_82902FC0)
   {
     orbit = Predict(base, controller, location, rotation, interpolated ? fraction : -1.0f, predict_pitch,
                     predict_yaw, fov);
-  }
-  if (interpolate)
-  {
-    DebugView(step, interpolated ? alpha : -1.0, yaw_in, yaw_out, !interpolated, predict_yaw, predict_pitch, orbit,
-              scoped, fov);
   }
   if (scoped)
   {
@@ -654,5 +675,10 @@ extern "C" REX_FUNC(sub_82902FC0)
   else
   {
     ctx.f1.f64 = WidenFov(base, controller, fov);
+  }
+  if (trace_view)
+  {
+    DebugView(base, controller, location, rotation, yaw_in, pitch_in, interpolated ? fraction : -1.0, false, orbit,
+              scoped, ctx.f1.f64);
   }
 }

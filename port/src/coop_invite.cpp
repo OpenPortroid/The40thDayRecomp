@@ -701,10 +701,10 @@ namespace
             {"state", st},
             {"sim_d", own.decouple ? "1" : "0"},
             {"sim_hz", std::to_string(own.sim_hz)},
-            {"sim_adaptive", own.adaptive_step ? "1" : "0"},
+            {"sim_timing", own.adaptive_step ? "2" : "0"},
             {"eff_d", effective.decouple ? "1" : "0"},
             {"eff_hz", std::to_string(effective.sim_hz)},
-            {"eff_adaptive", effective.adaptive_step ? "1" : "0"}};
+            {"eff_timing", effective.adaptive_step ? "2" : "0"}};
   }
 
   void OnPacket(const Address &from, const std::string &type, const Fields &f);
@@ -1103,9 +1103,9 @@ namespace
         Peer before = p;
         p.sim_known = !Get(f, "sim_hz").empty();
         p.sim_own = {Get(f, "sim_d") == "1", std::atoi(Get(f, "sim_hz", "60").c_str()),
-                     Get(f, "sim_adaptive") == "1"};
+                     Get(f, "sim_timing") == "2"};
         p.sim_effective = {Get(f, "eff_d") == "1", std::atoi(Get(f, "eff_hz", "60").c_str()),
-                           Get(f, "eff_adaptive") == "1"};
+                           Get(f, "eff_timing") == "2"};
         if (before.hosting != p.hosting || before.state != p.state || before.sim_known != p.sim_known ||
             !(before.sim_own == p.sim_own) || !(before.sim_effective == p.sim_effective))
         {

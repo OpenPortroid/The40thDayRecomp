@@ -105,8 +105,10 @@ namespace
   constexpr double kDueToleranceMs = 1.5;
   // Online, restart the clock after this many overdue steps.
   constexpr double kMaxBehindSteps = 4.0;
-  // Offline, bound a single step after a load or hitch, as in frame_time.cpp.
-  constexpr double kMaxOfflineStepMs = 100.0;
+  // Bound a single time report or offline step after a hitch.
+  constexpr double kMaxStepMs = 100.0;
+  // A long suspension is a load or a stalled connection, not a new rate.
+  constexpr double kResetOnlineClockMs = 250.0;
 
   double NowMs()
   {
@@ -159,6 +161,8 @@ namespace
   double g_next_sim_ms = 0;   // when the next simulation step is due; 0 = off
   double g_next_report_ms = 0; // online timing proposals, independent of wait-induced schedule slips
   double g_last_draw_ms = 0;  // start of the last frame
+  double g_draw_interval_ms = 0; // smoothed interval between presented views
+  bool g_slow_camera_cadence = false;
   uint32_t g_sim_steps = 0;   // since decoupling went on
   uint32_t g_world_steps = 0; // world ticks run (GEngine->Tick of a simulation step)
   double g_world_step_ms = 0; // start of the frame of the last world tick
@@ -217,8 +221,8 @@ namespace
       }
       if (!(pending == g_pending))
       {
-        Log("network game: next level with decouple %d, sim %d Hz (own: %d, %d Hz, %s)", pending.decouple,
-            pending.sim_hz, own.decouple, own.sim_hz, why);
+        Log("network game: next level with decouple %d, sim %d Hz, adaptive timing %d (%s)", pending.decouple,
+            pending.sim_hz, pending.decouple && pending.adaptive_step, why);
         g_pending = pending;
       }
       uint32_t frame = ao2::coop::SyncFrame(base);
@@ -305,6 +309,24 @@ namespace
     }
   } g_stats;
 
+  void NoteDrawStart(double now)
+  {
+    // Use the nominal simulation period. The actual step stretches at low
+    // FPS, so comparing against it would hide sustained render slowdown.
+    const double period = g_settings.decouple ? 1000.0 / g_settings.sim_hz : 25.0;
+    if (g_last_draw_ms > 0.0)
+    {
+      // Bound a single hitch's influence and wait for cadence to recover
+      // before re-enabling interpolation.
+      const double interval = std::min(now - g_last_draw_ms, 2.0 * period);
+      g_draw_interval_ms = g_draw_interval_ms > 0.0 ? g_draw_interval_ms + 0.25 * (interval - g_draw_interval_ms)
+                                                   : interval;
+      const double tolerance = g_slow_camera_cadence ? 0.5 * kDueToleranceMs : kDueToleranceMs;
+      g_slow_camera_cadence = g_draw_interval_ms > period + tolerance;
+    }
+    g_last_draw_ms = now;
+  }
+
   // The viewport draw of UGameEngine::Tick (0x829B4794), on the last
   // simulated state, the rand() states kept.
   void DrawOnly(PPCContext &ctx, uint8_t *base)
@@ -390,7 +412,7 @@ namespace ao2::decouple
     {
       return false;
     }
-    g_last_draw_ms = now;
+    NoteDrawStart(now);
     DrawOnly(ctx, base);
     uint32_t stack = ao2::guest::ScratchStack(ctx);
     ao2::guest::Call(ctx, base, kFenceBegin, stack, kRenderFence);
@@ -419,20 +441,27 @@ namespace ao2::decouple
     return t_drawing_paused_world;
   }
 
+  bool SlowCameraCadence()
+  {
+    return g_slow_camera_cadence;
+  }
+
   double Alpha()
   {
     return g_step_ms > 0.0 ? std::clamp((g_last_draw_ms - g_world_step_ms) / g_step_ms, 0.0, 1.0) : 0.0;
   }
 
-  bool BeginFrame(PPCContext &ctx, uint8_t *base, double *sim_dt, double *extra_ms)
+  bool BeginFrame(PPCContext &ctx, uint8_t *base, double *sim_dt, double *report_dt)
   {
     (void)ctx;
     *sim_dt = 0;
-    *extra_ms = -1;
+    *report_dt = 0.0;
     g_render_only = false;
     Settings previous = g_settings;
     bool was_network = g_network;
     Settings settings = Update(base);
+    const double now = NowMs();
+    NoteDrawStart(now);
     if (!settings.decouple)
     {
       g_next_sim_ms = 0;
@@ -445,8 +474,6 @@ namespace ao2::decouple
     {
       g_next_sim_ms = 0;
     }
-    double now = NowMs();
-    g_last_draw_ms = now;
     double period = 1000.0 / settings.sim_hz;
     // Draw-only needs something drawn by a simulation step before it.
     bool can_draw = g_sim_steps > 0 && LoadU32(base, kWorld) && ViewportClient(base);
@@ -476,16 +503,16 @@ namespace ao2::decouple
         // The lockstep bounds how far one player can get ahead. Over time
         // both clocks see the same step rate, including waits for input.
         // Keep the proposal clock separate from the pacing clock's slips.
-        if (g_next_report_ms == 0)
+        if (g_next_report_ms == 0 || now - g_next_report_ms > kResetOnlineClockMs)
         {
           g_next_report_ms = now;
         }
         const double overdue = std::max(0.0, now - g_next_report_ms - period);
         g_next_report_ms += period + overdue;
-        *extra_ms = std::min(overdue, kMaxOfflineStepMs - period);
+        *report_dt = std::min(period + overdue, kMaxStepMs) / 1000.0;
       }
       g_next_sim_ms += step;
-      g_step_ms = std::min(step, kMaxOfflineStepMs);
+      g_step_ms = std::min(step, kMaxStepMs);
       g_sim_steps++;
       *sim_dt = step == period ? 1.0 / settings.sim_hz : g_step_ms / 1000.0;
       g_stats.Frame(now, true);

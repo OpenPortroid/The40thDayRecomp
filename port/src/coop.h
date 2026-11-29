@@ -53,9 +53,8 @@ namespace ao2::coop
 
   // A player's frame record was replayed (sub_82C6FF88): its lockstep frame
   // (record +52, -1 = empty) and frame time (+56, whole milliseconds), the
-  // step's length (frame_time.cpp). Returns the milliseconds for the game's
-  // input replay, with any port timing extension decoded. Game thread.
-  int32_t NoteReplayedFrameMs(uint32_t frame, int32_t ms);
+  // step's length (frame_time.cpp). Game thread.
+  void NoteReplayedFrameMs(uint32_t frame, int32_t ms);
 
   // rand() (sub_82D807A8) returned; `state_before` was the shared state at its
   // call. With ao2_coop_rand_log, a number taken from it goes to rand.log
