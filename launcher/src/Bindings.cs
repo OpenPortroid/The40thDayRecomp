@@ -48,7 +48,7 @@ namespace AO40Launcher
             new Bind("left_trigger", "Aim (LT)", "RMB"),
             new Bind("action", "Action (A)", "E", "ao2_key_action"),
             new Bind("roll", "Roll / take cover (A)", "Space", "ao2_key_roll"),
-            new Bind("sprint", "Sprint (hold A) / slide down a ladder", "Shift", "ao2_key_sprint"),
+            new Bind("sprint", "Hold to sprint", "Shift", "ao2_key_sprint"),
             new Bind("x", "Reload / pick up a weapon (X)", "R"),
             new Bind("y", "Cycle guns / customize (Y)", "Q,MB4"),
             new Bind("b", "Melee / back (B)", "V,Backspace"),

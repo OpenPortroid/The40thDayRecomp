@@ -61,6 +61,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 
 #include <rex/cvar.h>
 #include <rex/hash.h>
@@ -343,6 +344,7 @@ namespace ao2::prompts
       kLS,
       kRS,
       kDpadButton,
+      kFeignDeath,
     };
 
     struct ButtonBind
@@ -366,6 +368,7 @@ namespace ao2::prompts
         {nullptr, "LS"},
         {nullptr, "RS"},
         {nullptr, "D-PAD"},
+        {"ao2_key_feign_death", ""},
     };
 
     // The menus' keys (shooter_keys.cpp) of the face buttons, bumpers and
@@ -440,7 +443,11 @@ namespace ao2::prompts
       int glyphs = -1;  // the buttons of another of them (the same picture, larger), -1 its own
     };
     constexpr int kPage = 0, kIcons = 1, kButtonA = 2, kButtonB = 3, kButtonX = 4, kButtonLB = 5, kButtonRB = 6,
-                  kExtra = 7;
+                  kFeignDeathPage = 7, kExtra = 8;
+
+    // A spare character of the HUD's Xbox360_18pt font, in the empty part of page 1.
+    constexpr char kFeignDeathLabel[] = "\x1f";
+    constexpr int kFeignDeathX = 8, kFeignDeathY = 168, kFeignDeathSize = 26;
     constexpr Texture kTextures[] = {
         {0x93F1C75762AF0572ull, kDxt45, 1024, 256, 0x40000, "font_page"},
         {0x2E6B83722EBE61EAull, kDxt45, 256, 256, 0x10000, "icon_page"},
@@ -449,6 +456,7 @@ namespace ao2::prompts
         {0x16BDCB3911C0EB89ull, kDxt45, 64, 64, 0x4000, "button_x"},
         {0x36332D6598F76DC8ull, kDxt45, 64, 64, 0x4000, "button_lb"},
         {0x89ED1E54E04B506Bull, kDxt45, 64, 64, 0x4000, "button_rb"},
+        {0x0F53852AF83D2115ull, kDxt45, 256, 256, 0x10000, "hud_font_page_1"},
         // The HUD's and the menus' other buttons (from kExtra on), found in
         // the packages: the minigame's A and X, the bars' buttons
         // in other styles and sizes, the sticks, Back / Start, the D-pad.
@@ -527,6 +535,8 @@ namespace ao2::prompts
     };
     constexpr int kN = 0, kNE = 1, kE = 2, kSE = 3, kS = 4, kSW = 5, kW = 6, kNW = 7;
     constexpr Glyph kGlyphs[] = {
+        {kFeignDeathPage, kFeignDeathX, kFeignDeathY, kFeignDeathX + kFeignDeathSize, kFeignDeathY + kFeignDeathSize,
+         kFeignDeath, -1, kRect, kFeignDeathSize - 4},
         // The font page (the PS3's buttons stay).
         {kPage, 7, 7, 26, 34, kLT, -1},
         {kPage, 40, 7, 59, 34, kRT, -1},
@@ -1592,10 +1602,40 @@ namespace ao2::prompts
       return false;
     }
 
-    // The FeignDeath_Start branch in sub_8247F5B0 builds "_+`" (LB + RB)
-    // and then measures and draws it with the HUD's controller glyph font.
-    // Keep the keyboard label and the font overrides scoped to that draw.
-    thread_local uint32_t g_feign_label_stack = 0;
+    // Font 6 is Xbox360_18pt (sub_8291A5C0). Define the spare character before
+    // the HUD measures it, so the description follows the new keycap's width.
+    bool InstallFeignDeathGlyph(uint8_t *base)
+    {
+      using ao2::guest::LoadU32;
+      using ao2::guest::StoreU32;
+      uint32_t engine = LoadU32(base, ao2::guest::kEngine);
+      uint32_t fonts = engine && LoadU32(base, engine + 164) > 6 ? LoadU32(base, engine + 160) : 0;
+      uint32_t font = fonts ? LoadU32(base, fonts + 6 * 4) : 0;
+      if (!font || LoadU32(base, font + 64) != 256 || LoadU32(base, font + 76) != 2 ||
+          LoadU32(base, font + 144) != 0)
+        return false;
+
+      constexpr uint32_t kCharacterSize = 20;
+      uint32_t characters = LoadU32(base, font + 60);
+      if (!characters)
+        return false;
+      uint32_t lb = characters + '_' * kCharacterSize;
+      if (LoadU32(base, lb) != 81 || LoadU32(base, lb + 4) != 136 ||
+          LoadU32(base, lb + 8) != 27 || LoadU32(base, lb + 12) != 26 || base[lb + 16] != 0)
+        return false;
+
+      uint32_t glyph = characters + kFeignDeathLabel[0] * kCharacterSize;
+      if (LoadU32(base, glyph + 12) != 0)
+        return LoadU32(base, glyph) == kFeignDeathX && LoadU32(base, glyph + 4) == kFeignDeathY &&
+               LoadU32(base, glyph + 8) == kFeignDeathSize && LoadU32(base, glyph + 12) == kFeignDeathSize &&
+               base[glyph + 16] == 1;
+      StoreU32(base, glyph, kFeignDeathX);
+      StoreU32(base, glyph + 4, kFeignDeathY);
+      StoreU32(base, glyph + 8, kFeignDeathSize);
+      base[glyph + 16] = 1; // Texture2D_1, the font's second texture.
+      StoreU32(base, glyph + 12, kFeignDeathSize);
+      return true;
+    }
   } // namespace
 
   bool KeyboardInputActive() { return LastInput() != 2; }
@@ -1681,6 +1721,13 @@ namespace ao2::prompts
     changed = changed || ((now_layer != layer || now_menu != menu) && keys);
     layer = now_layer;
     menu = now_menu;
+    static std::string feign_death_key;
+    std::string current_key = keys ? FirstToken(kBinds[kFeignDeath].cvar) : std::string{};
+    if (current_key != feign_death_key)
+    {
+      feign_death_key = std::move(current_key);
+      changed = true;
+    }
     if (changed)
     {
       g_generation.fetch_add(1, std::memory_order_release);
@@ -1784,6 +1831,8 @@ namespace ao2::prompts
       if (g.texture != page)
         continue;
       const Cap &cap = caps[next_cap++];
+      if (g.button == kFeignDeath && cap.Empty())
+        continue;
       Box cell = {float(g.x0 * kScale), float(g.y0 * kScale), float(g.x1 * kScale), float(g.y1 * kScale)};
       if (g.erase == kDisc)
       {
@@ -1862,38 +1911,14 @@ extern "C" REX_FUNC(__imp__sub_82401558);
 extern "C" REX_FUNC(sub_82401558)
 {
   using namespace ao2::prompts;
-  if (ctx.lr == 0x8247FB4C)
+  // FeignDeath_Start builds "_+`" (LB + RB). Substitute one character
+  // only for the keyboard player, keeping the same HUD font for the draw.
+  if (ctx.lr == 0x8247FB4C && FeignDeathUsesKeyboard(base, ctx.r25.u32) &&
+      !FirstToken(kBinds[kFeignDeath].cvar).empty() && InstallFeignDeathGlyph(base))
   {
-    g_feign_label_stack = 0;
-    if (FeignDeathUsesKeyboard(base, ctx.r25.u32))
-    {
-      std::string key = FirstToken("ao2_key_feign_death");
-      if (!key.empty() && key.size() <= 64 &&
-          std::all_of(key.begin(), key.end(), [](unsigned char ch) { return ch >= 32 && ch <= 126; }))
-      {
-        for (char &ch : key)
-          ch = char(std::toupper(static_cast<unsigned char>(ch)));
-        std::string label = "[" + key + "]";
-        uint32_t chars = ao2::guest::ScratchStack(ctx) + 256;
-        std::memcpy(base + chars, label.c_str(), label.size() + 1);
-        ctx.r4.u64 = chars;
-        g_feign_label_stack = ctx.r1.u32;
-      }
-    }
+    uint32_t chars = ao2::guest::ScratchStack(ctx) + 256;
+    std::memcpy(base + chars, kFeignDeathLabel, sizeof(kFeignDeathLabel));
+    ctx.r4.u64 = chars;
   }
   __imp__sub_82401558(ctx, base);
-}
-
-extern "C" REX_FUNC(__imp__sub_8291A5C0);
-extern "C" REX_FUNC(sub_8291A5C0)
-{
-  using ao2::prompts::g_feign_label_stack;
-  if (g_feign_label_stack && g_feign_label_stack == ctx.r1.u32 &&
-      (ctx.lr == 0x8247FCB4 || ctx.lr == 0x8247FD64))
-  {
-    ctx.r3.u64 = 4; // The same text font used for the prompt's description.
-    if (ctx.lr == 0x8247FD64)
-      g_feign_label_stack = 0;
-  }
-  __imp__sub_8291A5C0(ctx, base);
 }

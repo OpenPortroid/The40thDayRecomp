@@ -551,9 +551,8 @@ namespace AO40Launcher
             a("Feign death", "Притвориться мёртвым", "Feindre la mort", "Sich tot stellen", "Fingir la muerte", "Fingersi morti");
             a("Roll / take cover (A)", "Перекат / укрытие (A)", "Roulade / se mettre à couvert (A)", "Rolle / in Deckung (A)",
               "Rodar / cubrirse (A)", "Capriola / copertura (A)");
-            a("Sprint (hold A) / slide down a ladder", "Бег (удерживать A) / спуск по лестнице",
-              "Sprint (A maintenu) / glisser le long d'une échelle", "Sprint (A halten) / Leiter hinunterrutschen",
-              "Correr (mantener A) / deslizarse por una escalera", "Scatto (tieni premuto A) / scivola giù dalla scala");
+            a("Hold to sprint", "Бег (удерживать)", "Maintenir pour sprinter", "Zum Sprinten halten",
+              "Mantener para correr", "Tieni premuto per scattare");
             a("Primary weapon (with Y: D-pad up)", "Основное оружие (с Y: крестовина вверх)",
               "Arme principale (avec Y : croix haut)", "Primärwaffe (mit Y: Steuerkreuz oben)",
               "Arma principal (con Y: cruceta arriba)", "Arma primaria (con Y: croce su)");

@@ -77,13 +77,13 @@ keybind_x = "R"                        # X: reload / pick up a temporary weapon
 keybind_y = "Q,MB4"                    # Y: cycle guns (tap) / customize guns (hold)
 
 # A's parts (src/action_keys.cpp): the game gets them as inputs of their own,
-# the pad's A still does all of it. Same key format; in online co-op they
-# press A (the lockstep only carries pad input).
+# the pad's A still does all of it. In online co-op both players need
+# the updated input configuration to replay these keys.
 ao2_split_a = true
 ao2_key_action = "E"                   # action: use, open, pick up, high five
 ao2_key_feign_death = "H"              # feign death
 ao2_key_roll = "Space"                 # roll / dodge, take cover, vault
-ao2_key_sprint = "Shift"               # sprint (A held), slide down a ladder (B)
+ao2_key_sprint = "Shift"               # hold to sprint
 # Vehicles: throttle and brake / reverse (RT / LT on the pad, so the mouse
 # buttons too); A / D steer. In online co-op only the mouse buttons drive.
 ao2_key_thrust = "W"

@@ -24,8 +24,8 @@ namespace ao2::actionkeys
   void Attach(rex::ui::Window *window);
 
   // XInputGetState hook (game thread), the keyboard's user with its pad's
-  // `buttons`: pad buttons to add for the keys where they are not keys of
-  // their own (online co-op, no configuration, the weapon keys with Y held).
+  // `buttons`: pad buttons to add when split actions are disabled or for
+  // weapon-wheel navigation.
   uint16_t PadExtra(const uint8_t *base, uint16_t buttons);
 
   // The action key (E) is held in the game's window: a key event of its own,

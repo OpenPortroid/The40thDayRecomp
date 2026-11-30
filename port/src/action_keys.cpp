@@ -1,11 +1,9 @@
 // action_keys.cpp - Keyboard keys for single parts of the pad's buttons.
 //
 // On the pad A is the action, the roll, taking cover, vaulting and (held) the
-// sprint: the game picks by context. The keyboard gets a key for the action
-// and one for the roll / cover; the sprint key holds A itself (the game's
-// sprint started from the Dash intention alone but stopped at once: it goes
-// on while other intentions of A are held) and is also B's slide down a
-// ladder. The weapon keys pick a weapon through the weapon wheel.
+// sprint: the game picks by context. The keyboard sends separate key events
+// for use, roll / cover and sprint. The weapon keys pick a weapon directly
+// or through the weapon wheel.
 //
 // The game does not read buttons directly: TCCore.TCPlayerInput maps inputs
 // (ControlInputs: a name and the UE3 key that presses it, A_Cross =
@@ -16,7 +14,7 @@
 //  - Kb_Use (key Insert): the action - ContextSensitiveAction / Item1,
 //    HandSlap, CancelGrenade;
 //  - Kb_Roll (SpaceBar): Roll, Dodge, Vault, SlideIntoCover;
-//  - Kb_Sprint (LeftShift): SlideDown (a ladder; B on the pad);
+//  - Kb_Sprint (LeftShift): Dash;
 //  - Kb_FeignDeath (NumPadNine): both feign-death intentions, without LB/RB;
 //  - Kb_Thrust (NumPadEight) and Kb_Reverse (NumPadSeven): a vehicle's
 //    Vehicle_Thrust / Vehicle_ReverseTrust (RT / LT on the pad: the mouse
@@ -63,10 +61,10 @@
 // (ao2_weapon_wheel_ms), its D-pad direction added, then let go. While Y is
 // held (Q: the wheel is open) and outside the game (menus) they are the D-pad.
 //
-// Online co-op is a lockstep simulation of the exchanged pad input (coop.h):
-// most split bindings use their pad buttons online. Feign death sends its
-// NumPadNine key events through the gameplay viewport's frame recorder.
-// Each peer replays them using its mounted input configuration. A weapon
+// Online co-op is a lockstep simulation (coop.h). Use, roll / cover,
+// sprint and feign death send their key events through the gameplay
+// viewport's frame recorder. Both peers replay them using the same mounted
+// input configuration. A weapon
 // asked for online travels in the lockstep frame record: a key event of
 // NumPadOne / Two / Three (one per weapon class) goes into the gameplay
 // viewport's InputKey, which records it like the pad's buttons; the record's
@@ -112,11 +110,11 @@
 
 REXCVAR_DEFINE_BOOL(ao2_split_a, true, "Input",
                     "Keyboard: separate keys for the action, the roll / cover, the sprint and the weapons (on A "
-                    "and the D-pad on the pad); in online co-op they press those buttons");
+                    "and the D-pad on the pad)");
 REXCVAR_DEFINE_STRING(ao2_key_action, "E", "Input",
                       "Keyboard: the action (A's use, pick up, open...); comma-separated keys, none = nothing");
 REXCVAR_DEFINE_STRING(ao2_key_roll, "Space", "Input", "Keyboard: roll / take cover / vault (A)");
-REXCVAR_DEFINE_STRING(ao2_key_sprint, "Shift", "Input", "Keyboard: sprint (A held), slide down a ladder (B)");
+REXCVAR_DEFINE_STRING(ao2_key_sprint, "Shift", "Input", "Keyboard: hold to sprint");
 REXCVAR_DEFINE_STRING(ao2_key_feign_death, "H", "Input", "Keyboard: feign death (LB + RB on the pad)");
 REXCVAR_DEFINE_STRING(ao2_key_thrust, "W", "Input", "Keyboard: a vehicle's throttle (RT)");
 REXCVAR_DEFINE_STRING(ao2_key_reverse, "S", "Input", "Keyboard: a vehicle's brake / reverse (LT)");
@@ -158,7 +156,6 @@ namespace
     const char *key;    // the key event's name
     uint16_t pad;       // the pad button it is part of (pressed where it cannot be a key)
     bool weapon = false;    // a weapon key (the wheel; no key event)
-    bool holds_pad = false; // always holds `pad` too
     std::string keys;   // the setting `combos` were parsed from
     std::vector<std::vector<int>> combos;
     std::atomic<uint32_t> name{UINT32_MAX}; // GNames index of `key` (UINT32_MAX: not known)
@@ -185,7 +182,7 @@ namespace
   Action g_actions[kCount] = {
       {"Kb_Use", "Insert", kPadA},
       {"Kb_Roll", "SpaceBar", kPadA},
-      {"Kb_Sprint", "LeftShift", kPadA, false, true},
+      {"Kb_Sprint", "LeftShift", kPadA},
       {"Kb_Thrust", "NumPadEight", 0},
       {"Kb_Reverse", "NumPadSeven", 0},
       {"Kb_FeignDeath", "NumPadNine", 0},
@@ -344,9 +341,14 @@ namespace
   }
 
   // The keys can be key events of their own (else their pad buttons).
-  bool OwnKeys(const uint8_t *base)
+  bool SplitEnabled()
   {
-    return REXCVAR_GET(ao2_split_a) && g_mounted.load() && !ao2::coop::InNetworkGame(base);
+    return REXCVAR_GET(ao2_split_a) && g_mounted.load();
+  }
+
+  bool UsesKeyOnline(int action)
+  {
+    return action == kUse || action == kRoll || action == kSprint || action == kFeignDeath;
   }
 
   // A weapon key is the D-pad with the weapon wheel open (Y held) and outside
@@ -480,7 +482,7 @@ namespace
   // The keyboard input an intention also takes, nullptr for none.
   const char *ExtraInput(const std::string &name, const std::string &inputs)
   {
-    if (name == "SlideDown")
+    if (name == "Dash")
     {
       return g_actions[kSprint].input;
     }
@@ -497,8 +499,7 @@ namespace
     {
       return g_actions[kFeignDeath].input;
     }
-    // Dash: the sprint key holds A.
-    if (inputs.find("\"A_Cross\"") == std::string::npos || name == "A_Cross" || name == "Dash")
+    if (inputs.find("\"A_Cross\"") == std::string::npos || name == "A_Cross")
     {
       return nullptr;
     }
@@ -685,6 +686,24 @@ namespace
     ctx = saved;
   }
 
+  // TCPlayerInput keeps each control input's key, amount and change frame
+  // in a 28-byte entry. These values already include the replayed input in co-op.
+  uint32_t ControlInputForKey(const uint8_t *base, uint32_t input, uint32_t key)
+  {
+    if (key == UINT32_MAX)
+      return 0;
+    using ao2::guest::LoadU32;
+    uint32_t entries = LoadU32(base, input + 204);
+    uint32_t count = LoadU32(base, input + 208);
+    for (uint32_t i = 0; entries && i < count; ++i)
+    {
+      uint32_t entry = entries + i * 28;
+      if (LoadU32(base, entry + 8) == key && LoadU32(base, entry + 12) == 0)
+        return entry;
+    }
+    return 0;
+  }
+
   // The engine's button repeat delays (seconds), 0.2 / 0.1 when unreadable.
   void RepeatDelays(const uint8_t *base, uint32_t viewport, double &initial, double &repeat)
   {
@@ -817,7 +836,7 @@ namespace
   {
     SwitchWeapon(ctx, base, viewport);
     bool online = ao2::coop::InNetworkGame(base);
-    bool split = REXCVAR_GET(ao2_split_a) && g_mounted.load();
+    bool split = SplitEnabled();
     if (split || online)
     {
       LookUpNames(base);
@@ -832,7 +851,7 @@ namespace
     {
       Action &a = g_actions[i];
       uint32_t name = a.name.load();
-      if (i == kFeignDeath && online && !online_gameplay)
+      if (online && UsesKeyOnline(i) && !online_gameplay)
       {
         if (keys)
         {
@@ -840,7 +859,7 @@ namespace
         }
         continue;
       }
-      bool held = keys && (!online || i == kFeignDeath) && !a.weapon && name != UINT32_MAX && Held(i);
+      bool held = keys && (!online || UsesKeyOnline(i)) && !a.weapon && name != UINT32_MAX && Held(i);
       if (held && a.down)
       {
         if (now >= a.next_repeat)
@@ -939,14 +958,14 @@ namespace ao2::actionkeys
     {
       return extra;
     }
-    bool split = OwnKeys(base);
-    for (int i = 0; i < kCount; ++i)
+    if (!SplitEnabled())
     {
-      const Action &a = g_actions[i];
-      bool pad = !a.weapon && (a.holds_pad || !split || a.name.load() == UINT32_MAX);
-      if (pad && Held(i))
+      for (int i : {kUse, kRoll, kSprint})
       {
-        extra |= a.pad;
+        if (Held(i))
+        {
+          extra |= g_actions[i].pad;
+        }
       }
     }
     return extra;
@@ -1049,4 +1068,55 @@ extern "C" REX_FUNC(sub_82CFCD78)
     // Online co-op: the mouse's turn into the lockstep record (mouse_aim.cpp).
     ao2::mouse::AfterPadPoll(ctx, base, viewport);
   }
+}
+
+// TCPlayerInput::GetDigitalIntention.
+extern "C" REX_FUNC(__imp__sub_82DAB788);
+extern "C" REX_FUNC(sub_82DAB788)
+{
+  constexpr uint64_t kDash = uint64_t{848} << 32; // FName index and number.
+  constexpr uint8_t kNotHeld = 0, kHeld = 4;
+  if (ctx.r4.u64 == kDash && ctx.r5.u8 == kNotHeld)
+  {
+    // The original query returns true if any binding is up. A resting A
+    // button therefore cancelled an active Shift sprint (and vice versa).
+    // Keep the original answer for modes with no Dash input.
+    PPCContext held = ctx;
+    __imp__sub_82DAB788(ctx, base);
+    if (ctx.r3.u32)
+    {
+      held.r5.u64 = kHeld;
+      __imp__sub_82DAB788(held, base);
+      ctx.r3.u64 = held.r3.u32 == 0;
+    }
+    return;
+  }
+
+  // The controller tries SlideIntoCover before Roll and Dodge. All three
+  // normally trigger on release because A also sprints. Present the dedicated
+  // key's press as a release to those checks and mask its actual release.
+  constexpr uint32_t kCheckCover = 0x82489E64, kCheckRoll = 0x8248A2AC, kCheckDodge = 0x8248A2DC;
+  if (ctx.lr == kCheckCover || ctx.lr == kCheckRoll || ctx.lr == kCheckDodge)
+  {
+    using ao2::guest::LoadU32;
+    using ao2::guest::StoreU32;
+    uint32_t input = ctx.r3.u32;
+    uint32_t entry = ControlInputForKey(base, input, g_actions[kRoll].name.load());
+    if (entry)
+    {
+      uint32_t change = LoadU32(base, entry + 24);
+      if (change + 1 == LoadU32(base, input + 180) && !(change & 0x80000000))
+      {
+        uint32_t amount = LoadU32(base, entry + 20);
+        StoreU32(base, entry + 20, 0);
+        if (!amount)
+          StoreU32(base, entry + 24, change | 0x80000000);
+        __imp__sub_82DAB788(ctx, base);
+        StoreU32(base, entry + 20, amount);
+        StoreU32(base, entry + 24, change);
+        return;
+      }
+    }
+  }
+  __imp__sub_82DAB788(ctx, base);
 }
