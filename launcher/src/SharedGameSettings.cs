@@ -93,7 +93,7 @@ namespace AO40Launcher
             double number;
             return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out number) &&
                 !double.IsNaN(number) && !double.IsInfinity(number)
-                ? number.ToString("0.###", CultureInfo.InvariantCulture) : null;
+                ? number.ToString("0.######", CultureInfo.InvariantCulture) : null;
         }
 
         // Startup flags let players configure a build before it has a settings folder.

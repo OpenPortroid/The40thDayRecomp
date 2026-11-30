@@ -70,6 +70,7 @@
 #include "action_keys.h"
 #include "gpu/native/texture_loader.h"
 #include "guest_call.h"
+#include "ue3_reflect.h"
 #include "menu_mouse.h"
 #include "mouse_aim.h"
 #include "split_join.h"
@@ -345,6 +346,7 @@ namespace ao2::prompts
       kRS,
       kDpadButton,
       kFeignDeath,
+      kVault,
     };
 
     struct ButtonBind
@@ -369,6 +371,7 @@ namespace ao2::prompts
         {nullptr, "RS"},
         {nullptr, "D-PAD"},
         {"ao2_key_feign_death", ""},
+        {"ao2_key_roll", "SPACE"},
     };
 
     // The menus' keys (shooter_keys.cpp) of the face buttons, bumpers and
@@ -537,6 +540,8 @@ namespace ao2::prompts
     constexpr Glyph kGlyphs[] = {
         {kFeignDeathPage, kFeignDeathX, kFeignDeathY, kFeignDeathX + kFeignDeathSize, kFeignDeathY + kFeignDeathSize,
          kFeignDeath, -1, kRect, kFeignDeathSize - 4},
+        {kFeignDeathPage, 72, kFeignDeathY, 72 + kFeignDeathSize, kFeignDeathY + kFeignDeathSize, kA, -1, kRect, kFeignDeathSize - 4},
+        {kFeignDeathPage, 40, kFeignDeathY, 40 + kFeignDeathSize, kFeignDeathY + kFeignDeathSize, kVault, -1, kRect, kFeignDeathSize - 4},
         // The font page (the PS3's buttons stay).
         {kPage, 7, 7, 26, 34, kLT, -1},
         {kPage, 40, 7, 59, 34, kRT, -1},
@@ -1580,9 +1585,9 @@ namespace ao2::prompts
       return fn ? fn() : 0;
     }
 
-    bool FeignDeathUsesKeyboard(const uint8_t *base, uint32_t hud_item)
+    bool HudUsesKeyboard(const uint8_t *base, uint32_t hud_item)
     {
-      if (!REXCVAR_GET(ao2_keyboard_prompts) || !ao2::actionkeys::FeignDeathAvailable())
+      if (!REXCVAR_GET(ao2_keyboard_prompts))
         return false;
       if (!ao2::split::Playing())
         return LastInput() != 2;
@@ -1604,7 +1609,7 @@ namespace ao2::prompts
 
     // Font 6 is Xbox360_18pt (sub_8291A5C0). Define the spare character before
     // the HUD measures it, so the description follows the new keycap's width.
-    bool InstallFeignDeathGlyph(uint8_t *base)
+    bool InstallHudGlyph(uint8_t *base, char code, uint32_t x)
     {
       using ao2::guest::LoadU32;
       using ao2::guest::StoreU32;
@@ -1624,12 +1629,12 @@ namespace ao2::prompts
           LoadU32(base, lb + 8) != 27 || LoadU32(base, lb + 12) != 26 || base[lb + 16] != 0)
         return false;
 
-      uint32_t glyph = characters + kFeignDeathLabel[0] * kCharacterSize;
+      uint32_t glyph = characters + code * kCharacterSize;
       if (LoadU32(base, glyph + 12) != 0)
-        return LoadU32(base, glyph) == kFeignDeathX && LoadU32(base, glyph + 4) == kFeignDeathY &&
+        return LoadU32(base, glyph) == x && LoadU32(base, glyph + 4) == kFeignDeathY &&
                LoadU32(base, glyph + 8) == kFeignDeathSize && LoadU32(base, glyph + 12) == kFeignDeathSize &&
                base[glyph + 16] == 1;
-      StoreU32(base, glyph, kFeignDeathX);
+      StoreU32(base, glyph, x);
       StoreU32(base, glyph + 4, kFeignDeathY);
       StoreU32(base, glyph + 8, kFeignDeathSize);
       base[glyph + 16] = 1; // Texture2D_1, the font's second texture.
@@ -1728,6 +1733,10 @@ namespace ao2::prompts
       feign_death_key = std::move(current_key);
       changed = true;
     }
+    static std::string last_roll;
+    std::string roll = keys ? FirstToken("ao2_key_roll") : std::string{};
+    changed |= roll != last_roll;
+    last_roll = std::move(roll);
     if (changed)
     {
       g_generation.fetch_add(1, std::memory_order_release);
@@ -1911,14 +1920,61 @@ extern "C" REX_FUNC(__imp__sub_82401558);
 extern "C" REX_FUNC(sub_82401558)
 {
   using namespace ao2::prompts;
+  // TU3: the HUD has chosen its default icon. r30 is the selected
+  // context action; its FName at +16 also selects the stock overrides.
+  if (ctx.lr == 0x8247F670 && ctx.r30.u32 && HudUsesKeyboard(base, ctx.r25.u32))
+  {
+    auto action = ao2::ue3::Name(base, ao2::guest::LoadU32(base, ctx.r30.u32 + 16));
+    char glyph = 0;
+    if ((action == "Vault" || action == "Vaulting") && InstallHudGlyph(base, 0x1e, 40))
+      glyph = 0x1e;
+    else if (action == "TieGuard" || action == "TieDown" || action == "HostageLock_AdvancedLock_DownAndTie")
+    {
+      if (InstallHudGlyph(base, 0x1d, 72))
+        glyph = 0x1d;
+    }
+    if (glyph)
+    {
+      uint32_t chars = ao2::guest::ScratchStack(ctx) + 256;
+      base[chars] = glyph;
+      base[chars + 1] = 0;
+      ctx.r4.u64 = chars;
+    }
+  }
   // FeignDeath_Start builds "_+`" (LB + RB). Substitute one character
   // only for the keyboard player, keeping the same HUD font for the draw.
-  if (ctx.lr == 0x8247FB4C && FeignDeathUsesKeyboard(base, ctx.r25.u32) &&
-      !FirstToken(kBinds[kFeignDeath].cvar).empty() && InstallFeignDeathGlyph(base))
+  if (ctx.lr == 0x8247FB4C && ao2::actionkeys::FeignDeathAvailable() && HudUsesKeyboard(base, ctx.r25.u32) &&
+      !FirstToken(kBinds[kFeignDeath].cvar).empty() && InstallHudGlyph(base, kFeignDeathLabel[0], kFeignDeathX))
   {
     uint32_t chars = ao2::guest::ScratchStack(ctx) + 256;
     std::memcpy(base + chars, kFeignDeathLabel, sizeof(kFeignDeathLabel));
     ctx.r4.u64 = chars;
   }
   __imp__sub_82401558(ctx, base);
+}
+
+
+// The vault tutorial embeds the controller A in its localized sentence.
+// The guest returns an owned ANSI FString; shorten just its button markup.
+extern "C" REX_FUNC(__imp__sub_827072D0);
+extern "C" REX_FUNC(sub_827072D0)
+{
+  uint32_t key = ctx.r5.u32;
+  bool vault = key && std::strcmp(reinterpret_cast<const char *>(base + key), "Vault") == 0;
+  __imp__sub_827072D0(ctx, base);
+  if (!vault || !ctx.r3.u32 || !REXCVAR_GET(ao2_keyboard_prompts) || !ao2::prompts::KeyboardInputActive())
+    return;
+  uint32_t result = ctx.r3.u32;
+  uint32_t addr = ao2::guest::LoadU32(base, result);
+  uint32_t length = ao2::guest::LoadU32(base, result + 4);
+  if (!addr || length < 2 || length > 4096) return;
+  char *data = reinterpret_cast<char *>(base + addr);
+  std::string_view line(data, length - 1);
+  constexpr std::string_view tag = "<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>";
+  size_t at = line.find(tag);
+  auto bind = ao2::prompts::FirstToken("ao2_key_roll");
+  if (at == line.npos || bind.empty() || bind.size() > tag.size()) return;
+  std::memcpy(data + at, bind.data(), bind.size());
+  std::memmove(data + at + bind.size(), data + at + tag.size(), length - at - tag.size());
+  ao2::guest::StoreU32(base, result + 4, uint32_t(length - tag.size() + bind.size()));
 }

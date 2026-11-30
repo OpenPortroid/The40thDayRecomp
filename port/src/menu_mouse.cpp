@@ -42,6 +42,7 @@
 #include "ue3_reflect.h"
 
 #include <windows.h>
+#include <utility>
 
 #include <algorithm>
 #include <atomic>
@@ -406,7 +407,8 @@ namespace
     {
       // Shape hits; where two items' shapes overlap the later one (lower on
       // the screen) wins.
-      if (HitTest(ctx, base, view, Control(group, i) + ".mView.mClip", x, y))
+      const std::string clip = Control(group, i) + ".mView.mClip";
+      if (HitTest(ctx, base, view, clip, x, y))
       {
         hit = i;
       }
@@ -1375,7 +1377,7 @@ namespace
     {
       for (size_t n = 0; n < buttons.size(); ++n)
       {
-        bool bare = buttons[n] == kLeftTriggerButton || buttons[n] == kRightTriggerButton;
+        bool bare = buttons[n] == kLeftTriggerButton || buttons[n] == kRightTriggerButton || buttons[n] == 0x0080;
         if (shown[n] && (dx == 0 || !bare) &&
             HitTest(ctx, base, view, helpbar + ".helpbarbutton" + std::to_string(n), x - dx, y))
         {
@@ -1427,21 +1429,26 @@ namespace
   // Steps a TeaHighlightGroup (highlightNextControl / highlightPreviousControl,
   // as the pad's handler does) from `selection` to `target`; true if it
   // stepped. The selection itself follows later (the group's observers are
-  // told after the call), so the steps are counted, not looked at.
+  // told after the call), so use the index returned by the group. It skips disabled controls.
   bool StepGroupTo(PPCContext &ctx, uint8_t *base, uint32_t view, const std::string &group,
                    const std::string &selection, int target)
   {
     int now = int(Number(ctx, base, view, selection, -1.0));
-    if (now < 0 || now == target)
+    if (now < 0 || IsTrue(Invoke(ctx, base, view, Control(group, target) + ".getState", {"Highlighted"})))
     {
       return false;
     }
     const std::string method = group + (target < now ? ".highlightPreviousControl" : ".highlightNextControl");
-    for (int n = std::abs(target - now); n > 0; --n)
+    int count = std::clamp(int(Number(ctx, base, view, group + ".mControls.length", 0)), 0, 64);
+    for (int n = 0; n < count; ++n)
     {
-      Invoke(ctx, base, view, method, {});
+      Value selected = Invoke(ctx, base, view, method, {});
+      if (selected.type != kTypeNumber || selected.n < 0)
+        break;
+      if (selected.n == target)
+        return true;
     }
-    return true;
+    return false;
   }
 
   // The shop's state the pad's handler looks at before anything, and a
@@ -1464,6 +1471,35 @@ namespace
            HitTest(ctx, base, view, clip, x, y);
   }
 
+  // A tab's label clip and button art may extend across the neighbour.
+  // Compare distances to the four label centres in the common parent space.
+  int ShopTabAt(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y)
+  {
+    const std::string tabs = kScreen + ".mScreen.mcWeaponTypeSelection";
+    double nearest = 1e20;
+    int result = -1;
+    for (int i = 0; i < 4; ++i)
+    {
+      std::string button = tabs + ".WeaponButton" + std::to_string(i);
+      if (!HitTest(ctx, base, view, button, x, y))
+        continue;
+      std::string field = button + ".mText.mText";
+      double width = Number(ctx, base, view, field + "._width", 0);
+      double mouse = Number(ctx, base, view, button + ".mText._xmouse", 1e10) -
+                     Number(ctx, base, view, field + "._x", 0);
+      double distance = std::abs(mouse - width * 0.5);
+      if (distance < nearest)
+      {
+        nearest = distance;
+        result = i;
+      }
+    }
+    return result;
+  }
+
+  uint32_t pending_tab_view = 0;
+  int pending_tab = -1;
+
   Target ShopTarget(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y)
   {
     Target t;
@@ -1474,10 +1510,19 @@ namespace
       t.click = kButtonB;
       return t;
     }
-    if (IsTrue(GetVariable(ctx, base, view, kScreen + ".mInFreeCamMode")) || ShopBusy(ctx, base, view))
-    {
+    if (IsTrue(GetVariable(ctx, base, view, kScreen + ".mInFreeCamMode")))
       return t;
+    if (Number(ctx, base, view, kScreen + ".mCurrentMode", -1) == 0)
+    {
+      t.index = ShopTabAt(ctx, base, view, x, y);
+      if (t.index >= 0)
+      {
+        t.id = kShopTabId + t.index;
+        return t;
+      }
     }
+    if (ShopBusy(ctx, base, view))
+      return t;
     const std::string clips = kScreen + ".mScreen";
     if (Number(ctx, base, view, kScreen + ".mCurrentMode", 0.0) == 0.0)
     {
@@ -1492,13 +1537,6 @@ namespace
       {
         t.id = kShopArrowDownId;
         t.click = kButtonDown;
-        return t;
-      }
-      t.group = kScreen + ".mWeaponTypeHighlightGroup";
-      t.index = GroupItemAt(ctx, base, view, t.group, x, y);
-      if (t.index >= 0)
-      {
-        t.id = kShopTabId + t.index;
         return t;
       }
       // The rows shown: spots 0..kNumWeaponsDisplayed-1 (the list's spots
@@ -1624,14 +1662,8 @@ namespace
     }
     if (t.id >= kShopTabId && t.id < kShopGunId)
     {
-      // The group's own way, as LT / RT step it (highlightNext/Previous:
-      // the tab's Highlight callback builds its list), straight to the tab in
-      // one go. setState alone left the group on the old tab.
-      if (StepGroupTo(ctx, base, view, kScreen + ".mWeaponTypeHighlightGroup", kScreen + ".mWeaponTypeSelection",
-                      t.index))
-      {
-        Invoke(ctx, base, view, kScreen + ".playSound", {"Play_WC_Scroll_Weapon_Class"});
-      }
+      pending_tab = t.index;
+      pending_tab_view = view;
       return 0;
     }
     if (t.id >= kShopCategoryId && t.id < kShopPartId)
@@ -1659,21 +1691,34 @@ namespace
   // builds the new tab's list kWeaponTypeTimeout (500 ms) after the tab is
   // highlighted (mWeaponTypeTimeout, highlightWeapon) and takes no other
   // LT / RT for kCategorySwapTimeout (mCategorySwapTimeout, OnEndTimeout):
-  // both are run now.
+  // only the list rebuild is run now.
   void ShopTick(PPCContext &ctx, uint8_t *base, uint32_t view)
   {
-    auto pending = [&](const char *name) {
-      uint32_t type = GetVariable(ctx, base, view, kScreen + "." + name).type;
-      return type != kTypeUndefined && type != kTypeNull;
-    };
-    if (pending("mWeaponTypeTimeout"))
+    if (pending_tab < 0 || pending_tab_view != view) return;
+    const std::string group = kScreen + ".mWeaponTypeHighlightGroup";
+    if (Number(ctx, base, view, kScreen + ".mCurrentMode", -1) != 0 ||
+        !IsTrue(Invoke(ctx, base, view, Control(group, pending_tab) + ".isEnabled", {})))
     {
-      Invoke(ctx, base, view, kScreen + ".highlightWeapon", {});
+      pending_tab = -1;
+      return;
     }
-    if (pending("mCategorySwapTimeout"))
+    // Let the movie finish rebuilding the current weapon list before another
+    // selection. A burst of clicks replaces the destination, not the timer.
+    Value timer = GetVariable(ctx, base, view, kScreen + ".mWeaponTypeTimeout");
+    if ((timer.type != kTypeUndefined && timer.type != kTypeNull) || ShopBusy(ctx, base, view)) return;
+    int current = int(Number(ctx, base, view, kScreen + ".mWeaponTypeSelection", -1));
+    if (current == pending_tab || current < 0)
     {
-      Invoke(ctx, base, view, kScreen + ".OnEndTimeout", {});
+      pending_tab = -1;
+      return;
     }
+    static uint32_t last_step = 0;
+    if (GetTickCount() - last_step < 500) return;
+    last_step = GetTickCount();
+    Value selected = Invoke(ctx, base, view, group + (pending_tab < current ? ".highlightPreviousControl" : ".highlightNextControl"), {});
+    if (selected.type != kTypeNumber || selected.n < 0 || selected.n == pending_tab)
+      pending_tab = -1;
+
   }
 
   // The wheel on the parts (mode 1) scrolls them; on the categories, and
@@ -1721,28 +1766,6 @@ namespace
 
   // The gun's picture (the render target behind the lists): a drag from it
   // turns the gun.
-  bool ShopOnModel(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y)
-  {
-    // The picture spans the lists' column too (240..1040 x 100..552 of the
-    // stage): their boxes are not the gun.
-    const std::string clip = kScreen + ".mScreen.WeaponRenderTarget";
-    if (!IsTrue(GetVariable(ctx, base, view, clip + "._visible")) || !HitTest(ctx, base, view, clip, x, y))
-    {
-      return false;
-    }
-    for (const char *list : {".mScreen.mcWeaponScrollList", ".mScreen.mcPartCategorySelection",
-                             ".mScreen.mcPartScrollList"})
-    {
-      const std::string box = kScreen + list;
-      if (IsTrue(GetVariable(ctx, base, view, box + "._visible")) &&
-          IsTrue(Invoke(ctx, base, view, box + ".hitTest", {x, y, 0})))
-      {
-        return false;
-      }
-    }
-    return true;
-  }
-
   Target FindTarget(PPCContext &ctx, uint8_t *base, const Movie &m, int32_t x, int32_t y)
   {
     bool shop = IsShop(m);
@@ -2210,6 +2233,7 @@ namespace ao2::menumouse
     // movies are up (the HUD, prompts): the mouse aims. In split-screen the
     // game goes on turning the cameras under the shop: the shop is a menu
     // there all the same.
+    if (!shop) pending_tab = -1;
     bool split_shop = shop && ao2::split::Playing();
     {
       int owner = -1;
@@ -2448,17 +2472,6 @@ namespace ao2::menumouse
           g_last_click_item = g_double_click ? -1 : item;
           g_last_click_movie = screen->object;
           g_last_click_time = now;
-        }
-        // A click on the shop's gun off the items looks at it: the free camera
-        // (R3, the helpbar's "examine"), where the button held on turns it.
-        // The camera only turns there: the right stick outside it switched
-        // the tabs.
-        if (click && item < 0 && IsShop(*screen) && ShopOnModel(ctx, base, screen->view, x, y) &&
-            !IsTrue(GetVariable(ctx, base, screen->view, kScreen + ".mInFreeCamMode")) &&
-            !ShopBusy(ctx, base, screen->view))
-        {
-          g_click_buttons = kButtonR3;
-          g_click_polls = 2;
         }
         // A click points at its item again: the pad may have moved the
         // highlight since the cursor came onto it.

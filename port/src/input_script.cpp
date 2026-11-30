@@ -409,6 +409,8 @@ static void PadPoll(PPCContext &ctx, uint8_t *base, uint32_t user, uint32_t stat
   {
     // The menus take the mouse and Esc (menu_mouse.cpp).
     ao2::menumouse::OnPadPoll(ctx, base, state);
+    if (ctx.r3.u32 == 0 && ao2::actionkeys::SeparateCrouchHeld())
+      base[state + 5] &= ~0x40; // keyboard crouch now has its own recorded input
     // Walking, the diagonals, the wheel, aim toggle (shooter_keys.cpp).
     if (ctx.r3.u32 == 0 && caller != kAfterOnlinePadCheck)
     {

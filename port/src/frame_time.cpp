@@ -40,6 +40,7 @@
 
 #include "aspect_ratio.h"
 #include "coop.h"
+#include "guest_call.h"
 #include "decouple.h"
 
 REXCVAR_DEFINE_BOOL(ao2_frame_time_fix, true, "Gameplay",
@@ -145,6 +146,36 @@ namespace ao2::coop
     }
   }
 } // namespace ao2::coop
+
+// TU3 frame-sync lead check. The guest divides its latency budget by the
+// observed step duration. Repeated waits inflate that duration and shrink
+// the window again. Keep at least the window for the scheduled sim rate.
+extern "C" REX_FUNC(__imp__sub_82C76248);
+extern "C" REX_FUNC(sub_82C76248)
+{
+  const uint32_t sync = ctx.r3.u32, out = ctx.r4.u32;
+  __imp__sub_82C76248(ctx, base);
+  const double period = ao2::decouple::SimPeriodMs();
+  if (!g_in_tick || period <= 0 || !ao2::coop::InNetworkGame(base))
+  {
+    return;
+  }
+  using ao2::guest::LoadU32;
+  const int32_t floor_ms = int32_t(LoadU32(base, sync + 72));
+  const int32_t ceiling_ms = int32_t(LoadU32(base, sync + 76));
+  if (floor_ms < 0 || ceiling_ms < floor_ms || ceiling_ms > 1000)
+  {
+    return;
+  }
+  const int64_t latency = int32_t(LoadU32(base, sync + 280));
+  const auto budget = std::clamp<int64_t>(latency + 50, floor_ms, ceiling_ms);
+  const int32_t needed = int32_t(LoadU32(base, sync + 96)) - int32_t(std::ceil(budget / period));
+  if (needed < int32_t(LoadU32(base, out)))
+  {
+    ao2::guest::StoreU32(base, out, uint32_t(needed));
+    ctx.r3.u64 = needed > 0 && int32_t(LoadU32(base, sync + 100)) < needed;
+  }
+}
 
 extern "C" REX_FUNC(__imp__sub_82C9C510);
 extern "C" REX_FUNC(sub_82C9C510)

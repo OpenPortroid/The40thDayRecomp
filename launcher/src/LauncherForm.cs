@@ -37,6 +37,7 @@ namespace AO40Launcher
         public Func<int, string> DropName; // in the open list, instead of Name
         // Slider
         public double Min, Max, Step;
+        public double DisplayScale = 1;
         public Func<double, string> Format;
         // Text
         public int MaxLen = 200;
@@ -818,7 +819,8 @@ namespace AO40Launcher
             return new Row
             {
                 Kind = RowKind.Slider, Label = label, Key = key, Min = min, Max = max, Step = step, Desc = desc,
-                Format = v => percent ? (100 * v).ToString("0", CultureInfo.InvariantCulture) + "%"
+                DisplayScale = percent ? 100 : 1,
+                Format = v => percent ? (100 * v).ToString("0.####", CultureInfo.InvariantCulture) + "%"
                     : v.ToString("0", CultureInfo.InvariantCulture)
             };
         }
@@ -902,7 +904,7 @@ namespace AO40Launcher
                 {
                     Kind = RowKind.Slider, Label = "Render resolution", Key = "render_scale",
                     Min = 1, Max = 4, Step = 0.25,
-                    Format = v => ((int)(720 * v)) + "p",
+                    DisplayScale = 720, Format = v => ((int)Math.Round(720 * v)) + "p",
                     Desc = "Internal resolution the game is rendered at (the console original is 720p). " +
                            "Use 1× on a weak graphics card; 3× and 4× are for powerful ones."
                 },
@@ -925,7 +927,7 @@ namespace AO40Launcher
             };
 
             // Controls
-            Func<double, string> times = v => v.ToString("0.00", CultureInfo.InvariantCulture);
+            Func<double, string> times = v => v.ToString("0.00####", CultureInfo.InvariantCulture);
             var effects = new List<Row>
             {
                 SharedChoice("Anisotropic filtering", "anisotropy", new[] { "0", "2", "4", "8", "16" },
@@ -1565,6 +1567,7 @@ namespace AO40Launcher
                 {
                     if (dir == 0)
                     {
+                        EditNumber(r);
                         return;
                     }
                     SetSlider(r, S.Double(r.Key) + dir * r.Step);
@@ -1614,6 +1617,50 @@ namespace AO40Launcher
             }
             S.Save();
             LayoutRows();
+        }
+
+        TextBox numberEditor;
+        Row editingNumber;
+
+        void EditNumber(Row r)
+        {
+            if (numberEditor != null) FinishNumber(true);
+            editingNumber = r;
+            numberEditor = new TextBox {
+                BorderStyle = BorderStyle.None, TextAlign = HorizontalAlignment.Center,
+                BackColor = TextBoxBack, ForeColor = PaperHi, Font = fReading,
+                Bounds = ToDevice(new RectangleF(ValueX + ValueW - 64, r.Y + (r.H - 20) / 2, 60, 20)),
+                Text = (S.Double(r.Key) * r.DisplayScale).ToString("0.######", CultureInfo.CurrentCulture)
+            };
+            Controls.Add(numberEditor);
+            numberEditor.BringToFront();
+            numberEditor.Leave += NumberLeave;
+            numberEditor.Focus();
+            numberEditor.SelectAll();
+        }
+
+        void NumberLeave(object sender, EventArgs e) { FinishNumber(true); }
+
+        void FinishNumber(bool commit)
+        {
+            var box = numberEditor;
+            if (box == null) return;
+            var row = editingNumber;
+            numberEditor = null;
+            editingNumber = null;
+            box.Leave -= NumberLeave;
+            double typed;
+            if (commit && double.TryParse(box.Text.Replace(',', '.'), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out typed) && !double.IsNaN(typed) && !double.IsInfinity(typed))
+            {
+                double v = Math.Max(row.Min, Math.Min(row.Max, typed / row.DisplayScale));
+                if (row.Step >= 1) v = Math.Round(v);
+                S[row.Key] = v.ToString("0.######", CultureInfo.InvariantCulture);
+                SaveSharedSetting(row.Key);
+                S.Save();
+            }
+            box.Dispose();
+            Invalidate();
         }
 
         void SetSlider(Row r, double v)
@@ -2031,6 +2078,15 @@ namespace AO40Launcher
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
+            if (numberEditor != null)
+            {
+                if (keyData == Keys.Enter || keyData == Keys.Escape)
+                {
+                    FinishNumber(keyData == Keys.Enter);
+                    return true;
+                }
+                return base.ProcessCmdKey(ref msg, keyData);
+            }
             UsePad(false);
             if (confirm != null)
             {
@@ -3190,7 +3246,7 @@ namespace AO40Launcher
                 {
                     // The game's options meter: thin ticks, the bright ones cut at the value; the number after it.
                     double v = S.Double(r.Key);
-                    var track = new RectangleF(vx + 6, r.Y + r.H / 2 - 7, ValueW - 68, 14);
+                    var track = new RectangleF(vx + 6, r.Y + r.H / 2 - 7, ValueW - 90, 14);
                     float t = (float)((v - r.Min) / (r.Max - r.Min));
                     t = Math.Max(0, Math.Min(1, t));
                     Color on = !enabled ? TextOff : selected ? Color.White : Paper;
@@ -3198,14 +3254,20 @@ namespace AO40Launcher
                     float displayed = MotionValue("slider:" + r.Key, t, immediate: dragging != null);
                     Meter(g, track, displayed, on, off);
                     var number = new RectangleF(track.Right + 8, r.Y, vr.Right - track.Right - 8, r.H);
+                    number.Y += 5;
+                    number.Height -= 10;
+                    FieldPlate(g, number, selected, editingNumber == r);
+                    if (enabled && (selected || IsHover(id + "#")))
+                        Line(g, editingNumber == r ? Blood : Paper, number.Right - 22, number.Bottom - 3,
+                             number.Right - 9, number.Bottom - 3, 1.5f);
                     using (var fmt = CenterFmt())
                     {
-                        fmt.Alignment = StringAlignment.Far;
-                        DrawText(g, r.Format(v), fReading, valColor, number, fmt);
+                        DrawText(g, r.Format(v), fReading, enabled ? PaperHi : TextOff, number, fmt);
                     }
                     AddHot(rr, id, null, index);
                     if (enabled)
                     {
+                        AddHot(number, id + "#", () => EditNumber(r), index);
                         var drag = new RectangleF(track.X - 8, r.Y, track.Width + 16, r.H);
                         Hot h = AddHot(drag, id + "~", null, index);
                         h.Drag = px =>

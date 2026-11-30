@@ -31,6 +31,7 @@ namespace ao2::actionkeys
   // The action key (E) is held in the game's window: a key event of its own,
   // no pad button (a route recording notes it as A).
   bool UseKeyHeld();
+  bool SeparateCrouchHeld();
 
   // The HUD can show the dedicated feign-death bind once the game knows its input.
   bool FeignDeathAvailable();

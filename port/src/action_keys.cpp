@@ -78,6 +78,7 @@
 #include "gfx_input_lock.h"
 #include "guest_call.h"
 #include "mouse_aim.h"
+#include "menu_mouse.h"
 #include "perf_host.h"
 #include "shooter_keys.h"
 #include "ue3_reflect.h"
@@ -170,6 +171,7 @@ namespace
     kUse,
     kRoll,
     kSprint,
+    kCrouch,
     kThrust,
     kReverse,
     kFeignDeath,
@@ -183,6 +185,7 @@ namespace
       {"Kb_Use", "Insert", kPadA},
       {"Kb_Roll", "SpaceBar", kPadA},
       {"Kb_Sprint", "LeftShift", kPadA},
+      {"Kb_Crouch", "Semicolon", 0},
       {"Kb_Thrust", "NumPadEight", 0},
       {"Kb_Reverse", "NumPadSeven", 0},
       {"Kb_FeignDeath", "NumPadNine", 0},
@@ -228,6 +231,8 @@ namespace
       return REXCVAR_GET(ao2_key_roll);
     case kSprint:
       return REXCVAR_GET(ao2_key_sprint);
+    case kCrouch:
+      return rex::cvar::GetFlagByName("keybind_lstick_press");
     case kThrust:
       return REXCVAR_GET(ao2_key_thrust);
     case kReverse:
@@ -348,7 +353,7 @@ namespace
 
   bool UsesKeyOnline(int action)
   {
-    return action == kUse || action == kRoll || action == kSprint || action == kFeignDeath;
+    return action == kUse || action == kRoll || action == kSprint || action == kFeignDeath || action == kCrouch;
   }
 
   // A weapon key is the D-pad with the weapon wheel open (Y held) and outside
@@ -482,6 +487,12 @@ namespace
   // The keyboard input an intention also takes, nullptr for none.
   const char *ExtraInput(const std::string &name, const std::string &inputs)
   {
+    if (name == "TieDown" || name == "HostageLock_GoDown")
+    {
+      return g_actions[kUse].input;
+    }
+    if (inputs.find("\"LeftStick\"") != std::string::npos)
+      return g_actions[kCrouch].input;
     if (name == "Dash")
     {
       return g_actions[kSprint].input;
@@ -545,7 +556,8 @@ namespace
       out.append(last, m[0].first);
       if (extra)
       {
-        out += "(Name=\"" + name + "\",Inputs=(" + list + ",\"" + extra + "\"))";
+        out += "(Name=\"" + name + "\",Inputs=(" + list + ",\"" + extra + "\"";
+        out += "))";
         ++changed;
       }
       else
@@ -951,9 +963,18 @@ namespace ao2::actionkeys
 
   uint16_t PadExtra(const uint8_t *base, uint16_t buttons)
   {
-    g_y_held = (buttons & kPadY) != 0;
     bool focused = Focused();
+    static bool wheel_from_game = false;
+    bool y = (buttons & kPadY) != 0;
+    if (!y || !focused || ao2::menumouse::MenuUp())
+      wheel_from_game = false;
+    else if (!g_y_held)
+      wheel_from_game = ao2::mouse::PlayerInControl();
+    g_y_held = y;
     uint16_t extra = WeaponWheel(base, focused);
+    auto direction = ao2::mouse::WheelDirection(wheel_from_game);
+    if (!(extra & 15) && !(buttons & 15))
+      extra |= direction;
     if (!focused)
     {
       return extra;
@@ -969,6 +990,11 @@ namespace ao2::actionkeys
       }
     }
     return extra;
+  }
+
+  bool SeparateCrouchHeld()
+  {
+    return SplitEnabled() && g_actions[kCrouch].name.load() != UINT32_MAX && Focused() && KeysHeld(kCrouch) && !ao2::shooterkeys::MenuLayer();
   }
 
   bool UseKeyHeld()

@@ -66,6 +66,9 @@
 #include "settings_store.h"
 
 #include <windows.h>
+#include "perf_host.h"
+#include <charconv>
+#include <bitset>
 
 #include <algorithm>
 #include <array>
@@ -510,7 +513,7 @@ namespace
     case Kind::kSlider:
       if (r.percent)
       {
-        std::snprintf(buf, sizeof(buf), "%d%%", int(std::lround(r.get() * 100.0)));
+        std::snprintf(buf, sizeof(buf), "%.6g%%", r.get() * 100.0);
       }
       else if (r.whole)
       {
@@ -518,7 +521,7 @@ namespace
       }
       else
       {
-        std::snprintf(buf, sizeof(buf), "%.2f", r.get());
+        std::snprintf(buf, sizeof(buf), "%.6g", r.get());
       }
       return buf;
     }
@@ -563,7 +566,7 @@ namespace
   std::string Num(double v)
   {
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.2f", v);
+    std::snprintf(buf, sizeof(buf), "%.9g", v);
     return buf;
   }
   std::string Bool(bool v) { return v ? "true" : "false"; }
@@ -1005,6 +1008,10 @@ namespace
     bool leave_b = false; // the screen's last A / B was B: put the values back
     int focus = 0;        // the row selected
     int drag_row = -1;
+    int edit_row = -1;
+    std::string digits;
+    std::bitset<256> held_keys;
+    bool replace_digits = false;
     int tries = 0;
     uint32_t next_look = 0;
     std::vector<RowShown> rows;
@@ -1025,7 +1032,7 @@ namespace
     std::string label = Text(r.en, r.ru), value = ValueText(r);
     if (IsMeter(r))
     {
-      label += "  " + value;
+      label += g_page.edit_row == i ? "   [ " + g_page.digits + "_ ]" : "   [ " + value + " ]";
       value.clear();
     }
     auto put = [&](const std::string &path, const std::string &want, std::string &shown) {
@@ -1264,6 +1271,53 @@ namespace
       return;
     }
     const Page &p = CurrentPage();
+    if (g_page.edit_row >= 0)
+    {
+      DWORD process = 0;
+      GetWindowThreadProcessId(GetForegroundWindow(), &process);
+      if (process != GetCurrentProcessId())
+        g_page.edit_row = -1;
+      else
+      {
+        auto pressed = [](int key) {
+          bool down = ao2::menu::KeyHeld(key);
+          bool edge = down && !g_page.held_keys[key];
+          g_page.held_keys[key] = down;
+          return edge;
+        };
+        auto append = [](char ch) {
+          if (g_page.replace_digits) g_page.digits.clear();
+          g_page.replace_digits = false;
+          if (g_page.digits.size() < 12 && (ch != '.' || g_page.digits.find('.') == std::string::npos))
+            g_page.digits.push_back(ch);
+        };
+        for (int i = 0; i < 10; ++i)
+          if (pressed('0' + i) | pressed(VK_NUMPAD0 + i)) append(char('0' + i));
+        if (pressed(VK_DECIMAL) | pressed(VK_OEM_PERIOD) | pressed(VK_OEM_COMMA)) append('.');
+        if (pressed(VK_BACK))
+        {
+          if (g_page.replace_digits) g_page.digits.clear();
+          else if (!g_page.digits.empty()) g_page.digits.pop_back();
+          g_page.replace_digits = false;
+        }
+        if (pressed(VK_RETURN))
+        {
+          const Row &r = p.rows[size_t(g_page.edit_row)];
+          double number = 0;
+          const char *end = g_page.digits.data() + g_page.digits.size();
+          auto parsed = std::from_chars(g_page.digits.data(), end, number);
+          if (parsed.ec == std::errc{} && parsed.ptr == end)
+          {
+            double v = std::clamp(number / (r.percent ? 100.0 : 1.0), r.lo, r.hi);
+            double before = r.get();
+            r.set(r.whole ? std::round(v) : v);
+            g_page.dirty |= r.get() != before;
+          }
+          g_page.edit_row = -1;
+        }
+        if (pressed(VK_ESCAPE)) g_page.edit_row = -1;
+      }
+    }
     // A drag on a meter.
     if (g_page.drag_row >= 0)
     {
@@ -1551,9 +1605,24 @@ namespace ao2::menusettings
         }
         if (click)
         {
+          g_page.edit_row = -1;
           const Row &r = CurrentPage().rows[i];
           if (IsMeter(r))
           {
+            const std::string label = s.clip + ".text_mc.text_txt";
+            double my = Number(ctx, base, view, s.clip + ".text_mc._ymouse", -1) -
+                        Number(ctx, base, view, label + "._y", 0);
+            double height = Number(ctx, base, view, label + ".textHeight", 0);
+            if (my >= 0 && my <= height + 2)
+            {
+              g_page.edit_row = row;
+              g_page.drag_row = -1;
+              g_page.digits = ValueText(r);
+              if (g_page.digits.ends_with('%')) g_page.digits.pop_back();
+              g_page.replace_digits = true;
+              g_page.held_keys.reset();
+              return true;
+            }
             double mx = Number(ctx, base, view, s.clip + ".optionsMeter_mc._xmouse", kMeterLeft);
             if (mx < kMeterLeft - 8.0 || mx > kMeterLeft + kMeterSize + 8.0)
             {
@@ -1583,6 +1652,14 @@ namespace ao2::menusettings
   {
     uint8_t *p = base + state;
     uint16_t buttons = uint16_t(p[4] << 8 | p[5]);
+    static uint16_t editing_buttons = 0;
+    editing_buttons &= buttons;
+    if (PageActive(g_object) && (g_page.edit_row >= 0 || ((g_page.held_keys[VK_RETURN] || g_page.held_keys[VK_ESCAPE]) && (buttons & (kA | kB)))))
+      editing_buttons |= buttons & (kA | kB);
+    buttons &= ~editing_buttons;
+    p[4] = uint8_t(buttons >> 8);
+    p[5] = uint8_t(buttons);
+    if (g_page.edit_row < 0) g_page.held_keys.reset();
     int16_t lx = LoadS16(p + 8), ly = LoadS16(p + 10);
     uint16_t dirs = uint16_t((buttons & (kUp | kDown | kLeft | kRight)) | (ly > kStickDeadzone ? kUp : 0) |
                              (ly < -kStickDeadzone ? kDown : 0) | (lx < -kStickDeadzone ? kLeft : 0) |

@@ -43,6 +43,7 @@
 #include "decouple.h"
 #include "guest_call.h"
 #include "log_files.h"
+#include "menu_mouse.h"
 #include "recoil.h"
 #include "ue3_reflect.h"
 
@@ -76,7 +77,7 @@ REXCVAR_DEFINE_DOUBLE(ao2_mouse_sensitivity, 2.0, "Input",
                       "games)")
     .range(0.01, 100.0);
 REXCVAR_DEFINE_DOUBLE(ao2_mouse_zoom_sensitivity, 1.0, "Input",
-                      "Extra mouse sensitivity factor while zoomed in (camera FOV under 70 deg); the turn is "
+                      "Extra mouse sensitivity factor while zoomed in (precision aiming mode); the turn is "
                       "already scaled to the FOV")
     .range(0.05, 10.0);
 REXCVAR_DEFINE_BOOL(ao2_mouse_dash_smooth, true, "Input",
@@ -247,7 +248,7 @@ namespace
 
   // Mouse sensitivity factor for the current zoom: the picture moves under
   // the mouse at the same rate at the screen center whatever the FOV.
-  double ZoomScale(float fov)
+  double ZoomScale(float fov, bool aiming)
   {
     if (!(fov > 1.0f && fov < 170.0f))
     {
@@ -255,7 +256,7 @@ namespace
     }
     constexpr double kHalfDegree = 3.14159265358979323846 / 360.0;
     double scale = std::tan(fov * kHalfDegree) / std::tan(kBaseFov * kHalfDegree);
-    if (fov < kBaseFov)
+    if (aiming)
     {
       scale *= REXCVAR_GET(ao2_mouse_zoom_sensitivity);
     }
@@ -563,9 +564,9 @@ namespace
   }
 
   // Rotation units per mouse count at the camera's field of view.
-  double UnitsPerCount(float fov)
+  double UnitsPerCount(float fov, bool aiming)
   {
-    return kDegreesPerCount * REXCVAR_GET(ao2_mouse_sensitivity) * kRotationUnitsPerDegree * ZoomScale(fov);
+    return kDegreesPerCount * REXCVAR_GET(ao2_mouse_sensitivity) * kRotationUnitsPerDegree * ZoomScale(fov, aiming);
   }
 
   // The player sprints (AO2PlayerController.bDashing). The sprint camera may
@@ -589,9 +590,9 @@ namespace
   }
 
   // Rotation units per mouse count for this player now.
-  double TurnUnits(const uint8_t *base, uint32_t controller)
+  double TurnUnits(const uint8_t *base, uint32_t controller, bool aiming)
   {
-    return UnitsPerCount(CameraFov(base, controller));
+    return UnitsPerCount(CameraFov(base, controller), aiming);
   }
 
   // The sprint's yaw window around the body (rotation units).
@@ -1023,9 +1024,43 @@ namespace ao2::mouse
     window->AddInputListener(&g_listener, 32);
   }
 
+  namespace
+  {
+    bool wheel_held = false;
+    float wheel_x = 0, wheel_y = 0;
+    uint16_t wheel_direction = 0;
+  }
+
+  uint16_t WheelDirection(bool held)
+  {
+    std::lock_guard lock(g_mutex);
+    if (!held || !wheel_held)
+    {
+      wheel_x = wheel_y = 0;
+      wheel_direction = 0;
+    }
+    wheel_held = held;
+    return wheel_direction;
+  }
+
   void InjectDelta(float dx, float dy)
   {
     std::lock_guard lock(g_mutex);
+    if (wheel_held)
+    {
+      wheel_x += dx;
+      wheel_y += dy;
+      if (std::max(std::abs(wheel_x), std::abs(wheel_y)) >= 14.0f)
+      {
+        // Down opens the shop. Only an explicit D-pad/key press may select it.
+        if (std::abs(wheel_x) > std::abs(wheel_y))
+          wheel_direction = wheel_x < 0 ? 4 : 8;
+        else if (wheel_y < 0)
+          wheel_direction = 1;
+        wheel_x = wheel_y = 0;
+      }
+      return;
+    }
     if (clock::now() - g_last_take > kStaleDelta)
     {
       g_dx = 0.0f;
@@ -1072,6 +1107,13 @@ namespace ao2::mouse
     constexpr double kStickFullCountsPerSecond = 1500.0;
     static clock::time_point last;
     static int32_t held_x = 0, held_y = 0;
+    if (ao2::menumouse::MenuUp() && ao2::menumouse::TopScreen().ends_with("G01_WeaponCustomization"))
+    {
+      float dx, dy;
+      TakeDelta(dx, dy);
+      held_x = held_y = 0;
+      return false;
+    }
     if (NativeActive())
     {
       held_x = held_y = 0;
@@ -1170,8 +1212,14 @@ namespace ao2::mouse
     auto now = clock::now();
     double poll_dt = std::chrono::duration<double>(now - last_poll).count();
     last_poll = now;
-    double units = TurnUnits(base, controller);
     uint32_t holder = ao2::guest::LoadU32(base, controller + kHolder);
+    bool aiming = false;
+    float bottom, top;
+    if (holder)
+    {
+      ModePitchLimits(base, holder, aiming, bottom, top);
+    }
+    double units = TurnUnits(base, controller, aiming);
     const double in_flight = UnreplayedNetworkTurn().yaw;
     g_send_yaw += holder ? DashYawTurn(base, controller, holder, dx * units, poll_dt, in_flight) : dx * units;
     if (dy != 0.0f)
@@ -1274,7 +1322,7 @@ namespace ao2::mouse
       return false;
     }
     bool invert = REXCVAR_GET(ao2_mouse_invert_y);
-    double units = TurnUnits(base, controller);
+    double units = TurnUnits(base, controller, st.aiming);
     double ahead_pitch = st.debt_pitch + (invert ? dy : -dy) * units;
     double ahead_yaw;
     if (st.dashing)
@@ -1494,7 +1542,7 @@ static void UpdateLookingAction(PPCContext &ctx, uint8_t *base)
 
   float dx, dy;
   TakeDelta(dx, dy);
-  double units = TurnUnits(base, controller);
+  double units = TurnUnits(base, controller, aiming);
   double yaw_step = DashYawTurn(base, controller, holder, dx * units, ctx.f1.f64);
   if (yaw_step != 0.0 || dy != 0.0f)
   {

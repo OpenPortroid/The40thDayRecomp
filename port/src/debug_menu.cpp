@@ -887,9 +887,9 @@ namespace
     double value_ = double(REXCVAR_GET(cvar));                                                                         \
     char text_[32];                                                                                                    \
     std::snprintf(text_, sizeof(text_), format, value_ * (shown));                                                     \
-    if (SliderRow(#cvar, label, help, value_, lo, hi, text_, enabled))                                                 \
+    if (SliderRow(#cvar, label, help, value_, lo, hi, text_, shown, step, enabled))                                                 \
     {                                                                                                                  \
-      REXCVAR_SET(cvar, Value_(std::round(value_ / (step)) * (step)));                                                 \
+      REXCVAR_SET(cvar, Value_(std::is_integral_v<Value_> ? std::round(value_) : value_));                                                 \
     }                                                                                                                  \
   } while (0)
 
@@ -1229,7 +1229,7 @@ namespace
     // The game's meter and the value's `text` at the right; dragged, clicked, or Left / Right on the selected row.
     // True when moved.
     bool SliderRow(const char *id, const char *label, const char *help, double &value, double lo, double hi,
-                   const char *text, bool enabled = true)
+                   const char *text, double shown, double increment, bool enabled = true)
     {
       RowState r = RowBase(id, label, help, enabled);
       float s = ui::Scale(), row_h = RowHeight();
@@ -1268,15 +1268,42 @@ namespace
           changed = true;
         }
       }
+      if (changed) value = std::clamp(std::round(value / increment) * increment, lo, hi);
       float dim = enabled ? 1.0f : 0.38f;
       float t = float(std::clamp((value - lo) / (hi - lo), 0.0, 1.0));
       float bh = 11.0f * s;
       ImU32 on = ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, r.h), dim * ra);
       ImU32 off = r.h > 0.5f ? ui::Fade(IM_COL32(0, 0, 0, 255), 0.4f * ra) : ui::Fade(ui::kPaper, 0.3f * dim * ra);
       Meter(dl, ImVec2(mx0, cy - bh), ImVec2(mx1, cy + bh), t, on, off, on);
-      ImVec2 ts = ui::TextSize(FontKind::kDisplay, text);
-      ui::Text(dl, FontKind::kDisplay, ImVec2(vx1 - ts.x, cy - ts.y * 0.5f),
-               ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, r.h), (0.82f + 0.18f * r.h) * dim * ra), text);
+      if (live)
+      {
+        ImGui::PushID(id);
+        ImGui::SetCursorScreenPos(ImVec2(vx1 - num_w, cy - ImGui::GetFrameHeight() * 0.5f));
+        ImGui::SetNextItemWidth(num_w);
+        float half = ImGui::GetFrameHeight() * 0.5f;
+        ImVec2 edge(vx1 - num_w - 4*s, cy - half);
+        SkewQuad(dl, edge, ImVec2(vx1, cy + half), IM_COL32(61, 40, 35, 250), IM_COL32(30, 20, 19, 250));
+        SkewQuad(dl, edge, ImVec2(edge.x + 3*s, cy + half), ui::kBlood, ui::kBlood);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::kPaper);
+        ImGui::PushStyleColor(ImGuiCol_Border, on);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        double typed = value * shown;
+        if (ImGui::InputDouble("##value", &typed, 0, 0, shown == 100 ? "%.6g%%" : "%.6g", ImGuiInputTextFlags_EnterReturnsTrue) && std::isfinite(typed))
+        {
+          value = std::clamp(typed / shown, lo, hi);
+          changed = true;
+        }
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(3);
+        ImGui::PopID();
+      }
+      else
+      {
+        ImVec2 ts = ui::TextSize(FontKind::kDisplay, text);
+        ui::Text(dl, FontKind::kDisplay, ImVec2(vx1 - ts.x, cy - ts.y * 0.5f),
+                 ui::Fade(ui::Mix(ui::kPaper, ui::kWhite, r.h), (0.82f + 0.18f * r.h) * dim * ra), text);
+      }
       ry += row_h;
       return changed;
     }
@@ -1401,7 +1428,7 @@ namespace
     std::string SettingNumber(double value)
     {
       char text[32];
-      std::snprintf(text, sizeof(text), "%.2f", value);
+      std::snprintf(text, sizeof(text), "%.9g", value);
       return text;
     }
 

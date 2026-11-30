@@ -16,6 +16,7 @@ namespace ao2::mouse
   void Attach(rex::ui::Window *window);
 
   // Adds movement in mouse counts as if the mouse moved (scripted input).
+  uint16_t WheelDirection(bool held);
   void InjectDelta(float dx, float dy);
 
   // The game updated the look of the player with the keyboard within the
