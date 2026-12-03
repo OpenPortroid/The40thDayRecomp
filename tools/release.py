@@ -21,7 +21,7 @@ MARKER = 'ao40recomp.version'
 REQUIRED_FILES = {'ao40recomp.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'gamecontrollerdb.txt',
                   'subtitles/en.tsv', 'subtitles/ru.tsv'}
 SETTINGS = {'settings/' + name + '.toml' for name in ('audio', 'graphics', 'hardware', 'mapping', 'online')}
-OPTIONAL_FILES = {'steam_api64.dll', 'ao40mp.exe', 'ao2_install.exe'}
+OPTIONAL_FILES = {'steam_api64.dll', 'ao40mp.exe', 'ao2_install.exe', 'ao40_d3dcompiler_47.dll'}
 
 
 def version(tag):

@@ -171,6 +171,18 @@ endif()
 if(WIN32)
     target_link_libraries(ao40recomp PRIVATE d3d12 dxgi d3dcompiler ws2_32 iphlpapi synchronization dbghelp pdh gdi32 winmm)
 
+    # Use the redistributable compiler under Wine, where the built-in HLSL compiler differs from FXC.
+    set(AO40_FXC_REDIST "$ENV{WindowsSdkDir}/Redist/D3D/x64/d3dcompiler_47.dll"
+        CACHE FILEPATH "Windows SDK D3DCompiler_47 x64 redistributable")
+    if(EXISTS "${AO40_FXC_REDIST}")
+        add_custom_command(TARGET ao40recomp POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${AO40_FXC_REDIST}" "$<TARGET_FILE_DIR:ao40recomp>/ao40_d3dcompiler_47.dll"
+            VERBATIM)
+    elseif(AO40_RELEASE_TAG)
+        message(FATAL_ERROR "Windows SDK D3DCompiler_47 redistributable missing. Set AO40_FXC_REDIST.")
+    endif()
+
     add_executable(ao2_install tools/ao2_install.cpp)
     target_link_libraries(ao2_install PRIVATE rex::runtime)
     if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")

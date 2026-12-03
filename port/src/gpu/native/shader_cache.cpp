@@ -2,6 +2,7 @@
 #include "shader_cache.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -12,11 +13,40 @@
 #include <fmt/format.h>
 
 #include <rex/hash.h>
+#include <rex/logging.h>
 #include <rex/string/buffer.h>
 
 namespace ao2::gpu
 {
   using namespace rex::graphics;
+
+  decltype(&D3DCompile) ShaderCompiler()
+  {
+    static const auto compile = []() -> decltype(&D3DCompile) {
+      if (GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version"))
+      {
+        // A separate module name bypasses Wine's built-in d3dcompiler_47.
+        std::array<wchar_t, 32768> exe_path;
+        const DWORD length = GetModuleFileNameW(nullptr, exe_path.data(), DWORD(exe_path.size()));
+        if (length && length < exe_path.size())
+        {
+          const auto path = std::filesystem::path(exe_path.data()).parent_path() / L"ao40_d3dcompiler_47.dll";
+          if (HMODULE module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32))
+          {
+            if (auto proc = GetProcAddress(module, "D3DCompile"))
+            {
+              REXLOG_INFO("shader compiler: bundled Microsoft D3DCompiler_47");
+              return reinterpret_cast<decltype(&D3DCompile)>(proc);
+            }
+            FreeLibrary(module);
+          }
+        }
+        REXLOG_WARN("shader compiler: bundled Microsoft D3DCompiler_47 unavailable under Wine; using system compiler");
+      }
+      return &D3DCompile;
+    }();
+    return compile;
+  }
 
   namespace
   {
@@ -287,7 +317,7 @@ namespace ao2::gpu
     CompiledShader &out = *job.out;
     ID3DBlob *code = nullptr;
     ID3DBlob *errors = nullptr;
-    HRESULT hr = D3DCompile(job.hlsl.data(), job.hlsl.size(), nullptr, nullptr, nullptr, "main",
+    HRESULT hr = ShaderCompiler()(job.hlsl.data(), job.hlsl.size(), nullptr, nullptr, nullptr, "main",
                             job.type == xenos::ShaderType::kVertex ? "vs_5_1" : "ps_5_1",
                             D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
     if (SUCCEEDED(hr) && code)
@@ -314,6 +344,10 @@ namespace ao2::gpu
     if (!ok || dump_all)
     {
       const char *stage = job.type == xenos::ShaderType::kVertex ? "vs" : "ps";
+      if (!ok && log)
+        log("shader compile failed: %016llX_%llX.%s HRESULT %08lX: %s\n",
+            static_cast<unsigned long long>(job.hash), static_cast<unsigned long long>(out.modification),
+            stage, static_cast<unsigned long>(hr), out.error.c_str());
       std::error_code ec;
       std::filesystem::create_directories(dump_dir, ec);
       std::string base = fmt::format("{}/{:016X}_{:X}.{}", dump_dir, job.hash, out.modification, stage);
@@ -392,6 +426,10 @@ namespace ao2::gpu
     }
     if (!translated)
     {
+      if (log)
+        log("shader translation failed: %016llX_%llX.%s: %s\n",
+            static_cast<unsigned long long>(hash), static_cast<unsigned long long>(modification),
+            stage, out->error.c_str());
       ++failed_count_;
       out->ready.store(true, std::memory_order_release);
       return out;
@@ -399,8 +437,9 @@ namespace ao2::gpu
 
     if (!disk_cache_dir.empty())
     {
-      job.cache_path = fmt::format("{}/{:016X}.{}.dxbc", disk_cache_dir,
-                                   XXH3_64bits(job.hlsl.data(), job.hlsl.size()), stage);
+      job.cache_path = fmt::format("{}/{:016X}.{}{}.dxbc", disk_cache_dir,
+                                   XXH3_64bits(job.hlsl.data(), job.hlsl.size()), stage,
+                                   ShaderCompiler() == &D3DCompile ? "" : ".fxc");
       if (ReadFile(job.cache_path, out->bytecode))
       {
         ++disk_hits_;

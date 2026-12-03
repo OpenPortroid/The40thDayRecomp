@@ -2204,7 +2204,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     std::vector<uint8_t> Compile(const char *source, const char *entry, const char *target)
     {
       ComPtr<ID3DBlob> code, errors;
-      HRESULT hr = D3DCompile(source, std::strlen(source), nullptr, nullptr, nullptr, entry, target,
+      HRESULT hr = ShaderCompiler()(source, std::strlen(source), nullptr, nullptr, nullptr, entry, target,
                               D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
       if (FAILED(hr))
       {
@@ -6686,7 +6686,7 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
                                      {"DST_DEPTH", (variant & 4) ? "1" : "0"},
                                      {nullptr, nullptr}};
         ComPtr<ID3DBlob> code, errors;
-        if (FAILED(D3DCompile(kTransferShader, std::strlen(kTransferShader), nullptr, macros, nullptr, "ps", "ps_5_1",
+        if (FAILED(ShaderCompiler()(kTransferShader, std::strlen(kTransferShader), nullptr, macros, nullptr, "ps", "ps_5_1",
                               D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors)))
         {
           NativeLog("transfer shader %u failed: %s\n", variant,
@@ -7492,7 +7492,7 @@ float4 ps(float4 p : SV_Position) : SV_Target {
         char value[2] = {char('0' + variant), 0};
         D3D_SHADER_MACRO macros[] = {{"VARIANT", value}, {nullptr, nullptr}};
         ComPtr<ID3DBlob> code, errors;
-        if (FAILED(D3DCompile(kResolveShader, std::strlen(kResolveShader), nullptr, macros, nullptr, "ps", "ps_5_1",
+        if (FAILED(ShaderCompiler()(kResolveShader, std::strlen(kResolveShader), nullptr, macros, nullptr, "ps", "ps_5_1",
                               D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors)))
         {
           NativeLog("resolve shader %u failed: %s\n", variant,

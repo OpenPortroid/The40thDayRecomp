@@ -177,6 +177,7 @@ namespace AO40Launcher
             {
                 case Game.ExeName: case VersionFileName:
                 case "rexruntime.dll": case "rexgpu-xenos.dll": case "gamecontrollerdb.txt":
+                case "ao40_d3dcompiler_47.dll":
                 case "steam_api64.dll": case "ao2_install.exe": case "ao40mp.exe":
                 case "settings/audio.toml": case "settings/graphics.toml": case "settings/hardware.toml":
                 case "settings/mapping.toml": case "settings/online.toml":

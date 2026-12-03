@@ -185,6 +185,7 @@ namespace ao2::gpu
         kernel_state_ = kernel_state;
         memory_ = dispatcher->memory();
         shaders_.dump_ucode = REXCVAR_GET(ao2_native_gpu_dump_shaders);
+        shaders_.log = NativeLog;
         shaders_.dump_all = REXCVAR_GET(ao2_native_gpu_dump_shaders);
         shaders_.patch_smoke_edges = REXCVAR_GET(ao2_native_gpu_smoke_edges);
         pm4_.fake_occlusion_samples = uint32_t(REXCVAR_GET(ao2_native_gpu_occlusion_samples));

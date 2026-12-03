@@ -78,6 +78,7 @@ namespace
   constexpr uint32_t kAfterFov = 0x82BC94CC;   // return address of CalcSceneView's field of view call
   constexpr uint32_t kMainSceneView = 0x82BD52CC;
   thread_local bool t_unconstrained_scope = false;
+  thread_local bool t_full_frame_cinematic = false;
   constexpr uint32_t kViewRotation = 256;      // CalcSceneView's float rotation, from its stack pointer
   constexpr uint32_t kViewWidth = 216, kViewHeight = 220;
   constexpr uint32_t kPlayerOrigin = 104, kPlayerSize = 112;
@@ -517,7 +518,7 @@ namespace ao2::camera
 
 void AO2ScopeProjectionHook(PPCRegister &constrained)
 {
-  if (t_unconstrained_scope)
+  if (t_unconstrained_scope || t_full_frame_cinematic)
     constrained.u64 = 0;
 }
 
@@ -529,15 +530,18 @@ extern "C" REX_FUNC(sub_82BC9230)
   uint32_t outer_player = t_view_player, outer_location = t_view_location;
   uint32_t outer_caller = t_view_caller;
   const bool outer_scope = t_unconstrained_scope;
+  const bool outer_cinematic = t_full_frame_cinematic;
   t_view_player = ctx.r3.u32;
   t_view_location = ctx.r5.u32;
   t_view_caller = uint32_t(ctx.lr);
   t_unconstrained_scope = false;
+  t_full_frame_cinematic = false;
   __imp__sub_82BC9230(ctx, base);
   t_view_player = outer_player;
   t_view_location = outer_location;
   t_view_caller = outer_caller;
   t_unconstrained_scope = outer_scope;
+  t_full_frame_cinematic = outer_cinematic;
 }
 
 // The viewport client can add a 160-pixel margin on each side *after*
@@ -585,25 +589,32 @@ extern "C" REX_FUNC(sub_82902FC0)
   const bool main_view = t_view_caller == kMainSceneView;
   const uint32_t width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
   const bool online_scope = main_view && scoped && ao2::coop::InNetworkGame(base);
-  const bool full_frame_scope =
-      online_scope && 9 * width != 16 * height &&
+  const bool full_frame =
+      main_view && 9 * width != 16 * height &&
       LoadF32(base, t_view_player + kPlayerOrigin) == 0.0f &&
       LoadF32(base, t_view_player + kPlayerOrigin + 4) == 0.0f &&
       LoadF32(base, t_view_player + kPlayerSize) == 1.0f &&
       LoadF32(base, t_view_player + kPlayerSize + 4) == 1.0f &&
       ctx.f31.f64 > 0.0 && ctx.f29.f64 > 0.0;
+  const bool full_frame_scope = full_frame && online_scope;
+  // The constrained camera path letterboxes using the console camera aspect.
+  // Draw full-screen cinematics through the local viewport projection.
+  t_full_frame_cinematic = full_frame && controller &&
+                           (LoadU32(base, controller + kCinematicFlags) & kCinematicMode);
   t_unconstrained_scope = full_frame_scope || (main_view && scoped && 9 * width > 16 * height);
-  if (full_frame_scope)
+  if (full_frame_scope || t_full_frame_cinematic)
   {
-    // CalcSceneView builds the rectangle before the FOV call. Give the
-    // fullscreen lens the same local extent as its HUD and the present.
+    // CalcSceneView builds the rectangle before the FOV call. In online play
+    // that can still be the simulation extent.
     // The projection multiplies rectWidth / rectHeight by f24 / (f31 / f29).
     // Cancel that correction so a console aspect cannot survive in the lens.
     ao2::guest::StoreU32(base, stack + kViewWidth, width);
     ao2::guest::StoreU32(base, stack + kViewHeight, height);
     ctx.f24.f64 = float(ctx.f31.f64 / ctx.f29.f64);
-    // Preserve the console's vertical magnification. The horizontal field
-    // of view of the drawn lens follows the width available at that zoom.
+  }
+  if (full_frame_scope)
+  {
+    // Preserve the scope's vertical magnification.
     constexpr double kRadiansPerHalfDegree = std::numbers::pi / 360.0;
     const double aspect_scale = (9.0 * width) / (16.0 * height);
     ctx.f1.f64 = std::atan(std::tan(ctx.f1.f64 * kRadiansPerHalfDegree) * aspect_scale) / kRadiansPerHalfDegree;

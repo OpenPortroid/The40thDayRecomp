@@ -6,6 +6,8 @@
 // translator change invalidates exactly the affected shaders.
 #pragma once
 
+#include <d3dcompiler.h>
+
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
@@ -24,6 +26,8 @@
 
 namespace ao2::gpu
 {
+  decltype(&D3DCompile) ShaderCompiler();
+
   struct CompiledShader
   {
     rex::graphics::Shader *shader = nullptr; // analysis results (bindings etc.)
@@ -68,6 +72,7 @@ namespace ao2::gpu
     // Directory where failing (and, if dump_all, all) HLSL is written.
     std::string dump_dir = "shader_dump";
     bool dump_all = false;
+    void (*log)(const char *, ...) = nullptr;
     // Depth-aware upsampling of the half-resolution smoke at object edges
     // (shader_cache.cpp, ao2_native_gpu_smoke_edges).
     bool patch_smoke_edges = true;

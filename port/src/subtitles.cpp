@@ -33,6 +33,7 @@
 // with a dark outline and a soft drop shadow, as the HUD's text has.
 #include "subtitles.h"
 
+#include "cutscene_skip.h"
 #include "ui_theme.h"
 #include "utils.h"
 
@@ -127,6 +128,7 @@ namespace
   {
     const Line *line = nullptr;
     Clock::time_point start, end;
+    bool chopper_warning = false;
   };
 
   struct MovieLine
@@ -139,6 +141,7 @@ namespace
   std::unordered_map<uint64_t, Line> g_lines; // g_mutex
   std::string g_language;                     // g_mutex: the table's ("" = not loaded)
   std::deque<Shown> g_shown;                  // g_mutex
+  Clock::time_point g_next_chopper_line;      // g_mutex
   std::atomic<bool> g_active{false};
 
   std::unordered_map<std::string, std::vector<MovieLine>> g_movies; // g_mutex, by lower-case name
@@ -308,6 +311,16 @@ namespace
       return;
     }
     Clock::time_point now = Clock::now();
+    // The looping embassy loudspeakers can start all three warnings at once.
+    // Keep an occasional warning in gameplay without stacking or extending it.
+    const bool chopper_warning =
+        key == 0x9954f51f793f0823ull || key == 0xea52baa2ef81a013ull || key == 0x9a9d970690b165a7ull;
+    if (chopper_warning)
+    {
+      if (ao2::skip::DirectedMatineePlaying() || now < g_next_chopper_line)
+        return;
+      g_next_chopper_line = now + std::chrono::seconds(30);
+    }
     auto length = std::chrono::duration_cast<Clock::duration>(
         std::chrono::duration<float>(std::max(it->second.seconds, 1.0f) + kLinger));
     // The same line again (a retrigger) only extends it.
@@ -319,7 +332,7 @@ namespace
         return;
       }
     }
-    g_shown.push_back({&it->second, now, now + length});
+    g_shown.push_back({&it->second, now, now + length, chopper_warning});
     while (g_shown.size() > kShown)
     {
       g_shown.pop_front();
@@ -433,7 +446,8 @@ namespace ao2::subs
     std::vector<Item> items;
     {
       std::lock_guard lock(g_mutex);
-      std::erase_if(g_shown, [&](const Shown &s) { return s.end <= now; });
+      const bool cinematic = ao2::skip::DirectedMatineePlaying();
+      std::erase_if(g_shown, [&](const Shown &s) { return s.end <= now || (cinematic && s.chopper_warning); });
       g_active = !g_shown.empty();
       if (!REXCVAR_GET(ao2_subtitles))
       {

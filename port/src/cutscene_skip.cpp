@@ -1,4 +1,4 @@
-// cutscene_skip.cpp - Skip cutscenes and movies with Enter or Space.
+// cutscene_skip.cpp - Skip cutscenes and movies with Enter or by holding Space.
 //
 // The game has two kinds of cutscenes, and the skip key ends whichever is
 // playing:
@@ -73,6 +73,7 @@ namespace
 
   // A press nobody acted on within this time is dropped (not in a cutscene).
   constexpr auto kRequestLifetime = std::chrono::milliseconds(500);
+  constexpr auto kSpaceHold = std::chrono::seconds(2);
   // The game thread leaves the request to the movie player while that ticked
   // a movie this recently.
   constexpr auto kMovieActive = std::chrono::milliseconds(250);
@@ -96,6 +97,7 @@ namespace
   constexpr uint32_t kInterpSkippable = 0x00200000;
 
   std::atomic<int64_t> g_request{0};      // clock ticks of the last press, 0 = none
+  std::atomic<int64_t> g_space_press{0};  // held Space press, consumed at most once
   std::atomic<int64_t> g_remote{0};       // clock ticks of the partner's skip, 0 = none
   std::atomic<int64_t> g_movie_ticked{0}; // clock ticks of the last tick of a playing movie
   std::atomic<int64_t> g_movie_playing{0}; // the same, movies that end by themselves only
@@ -152,6 +154,18 @@ namespace
   {
     int64_t request = g_request.exchange(0, std::memory_order_relaxed);
     return Within(request, kRequestLifetime);
+  }
+
+  bool TakeSpaceHold(bool eligible, int64_t &press, clock::time_point &started)
+  {
+    int64_t current = eligible ? g_space_press.load(std::memory_order_relaxed) : 0;
+    if (current != press)
+    {
+      press = current;
+      started = clock::now();
+    }
+    return current && clock::now() - started >= kSpaceHold &&
+           g_space_press.compare_exchange_strong(current, 0, std::memory_order_relaxed);
   }
 
   // The partner's skip (movies only).
@@ -216,18 +230,31 @@ namespace
     return now && (now != controller_at_start || frame >= kMovieInLevelFrames);
   }
 
-  class KeyListener : public rex::ui::WindowInputListener
+  class KeyListener : public rex::ui::WindowInputListener, public rex::ui::WindowListener
   {
   public:
     void OnKeyDown(rex::ui::KeyEvent &e) override
     {
       auto key = e.virtual_key();
-      if ((key == rex::ui::VirtualKey::kReturn || key == rex::ui::VirtualKey::kSpace) && !e.prev_state() &&
-          g_window && g_window->HasFocus())
+      if (e.prev_state() || !g_window || !g_window->HasFocus())
+        return;
+      if (key == rex::ui::VirtualKey::kReturn)
       {
         ao2::skip::Request();
       }
+      else if (key == rex::ui::VirtualKey::kSpace)
+      {
+        g_space_press.store(Now(), std::memory_order_relaxed);
+      }
     }
+
+    void OnKeyUp(rex::ui::KeyEvent &e) override
+    {
+      if (e.virtual_key() == rex::ui::VirtualKey::kSpace)
+        g_space_press.store(0, std::memory_order_relaxed);
+    }
+
+    void OnLostFocus(rex::ui::UISetupEvent &) override { g_space_press.store(0, std::memory_order_relaxed); }
   };
 
   KeyListener g_listener;
@@ -413,6 +440,7 @@ namespace ao2::skip
     g_window = window;
     // Above the input drivers (0), below the ImGui overlays (64).
     window->AddInputListener(&g_listener, 33);
+    window->AddListener(&g_listener);
   }
 
   void Request()
@@ -446,6 +474,14 @@ extern "C" REX_FUNC(sub_82BF3EA8)
 {
   uint32_t player = ctx.r3.u32;
   uint32_t bink = player ? LoadU32(base, player + 88) : 0;
+  static uint32_t hold_movie = 0;
+  static int64_t space_press = 0;
+  static clock::time_point space_started{};
+  if (bink != hold_movie || !Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive))
+  {
+    hold_movie = bink;
+    space_press = 0;
+  }
   if (bink)
   {
     g_movie_ticked.store(Now(), std::memory_order_relaxed);
@@ -459,7 +495,8 @@ extern "C" REX_FUNC(sub_82BF3EA8)
                      (REXCVAR_GET(ao2_auto_skip_cutscenes) ||
                       (REXCVAR_GET(ao2_skip_startup_movies) && int32_t(LoadU32(base, player + 152)) != -1));
     bool started = MovieMayEnd(base, player, LoadU32(base, bink + 12));
-    bool local = started && (TakeRequest() || automatic);
+    const bool space = TakeSpaceHold(started && !looping, space_press, space_started);
+    bool local = started && (TakeRequest() || space || automatic);
     // The partner's skip stays for the movie that is not the loading screen.
     bool remote = !local && !looping && g_remote.load(std::memory_order_relaxed) && TakeRemote();
     if (local || remote)
@@ -658,8 +695,13 @@ namespace ao2::skip
                             }),
                             std::memory_order_relaxed);
     }
-    if (g_request.load(std::memory_order_relaxed) &&
-        !Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive) && TakeRequest())
+    const bool movie_active = Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive);
+    static int64_t space_press = 0;
+    static clock::time_point space_started{};
+    const bool space_eligible = !movie_active && g_space_press.load(std::memory_order_relaxed) &&
+                                !ao2::coop::InNetworkGame(base) && InCinematicMode(base);
+    const bool space = TakeSpaceHold(space_eligible, space_press, space_started);
+    if (!movie_active && ((g_request.load(std::memory_order_relaxed) && TakeRequest()) || space))
     {
       SkipMatinee(ctx, base);
       return;

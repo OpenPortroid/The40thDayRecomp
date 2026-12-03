@@ -653,7 +653,7 @@
 09462490	f055d281f8cbbe6f	4.52	He's on the 17th floor directly below you. Find him and you'll find Jonah.
 09488c0a	606e83ee4d85340c	1.00	I'll pull you up.
 0948ee09	4406d92e70a50eed	5.31	Do you see big cable on ground? Cables lead to control room. We meet there.
-0949c0c3	f88b05c6f9bd0b7d	1.02	Who are you talking to?
+0949c0c3	f88b05c6f9bd0b7d	1.02	Who were you talking to?
 094c44d7	3618570de595654b	0.96	Advance!
 0951d81c	ebd0669ce900b2db	1.28	Nice shot!
 095259c6	749e86ccdb9a0076	3.68	Salem, shut up! We're sorry. It was an accident.
@@ -674,7 +674,7 @@
 0982a13c	57e1da99f0ba6ffa	1.12	Get back, damn it!
 09849b78	041116a35e7d68bb	2.31	It's a deal. My name is Wu.
 09851cc5	6ead257973917043	0.89	Open fire!
-098bf13c	a964200aa34d1feb	8.60	Well, I'm glad I ran across you guys on this job. Not many locals will want to have a beer with me. [5.2]I've got a couple of SSC stories that'll spin your head.
+098bf13c	a964200aa34d1feb	8.60	Well, I'm glad I ran across you guys on this job. Not many locals would want to have a beer with me. [5.2]I've got a couple of SSC stories that'll spin your head.
 09949449	140b5da8eeb73844	0.65	Regroup!
 0999c2fe	5a22366233834303	0.94	It's over.
 09a1ab24	ca5c98bbb6fc0fcd	3.30	Cover me, Rios! I don't feel like visiting the moon today!
@@ -821,6 +821,7 @@
 0ba49947	cadcb0588ff034ce	0.82	Nice shot.
 0ba547fa	bc162aaa637290aa	1.08	Let me help you up!
 0ba7216c	86033b75d1221d93	0.74	Give them hell!
+0ba3f516	806f464e62eed553	1.62	Quiet. Hostiles ahead.
 0bab927d	5535577c05226025	2.27	Shit, they're hostiles! It's an ambush!
 0bb0c0af	8e8316e0c383d409	0.87	Move up!
 0bb1662b	49c5ffda59ad125d	1.18	Come on, let's go!
@@ -1124,7 +1125,7 @@
 10b55f25	397e04bcfc27e334	1.06	Gotta reload!
 10b5e813	6e5f964f0fb8a8d8	2.83	No problem. Kid's not so bad.
 10b6a181	a954424eef01c864	2.61	Uh, let's keep moving. You feeling any better?
-10bb7184	6a74a651ec8e2426	3.42	Relax. Nothing else is going to go wrong.
+10bb7184	6a74a651ec8e2426	3.42	Relax. Nothing else is gonna go wrong.
 10bbfb85	a929d543a4b5120b	0.76	Stay with me!
 10c7913f	ffd3cd6adb707521	2.07	We need to get across that ditch and in the mall.
 10c96a60	883f20585c82d595	0.43	Clear.
@@ -1216,7 +1217,6 @@
 125a79ff	fe0f0555f924bf45	1.48	Kill him! Now!
 125b9c34	9954f51f793f0823	5.44	Lay down your arms and surrender immediately! We will use deadly force!
 125de00f	56b44ab47d3a8b1a	1.87	This just feels wrong, Salem.
-1261f32d	c81b48f09f8cec8b	0.32	Boom!
 1261fa28	ed146bae456ad3b4	3.31	Holy shit, look up there! I think those guys are taking our side!
 12625f31	c628abdf31a6f792	0.90	Precisely.
 1275fd11	c5cee4418066da94	1.12	That's a frag!
@@ -1291,7 +1291,6 @@
 139d9bdb	df18dd266ecdc54e	3.68	Ah, shit! Looks like we took a bite out of the hornet's nest!
 13a05be8	9463f047e9269164	1.47	You're as dumb as you look!
 13a28201	6bc6c519389e5f8a	2.78	There's the console for the explosives. Cover me, and I'll disable them.
-13a51739	00a696b8ee8aa119	0.18	Yep.
 13a72b63	d7e00b275c5461f1	0.85	Little help, buddy.
 13a97896	cf065764906e4b61	1.80	Find some cover!
 13aaf3aa	de059ebcc505bf34	2.00	Enemies ahead! We need to take them out!
@@ -1864,7 +1863,6 @@
 1d3c4416	dfbbd592029b70a5	1.08	Friendly's tagged.
 1d433200	c89746acfa2d5dbb	1.22	Let's get back to the elevator.
 1d4334b1	73a3eddec4ecead9	8.65	Good deeds are rare in interesting times. Word spreads. [3.5]I've unlocked the weapons cabinet in the basement for you. I know you'll use it wisely.
-1d46cd53	0e6287c0cee1011a	0.37	No!
 1d486c87	0e7081a33cdb19eb	1.17	You ain't going nowhere!
 1d48ab72	71761fbe946bc696	31.04	Are you guys working together? Remember, you can always give your partner orders to make your lives a lot easier. [6.8]Imagine this is you, and this is your partner. By default, your partner will regroup, so he'll stay close to you. [13.5]You can also ask him to advance, meaning he'll move forward ahead of you. [17.4]If you think he's in good cover, or you want him to stay put while you flank or advance, then ask him to hold. [23.3]At any point, you can switch him from passive to aggressive. If you switch him to aggressive, he'll fire on sight and draw much more aggro.
 1d4f2f47	fcfdcc67c682d749	1.67	Watch out for the ambush!
@@ -2205,7 +2203,7 @@
 2448726f	9cd7192407ffb539	0.79	What the hell?
 2458af40	811bedd3f17b9ce9	3.38	My dear, why are you doing this to me?
 245ce4b0	ab22801457617968	1.68	Hey, can your contact hear me?
-24644646	16b286ea7a544809	3.48	Our dispatch got one last order.
+24644646	16b286ea7a544809	3.48	Our dispatch. Got one last order.
 2464c89e	5ebb92dcd4e9ca8c	2.88	I have marked each point with a red X.
 2474feab	03d626b98f165c4a	1.17	All right, showtime.
 247a0213	6014e2e46321c23f	0.96	It's an ambush!
@@ -3130,7 +3128,7 @@
 3866d567	52730e2cc9f732eb	2.24	Me neither. Did you know I study drama?
 3867020b	f76d1e9b2ea358c1	1.61	This is an ideal sniper position.
 386740f5	9603a05eef717ce4	2.56	I said, don't move.
-386a5759	b6bbb5d19501eb01	2.28	You know Steven Seagal. I'll give you that much.
+386a5759	b6bbb5d19501eb01	2.28	You're no Steven Seagal. I'll give you that much.
 386b1f46	d32dc68ba46ef554	2.02	Engage hostiles!
 3874fdb9	b88b18c874ac0fb6	4.20	What did we do, Rios? You think he really had plans to hit other cities?
 38800899	360a9530b777ccda	1.51	Nobody's gonna help you now!
@@ -3313,7 +3311,6 @@
 3e058581	1969c1416fd9ba88	0.74	Let him go!
 3e07b6b6	82400dde718db5d5	1.79	Please, do what this guy says!
 3e16db43	2c474801062d7968	5.00	I need to get to the school. The locals have captured someone and I need to bring them in for questioning.
-3e1e47d9	923395556f3b21ba	0.47	No!
 3e21c5ed	574d80eac634b4ba	2.77	I'm coming! Hang in there!
 3e317d77	48605dd35fadd5c5	5.92	I'm fine. We don't have a lot of time. I got you a chopper out of here. [3.3]The rendezvous is on the Bund. Can you get there?
 3e32981b	24b1ca990514b508	1.21	Engage hostiles!
