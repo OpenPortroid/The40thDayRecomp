@@ -44,7 +44,7 @@
 // pawn that does not move for 2 s while the stick is pushed gets Y and
 // A by turns. At the last point the player stands (A now and then) until the
 // next route or "stop". Movies and cutscenes on the way are skipped as with
-// Enter (cutscene_skip.cpp: online only movies, for both players).
+// the skip command (cutscene_skip.cpp: online only movies, for both players).
 // Log: autopilot.log ("arrived", "stuck" and a position line twice a second;
 // tools/autopilot.py reads it).
 //
@@ -94,7 +94,7 @@ REXCVAR_DEFINE_BOOL(ao2_autopilot_record, false, "Debug",
                     "Autopilot: record the player's way and A / Y presses to autopilot_record.path "
                     "(tools/autopilot.py record)");
 REXCVAR_DEFINE_BOOL(ao2_autopilot_skip_cutscenes, true, "Debug",
-                    "Autopilot: skip movies and cutscenes on the way (as Enter / Space; online movies only)");
+                    "Autopilot: skip movies and cutscenes on the way (online: movies only)");
 REXCVAR_DEFINE_BOOL(ao2_autopilot_fight, true, "Debug", "Autopilot: stops and shoots the enemies it sees");
 REXCVAR_DEFINE_DOUBLE(ao2_autopilot_fight_radius, 500.0, "Debug",
                       "Autopilot: how far an enemy on the screen makes it stop and fight (world units)");

@@ -12,10 +12,10 @@ namespace rex::ui
 
 namespace ao2::skip
 {
-  // Starts listening for the skip keys (Enter, Space) in the window (UI thread).
+  // Starts listening for Enter in the window (UI thread).
   void Attach(rex::ui::Window *window);
 
-  // Asks for a skip as if the key was pressed (scripted input).
+  // Asks for an immediate skip (scripted input).
   void Request();
 
   // Any thread: the co-op partner skipped a movie on lockstep frame `frame`
@@ -29,6 +29,9 @@ namespace ao2::skip
   // A full-screen movie that ends by itself (not the loading screen's loop)
   // is on the screen.
   bool MoviePlaying();
+
+  // -1 when manual skip is unavailable, otherwise the Enter hold progress (0 to 1).
+  float PromptProgress();
 
   // A matinee of the level's top sequence plays: a cinematic, even when the
   // controller is not in cinematic mode (the ambient ones are in sub-sequences).

@@ -33,6 +33,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 #include <windows.h>
 
@@ -54,6 +55,7 @@
 #include "debug_menu.h"
 #include "game_language.h"
 #include "gpu/native/overlay.h"
+#include "keyboard_prompts.h"
 #include "perf_overlay.h"
 #include "subtitles.h"
 #include "ui_theme.h"
@@ -70,6 +72,7 @@ namespace
   rex::ui::Window *g_window = nullptr;
   // The frame rate overlay's and the notice's layer.
   std::unique_ptr<rex::ui::ImmediateDrawer> g_immediate;
+  std::unique_ptr<rex::ui::ImmediateTexture> g_enter_glyph;
   std::unique_ptr<rex::ui::ImGuiDrawer> g_drawer;
   std::unique_ptr<rex::ui::ImGuiDialog> g_dialog; // UI thread
   // The port windows' layer.
@@ -173,6 +176,42 @@ namespace
     ImGui::End();
   }
 
+  const char *CutsceneSkipLabel(std::string_view language)
+  {
+    if (language == "ru") return "Пропустить";
+    if (language == "fr") return "Passer";
+    if (language == "de") return "Überspringen";
+    if (language == "es") return "Saltar";
+    if (language == "it") return "Salta";
+    return "Skip";
+  }
+
+  void DrawCutscenePrompt(float progress, const char *label, ImTextureID enter_glyph)
+  {
+    using namespace ao2::ui;
+    const auto *vp = ImGui::GetMainViewport();
+    const float s = Scale();
+    const float center = vp->Pos.x + vp->Size.x - 118.0f * s;
+    const float bottom = vp->Pos.y + vp->Size.y - 36.0f * s;
+    auto *dl = ImGui::GetForegroundDrawList();
+    const auto title_size = TextSize(FontKind::kDisplaySmall, label);
+    const ImVec2 title(center - title_size.x * 0.5f, bottom - 75.0f * s);
+    Text(dl, FontKind::kDisplaySmall, {title.x + s, title.y + s}, IM_COL32(0, 0, 0, 255), label);
+    Text(dl, FontKind::kDisplaySmall, title, kWhite, label);
+
+    const ImVec2 key_min(center - 19.0f * s, bottom - 48.0f * s);
+    const ImVec2 key_max(center + 19.0f * s, bottom - 10.0f * s);
+    if (enter_glyph)
+      dl->AddImage(enter_glyph, key_min, key_max);
+
+    const ImVec2 bar_min(center - 20.0f * s, bottom - 4.0f * s);
+    const ImVec2 bar_max(center + 20.0f * s, bottom);
+    dl->AddRectFilled({bar_min.x - s, bar_min.y - s}, {bar_max.x + s, bar_max.y + s}, IM_COL32(0, 0, 0, 220));
+    dl->AddRectFilled(bar_min, bar_max, IM_COL32(112, 112, 112, 255));
+    if (progress > 0.0f)
+      dl->AddRectFilled(bar_min, {bar_min.x + (bar_max.x - bar_min.x) * progress, bar_max.y}, kWhite);
+  }
+
   class PerfDialog final : public rex::ui::ImGuiDialog
   {
   public:
@@ -187,6 +226,19 @@ namespace
       }
       DrawNetworkStats();
       ao2::subs::Draw();
+      const float skip_progress = ao2::skip::PromptProgress();
+      if (skip_progress >= 0.0f && !Blocking())
+      {
+        if (!g_enter_glyph)
+        {
+          constexpr int size = 96;
+          auto rgba = ao2::prompts::BuildKeyGlyph("Return", size);
+          g_enter_glyph = g_immediate->CreateTexture(size, size, rex::ui::ImmediateTextureFilter::kLinear, false,
+                                                    rgba.data());
+        }
+        DrawCutscenePrompt(skip_progress, CutsceneSkipLabel(ao2::lang::Code()),
+                           reinterpret_cast<ImTextureID>(g_enter_glyph.get()));
+      }
       DrawNotice();
     }
   };
@@ -247,7 +299,7 @@ namespace
   void SyncPerfDialog()
   {
     bool on = ao2::perf::GetMode() != ao2::perf::kOff || g_notice_on.load(std::memory_order_relaxed) ||
-              ao2::subs::Active() || ao2::coop::NetworkStatsActive();
+              ao2::subs::Active() || ao2::coop::NetworkStatsActive() || ao2::skip::PromptProgress() >= 0.0f;
     if (on && !g_dialog)
     {
       g_dialog = std::make_unique<PerfDialog>(g_drawer.get());
@@ -272,13 +324,12 @@ namespace
 
   void PollPadHotkeys()
   {
-    static uint32_t previous_start = 0, previous_chord = 0, pending_skip = 0;
+    static uint32_t previous_chord = 0;
     static bool was_focused = false;
     auto read = GetPadHotkeys();
     if (!read || !g_window->HasFocus())
     {
       was_focused = false;
-      pending_skip = 0;
       return;
     }
 
@@ -286,22 +337,8 @@ namespace
     ao2::menu::ReadPadsHere(true);
     read(&start, &chord);
     ao2::menu::ReadPadsHere(false);
-    if (was_focused)
-    {
-      // Wait for Start's release so it can still become part of the chord.
-      pending_skip = Blocking() ? 0 : (pending_skip | (start & ~previous_start)) & ~chord;
-      if (chord & ~previous_chord)
-      {
-        pending_skip = 0;
-        ao2::debug::Toggle();
-      }
-      else if (pending_skip & ~start)
-      {
-        ao2::skip::Request();
-      }
-      pending_skip &= start;
-    }
-    previous_start = start;
+    if (was_focused && (chord & ~previous_chord))
+      ao2::debug::Toggle();
     previous_chord = chord;
     was_focused = true;
   }
@@ -309,7 +346,8 @@ namespace
   bool FrameWanted()
   {
     return g_frames_wanted.load(std::memory_order_relaxed) || ao2::perf::GetMode() != ao2::perf::kOff ||
-           g_notice_on.load(std::memory_order_relaxed) || ao2::subs::Active() || ao2::coop::NetworkStatsActive();
+           g_notice_on.load(std::memory_order_relaxed) || ao2::subs::Active() || ao2::coop::NetworkStatsActive() ||
+           ao2::skip::PromptProgress() >= 0.0f;
   }
 
   // UI thread: poll the pads and draw the layers that are active.

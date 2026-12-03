@@ -1914,6 +1914,17 @@ namespace ao2::prompts
     REXLOG_INFO("keyboard_prompts: {} drawn with keys", t.name);
     return true;
   }
+  std::vector<uint8_t> BuildKeyGlyph(std::string_view key, int size)
+  {
+    Canvas canvas(size, size);
+    TextRenderer text;
+    constexpr float inset = 2.0f;
+    DrawCap(canvas, text, CapForKey(key), Box{inset, inset, float(size) - inset, float(size) - inset});
+    std::vector<uint8_t> rgba(canvas.px.size());
+    std::transform(canvas.px.begin(), canvas.px.end(), rgba.begin(),
+                   [](float v) { return uint8_t(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); });
+    return rgba;
+  }
 } // namespace ao2::prompts
 
 extern "C" REX_FUNC(__imp__sub_82401558);

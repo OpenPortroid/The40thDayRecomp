@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace ao2::prompts
@@ -31,4 +32,6 @@ namespace ao2::prompts
   // picture with keys drawn over the buttons.
   bool BuildPicture(int index, const uint8_t *guest_data, std::vector<uint8_t> &rgba, uint32_t &width,
                     uint32_t &height);
+  // A standalone key in the same style, as a square straight-alpha RGBA8 texture.
+  std::vector<uint8_t> BuildKeyGlyph(std::string_view key, int size);
 } // namespace ao2::prompts

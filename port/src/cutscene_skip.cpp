@@ -1,4 +1,4 @@
-// cutscene_skip.cpp - Skip cutscenes and movies with Enter or by holding Space.
+// cutscene_skip.cpp - Skip cutscenes and movies by holding Enter.
 //
 // The game has two kinds of cutscenes, and the skip key ends whichever is
 // playing:
@@ -56,6 +56,7 @@
 #include "coop.h"
 #include "coop_invite.h"
 #include "game_constants.h"
+#include "perf_host.h"
 #include "ue3_reflect.h"
 
 REXCVAR_DEFINE_BOOL(ao2_skip_fires_events, true, "Input",
@@ -73,7 +74,7 @@ namespace
 
   // A press nobody acted on within this time is dropped (not in a cutscene).
   constexpr auto kRequestLifetime = std::chrono::milliseconds(500);
-  constexpr auto kSpaceHold = std::chrono::seconds(2);
+  constexpr auto kEnterHold = std::chrono::seconds(2);
   // The game thread leaves the request to the movie player while that ticked
   // a movie this recently.
   constexpr auto kMovieActive = std::chrono::milliseconds(250);
@@ -97,7 +98,7 @@ namespace
   constexpr uint32_t kInterpSkippable = 0x00200000;
 
   std::atomic<int64_t> g_request{0};      // clock ticks of the last press, 0 = none
-  std::atomic<int64_t> g_space_press{0};  // held Space press, consumed at most once
+  std::atomic<int64_t> g_enter_press{0};  // held Enter press, consumed at most once
   std::atomic<int64_t> g_remote{0};       // clock ticks of the partner's skip, 0 = none
   std::atomic<int64_t> g_movie_ticked{0}; // clock ticks of the last tick of a playing movie
   std::atomic<int64_t> g_movie_playing{0}; // the same, movies that end by themselves only
@@ -156,17 +157,39 @@ namespace
     return Within(request, kRequestLifetime);
   }
 
-  bool TakeSpaceHold(bool eligible, int64_t &press, clock::time_point &started)
+  // Each tick source owns its timer. The overlay reads its last published progress.
+  struct EnterHold
   {
-    int64_t current = eligible ? g_space_press.load(std::memory_order_relaxed) : 0;
-    if (current != press)
+    int64_t press = 0;
+    clock::time_point started{};
+    std::atomic<float> progress{-1.0f};
+
+    bool Tick(bool eligible)
     {
-      press = current;
-      started = clock::now();
+      if (ao2::menu::IsOpen())
+        g_enter_press.store(0, std::memory_order_relaxed);
+      int64_t current = eligible ? g_enter_press.load(std::memory_order_relaxed) : 0;
+      if (!current)
+      {
+        press = 0;
+        progress.store(eligible ? 0.0f : -1.0f, std::memory_order_relaxed);
+        return false;
+      }
+      const auto now = clock::now();
+      if (current != press)
+      {
+        press = current;
+        started = now;
+      }
+      const auto elapsed = now - started;
+      progress.store(std::min(1.0f, std::chrono::duration<float>(elapsed) / kEnterHold),
+                     std::memory_order_relaxed);
+      return elapsed >= kEnterHold &&
+             g_enter_press.compare_exchange_strong(current, 0, std::memory_order_relaxed);
     }
-    return current && clock::now() - started >= kSpaceHold &&
-           g_space_press.compare_exchange_strong(current, 0, std::memory_order_relaxed);
-  }
+  };
+
+  EnterHold g_movie_hold, g_matinee_hold;
 
   // The partner's skip (movies only).
   bool TakeRemote()
@@ -191,15 +214,20 @@ namespace
     return result;
   }
 
-  // The first local player's controller if it has a pawn (GEngine +820: the
-  // players; +64 controller; +528 pawn), else 0.
-  uint32_t PlayingController(const uint8_t *base)
+  // The first local player's controller (GEngine +820: the players; +64 controller).
+  uint32_t LocalController(const uint8_t *base)
   {
     uint32_t engine = LoadU32(base, 0x837B7DF4);
     uint32_t players = engine ? LoadU32(base, engine + 820) : 0;
     uint32_t player = players && int32_t(LoadU32(base, engine + 824)) > 0 ? LoadU32(base, players) : 0;
     uint32_t controller = player ? LoadU32(base, player + 64) : 0;
-    return ao2::ue3::IsLive(base, controller) && LoadU32(base, controller + 528) ? controller : 0;
+    return ao2::ue3::IsLive(base, controller) ? controller : 0;
+  }
+
+  uint32_t PlayingController(const uint8_t *base)
+  {
+    uint32_t controller = LocalController(base);
+    return controller && LoadU32(base, controller + 528) ? controller : 0;
   }
 
   // Whether the movie the player shows may be ended now (rendering thread).
@@ -235,26 +263,19 @@ namespace
   public:
     void OnKeyDown(rex::ui::KeyEvent &e) override
     {
-      auto key = e.virtual_key();
-      if (e.prev_state() || !g_window || !g_window->HasFocus())
-        return;
-      if (key == rex::ui::VirtualKey::kReturn)
+      if (e.virtual_key() == rex::ui::VirtualKey::kReturn && !e.prev_state() && g_window && g_window->HasFocus())
       {
-        ao2::skip::Request();
-      }
-      else if (key == rex::ui::VirtualKey::kSpace)
-      {
-        g_space_press.store(Now(), std::memory_order_relaxed);
+        g_enter_press.store(Now(), std::memory_order_relaxed);
       }
     }
 
     void OnKeyUp(rex::ui::KeyEvent &e) override
     {
-      if (e.virtual_key() == rex::ui::VirtualKey::kSpace)
-        g_space_press.store(0, std::memory_order_relaxed);
+      if (e.virtual_key() == rex::ui::VirtualKey::kReturn)
+        g_enter_press.store(0, std::memory_order_relaxed);
     }
 
-    void OnLostFocus(rex::ui::UISetupEvent &) override { g_space_press.store(0, std::memory_order_relaxed); }
+    void OnLostFocus(rex::ui::UISetupEvent &) override { g_enter_press.store(0, std::memory_order_relaxed); }
   };
 
   KeyListener g_listener;
@@ -475,16 +496,13 @@ extern "C" REX_FUNC(sub_82BF3EA8)
   uint32_t player = ctx.r3.u32;
   uint32_t bink = player ? LoadU32(base, player + 88) : 0;
   static uint32_t hold_movie = 0;
-  static int64_t space_press = 0;
-  static clock::time_point space_started{};
   if (bink != hold_movie || !Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive))
   {
     hold_movie = bink;
-    space_press = 0;
+    g_movie_hold.press = 0;
   }
   if (bink)
   {
-    g_movie_ticked.store(Now(), std::memory_order_relaxed);
     bool looping = (LoadU32(base, player + 64) & kMovieLooping) != 0;
     if (!looping)
     {
@@ -494,20 +512,22 @@ extern "C" REX_FUNC(sub_82BF3EA8)
     bool automatic = !looping && LoadU32(base, bink + 12) < LoadU32(base, bink + 8) &&
                      (REXCVAR_GET(ao2_auto_skip_cutscenes) ||
                       (REXCVAR_GET(ao2_skip_startup_movies) && int32_t(LoadU32(base, player + 152)) != -1));
-    bool started = MovieMayEnd(base, player, LoadU32(base, bink + 12));
-    const bool space = TakeSpaceHold(started && !looping, space_press, space_started);
-    bool local = started && (TakeRequest() || space || automatic);
+    const uint32_t frame = LoadU32(base, bink + 12);
+    const uint32_t frames = LoadU32(base, bink + 8);
+    const bool started = MovieMayEnd(base, player, frame);
+    const bool enter = g_movie_hold.Tick(started && !looping && frame < frames);
+    g_movie_ticked.store(Now(), std::memory_order_relaxed);
+    bool local = started && (TakeRequest() || enter || automatic);
     // The partner's skip stays for the movie that is not the loading screen.
     bool remote = !local && !looping && g_remote.load(std::memory_order_relaxed) && TakeRemote();
     if (local || remote)
     {
-      uint32_t frame = LoadU32(base, bink + 12);
-      uint32_t frames = LoadU32(base, bink + 8);
       Logf("movie: player=%08X frame %u/%u index %d/%d%s%s\n", player, frame, frames,
            int32_t(LoadU32(base, player + 152)), int32_t(LoadU32(base, player + 144)),
            looping ? " looping: left alone" : " -> ended", remote ? " (the partner skipped)" : "");
       if (!looping && frame < frames)
       {
+        g_movie_hold.Tick(false);
         StoreU32(base, bink + 8, frame);
         if (local && ao2::coop::InNetworkGame(base))
         {
@@ -525,13 +545,8 @@ namespace ao2::skip
   // cinematic plays).
   bool InCinematicMode(uint8_t *base)
   {
-    uint32_t player = FindLocalPlayer(base);
-    uint32_t controller = player ? LoadU32(base, player + 64) : 0;
-    int32_t offset = -1;
-    uint32_t mask = 0;
-    return ao2::ue3::IsLive(base, controller) &&
-           ao2::ue3::BoolProperty(base, "Controller", "bCinematicMode", offset, mask) &&
-           (LoadU32(base, controller + uint32_t(offset)) & mask);
+    const uint32_t controller = LocalController(base);
+    return controller && (LoadU32(base, controller + 544) & 0x80);
   }
 
   // The object in GObjObjects slot `slot` if it is a playing matinee, else 0.
@@ -696,12 +711,10 @@ namespace ao2::skip
                             std::memory_order_relaxed);
     }
     const bool movie_active = Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive);
-    static int64_t space_press = 0;
-    static clock::time_point space_started{};
-    const bool space_eligible = !movie_active && g_space_press.load(std::memory_order_relaxed) &&
-                                !ao2::coop::InNetworkGame(base) && InCinematicMode(base);
-    const bool space = TakeSpaceHold(space_eligible, space_press, space_started);
-    if (!movie_active && ((g_request.load(std::memory_order_relaxed) && TakeRequest()) || space))
+    const bool matinee_eligible = !movie_active && g_any_matinee.load(std::memory_order_relaxed) &&
+                                  !ao2::coop::InNetworkGame(base) && InCinematicMode(base);
+    const bool enter = g_matinee_hold.Tick(matinee_eligible);
+    if (!movie_active && ((g_request.load(std::memory_order_relaxed) && TakeRequest()) || enter))
     {
       SkipMatinee(ctx, base);
       return;
@@ -721,6 +734,14 @@ namespace ao2::skip
   bool MoviePlaying()
   {
     return Within(g_movie_playing.load(std::memory_order_relaxed), kMovieActive);
+  }
+
+  float PromptProgress()
+  {
+    const bool movie_active = Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive);
+    const auto &hold = movie_active ? g_movie_hold : g_matinee_hold;
+    const float progress = hold.progress.load(std::memory_order_relaxed);
+    return progress > 0.0f && !g_enter_press.load(std::memory_order_relaxed) ? 0.0f : progress;
   }
 
   bool MatineePlaying()
