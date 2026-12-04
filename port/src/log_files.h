@@ -1,7 +1,7 @@
 // log_files.h - The port's own log files (*.log in the working directory).
 //
-// One setting turns every log file off: log_to_files (SDK cvar, category
-// "Log", settings/hardware.toml; default false). It also covers the SDK's
+// File logging uses log_to_files (SDK cvar, category
+// "Log", settings/hardware.toml; enabled by default). It also covers the SDK's
 // logs (logs/armyoftworecomp_NNN.log, net.log, krnl.log). Read when a log is
 // first opened, so a change applies after a restart. Debug dumps a flag or
 // trigger file asks for (capture/, frame_trace.txt, sync_dump.bin, ...) are

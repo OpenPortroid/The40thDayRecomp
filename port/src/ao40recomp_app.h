@@ -33,6 +33,7 @@
 #include "gpu/native/renderer.h"
 #include "hang_watchdog.h"
 #include "log_files.h"
+#include "log_retention.h"
 #include "menu_mouse.h"
 #include "mouse_aim.h"
 #include "mp_launch.h"
@@ -101,6 +102,7 @@ public:
   void OnPostSetup() override
   {
     utils::LoadSettingsFiles();
+    rex::cvar::SetFlagByName("log_to_files", "true");
     // After the runtime's own setup, so its filter does not replace ours.
     ao2::hang::InstallCrashHandler();
     MountUtilityDrive();
@@ -177,6 +179,14 @@ public:
       return;
     }
     fs->RegisterSymbolicLink("cache:", kMount);
+  }
+
+  void OnConfigureLogging(rex::LogConfig &config) override
+  {
+    // Existing settings may contain the old default (false).
+    rex::cvar::SetFlagByName("log_to_files", "true");
+    ao2::PruneOldLogs(config.log_dir);
+    if (std::filesystem::path("logs") != config.log_dir) ao2::PruneOldLogs("logs");
   }
 
   void OnConfigurePaths(rex::PathConfig &paths) override

@@ -1140,6 +1140,12 @@ namespace AO40Launcher
                 },
                 new Row
                 {
+                    Kind = RowKind.Button, Label = "Report a problem", ButtonText = () => "REPORT",
+                    Click = () => ProblemReport.Open(this, gameExe, "ao2", InstalledText() ?? ""),
+                    Desc = "Send a problem report with recent logs and optional crash dumps."
+                },
+                new Row
+                {
                     Kind = RowKind.Button, Label = "Game folder", ButtonText = () => "OPEN",
                     Click = () =>
                     {
@@ -1217,7 +1223,6 @@ namespace AO40Launcher
             // The launcher itself.
             var advanced = new List<Row>
             {
-                Toggle("Enable logging", "enable_logging", "Write game logs to files."),
                 Toggle("Co-op log", "coop_debug",
                     "Writes coop_debug.log in the game folder: the online co-op lobby, for investigating connection problems."),
                 Toggle("Close the launcher", "close_on_launch", "Close this window once the game has started.", "NO", "YES"),
@@ -1936,6 +1941,10 @@ namespace AO40Launcher
             {
                 OpenAchievements();
             }
+            else if (i == 5)
+            {
+                ProblemReport.Open(this, gameExe, "ao2", InstalledText() ?? "");
+            }
             else if (i == 4)
             {
                 if (!Installed)
@@ -1959,7 +1968,7 @@ namespace AO40Launcher
         }
 
         // The main menu's items top to bottom.
-        static readonly int[] MainOrder = { 0, 1, 3, 4, 2 };
+        static readonly int[] MainOrder = { 0, 1, 3, 4, 5, 2 };
 
         void MainMove(int dir)
         {
@@ -2620,6 +2629,7 @@ namespace AO40Launcher
                 new { Id = "settings", Sel = 1, Text = L.T("SETTINGS"), Font = fMenu, H = 36f, Side = "" },
                 new { Id = "achievements", Sel = 3, Text = L.T("ACHIEVEMENTS"), Font = fMenu, H = 36f, Side = achTotal > 0 ? achGot + " / " + achTotal : "" },
                 new { Id = "mask_creator", Sel = 4, Text = MaskCreator.Title, Font = fMenu, H = 36f, Side = L.Code == "ru" ? "Бета" : "Beta" },
+                new { Id = "report", Sel = 5, Text = L.T("REPORT A PROBLEM"), Font = fMenu, H = 36f, Side = "" },
                 new { Id = "exit", Sel = 2, Text = L.T("EXIT"), Font = fMenu, H = 36f, Side = "" },
             };
             using (var path = new GraphicsPath())
@@ -3479,6 +3489,8 @@ namespace AO40Launcher
             // host search and writes the found IP (or "none").
             string[] args = Environment.GetCommandLineArgs();
             Func<string, string> opt = name => args.Where(a => a.StartsWith("--" + name + "=")).Select(a => a.Substring(name.Length + 3)).FirstOrDefault();
+            string crashWatch = opt("crash-watch");
+            if (crashWatch != null) { CrashMonitor.Watch(crashWatch); return; }
             // The play time tracker (Playtime.Track): no window, nothing else.
             int trackPid;
             if (int.TryParse(opt("track"), NumberStyles.Integer, CultureInfo.InvariantCulture, out trackPid))
@@ -3644,6 +3656,9 @@ namespace AO40Launcher
                 form.Snapshot(snap, t, sl, scr, opt("ask"));
                 return;
             }
+            var recoverySettings = new Settings();
+            string recoveryExe = Game.Find(recoverySettings);
+            CrashMonitor.Recover(recoveryExe, recoveryExe == null ? "" : (Updates.InstalledGame(recoveryExe)?.Version ?? ""), recoverySettings["language"]);
             Application.Run(form);
         }
     }

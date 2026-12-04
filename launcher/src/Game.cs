@@ -232,8 +232,6 @@ namespace AO40Launcher
             string tag2 = s["gamertag2"].Trim();
             if (tag2.Length > 0)
                 a.Add("--user_gamertag_2=" + tag2);
-            if (s.Bool("enable_logging"))
-                a.Add("--log_to_files=true");
 
             // Bindings: all of them, so the launcher's page is what the game uses. A flag needs a value:
             // "none" binds nothing.
@@ -294,6 +292,7 @@ namespace AO40Launcher
                 if (p != null)
                 {
                     AllowSetForegroundWindow(p.Id);
+                    CrashMonitor.Track(p, exe, Updates.InstalledGame(exe)?.Version ?? "", s["language"]);
                     Playtime.Track(p.Id);
                     var wait = Stopwatch.StartNew();
                     while (wait.ElapsedMilliseconds < 15000)

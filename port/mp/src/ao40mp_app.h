@@ -15,6 +15,7 @@
 #include <rex/system/gpu_plugin.h>
 
 #include "log_files.h"
+#include "log_retention.h"
 #include "utils.h"
 
 class Ao40mpApp : public rex::ReXApp
@@ -34,7 +35,18 @@ public:
   // code is the multiplayer one's.
   void OnLoadXexImage(std::string &xex_image) override { xex_image = "game:\\AO3MPGame-XeReleaseLTCG.xex"; }
 
-  void OnPostSetup() override { utils::LoadSettingsFiles(); }
+  void OnPostSetup() override
+  {
+    utils::LoadSettingsFiles();
+    rex::cvar::SetFlagByName("log_to_files", "true");
+  }
+
+  void OnConfigureLogging(rex::LogConfig &config) override
+  {
+    rex::cvar::SetFlagByName("log_to_files", "true");
+    ao2::PruneOldLogs(config.log_dir);
+    if (std::filesystem::path("logs") != config.log_dir) ao2::PruneOldLogs("logs");
+  }
 
   void OnConfigurePaths(rex::PathConfig &paths) override
   {

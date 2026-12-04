@@ -99,3 +99,9 @@ The pictures in `res\`:
 screen's 2.5:1 art band, and to the window's shape and blurred for Settings), `logo.png` by `tools\cut_logo.py <logo>`
 (cuts the black background out; drawn 300 px wide over the buttons, on the dark end of the art's fade), `app.ico` is the port's `port\src\bin_ico.ico`. Debug: `--snapshot=<png>` with
 `--screen=settings|install`, `--tab=<n>`, `--sel=<n>` renders a screen to a file.
+
+## Problem reports
+
+Use **Report a problem** on the main screen or Settings → Advanced. Add an optional message and choose whether to include the latest crash and hang dumps; Send report collects recent game and launcher logs and uploads the report to OpenPortroid over HTTPS. Logs and dumps may contain personal data. Large or unreadable files may be skipped or shortened to fit the upload limit; the result reports how many. The report ID can be shared with the support team.
+
+When a game launched from this launcher crashes, a separate watcher offers to send a crash report even if the launcher was closed. If the watcher could not show it, the next launcher start recovers available crash reports. A game launched directly is checked for its crash file at the next launcher start. No report is sent until the player chooses Send report.

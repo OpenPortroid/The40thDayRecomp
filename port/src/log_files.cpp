@@ -72,6 +72,7 @@ namespace ao2
     }
     if (files.empty())
     {
+      DeleteOldRuns("logs");
       return;
     }
     const std::filesystem::path logs = "logs";
