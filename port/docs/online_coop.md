@@ -89,7 +89,7 @@ never listed: it is joined only by an invite, which goes by nick.
 
 ### Movies and cutscenes
 
-Holding Enter for two seconds skips a movie for both players (the level's intro).
+Holding Enter for one second skips a movie for both players (the level's intro).
 The game sends the skip to the partner. In-engine cinematics cannot be
 skipped with a partner connected (it would desync the game).
 

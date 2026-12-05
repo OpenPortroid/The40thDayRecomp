@@ -486,6 +486,14 @@ namespace
            ao2::guest::Call(ctx, base, kIsUsingScope, ao2::guest::ScratchStack(ctx), weapon) != 0;
   }
 
+  bool PlayerFillsFrame(const uint8_t *base, uint32_t player)
+  {
+    return player && LoadF32(base, player + kPlayerOrigin) == 0.0f &&
+           LoadF32(base, player + kPlayerOrigin + 4) == 0.0f &&
+           LoadF32(base, player + kPlayerSize) == 1.0f &&
+           LoadF32(base, player + kPlayerSize + 4) == 1.0f;
+  }
+
   double WidenFov(const uint8_t *base, uint32_t controller, double fov)
   {
     double want = std::clamp(REXCVAR_GET(ao2_fov), 50.0, 120.0);
@@ -544,21 +552,19 @@ extern "C" REX_FUNC(sub_82BC9230)
   t_full_frame_cinematic = outer_cinematic;
 }
 
-// The viewport client can add a 160-pixel margin on each side *after*
-// CalcSceneView, at 0x82BD5788. FViewInfo then crops the rectangle and scales
-// projection X by the old/new width ratio. The full-screen HUD and aiming
-// ray still use the uncropped rectangle. Keep the native crop for subviews.
+// The viewport client can add console scope margins after CalcSceneView.
+// Only suppress those margins for the separate online projection, which
+// renders at the local aspect while the world uses the console viewport.
 extern "C" REX_FUNC(__imp__sub_824D6E98);
 extern "C" REX_FUNC(sub_824D6E98)
 {
-  const bool check_scope_crop = ctx.lr == 0x82BD5774;
-  const uint32_t view = check_scope_crop ? ctx.r31.u32 : 0;
+  // r29 is the ULocalPlayer here. Use its normalized viewport so the
+  // result is independent of the old pixel rect during a live resize.
+  const bool full_scope = ctx.lr == 0x82BD5774 && PlayerFillsFrame(base, ctx.r29.u32) &&
+                          9 * ao2::aspect::GuestWidth() != 16 * ao2::aspect::GuestHeight() &&
+                          ao2::coop::InNetworkGame(base);
   __imp__sub_824D6E98(ctx, base);
-  if (!ctx.r3.u32 || !view)
-    return;
-  const uint32_t width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
-  if (LoadF32(base, view + 48) == 0.0f && LoadF32(base, view + 52) == 0.0f &&
-      LoadF32(base, view + 56) == float(width) && LoadF32(base, view + 60) == float(height))
+  if (full_scope)
     ctx.r3.u64 = 0;
 }
 
@@ -589,19 +595,14 @@ extern "C" REX_FUNC(sub_82902FC0)
   const bool main_view = t_view_caller == kMainSceneView;
   const uint32_t width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
   const bool online_scope = main_view && scoped && ao2::coop::InNetworkGame(base);
-  const bool full_frame =
-      main_view && 9 * width != 16 * height &&
-      LoadF32(base, t_view_player + kPlayerOrigin) == 0.0f &&
-      LoadF32(base, t_view_player + kPlayerOrigin + 4) == 0.0f &&
-      LoadF32(base, t_view_player + kPlayerSize) == 1.0f &&
-      LoadF32(base, t_view_player + kPlayerSize + 4) == 1.0f &&
-      ctx.f31.f64 > 0.0 && ctx.f29.f64 > 0.0;
-  const bool full_frame_scope = full_frame && scoped;
+  const bool full_frame = main_view && 9 * width != 16 * height && PlayerFillsFrame(base, t_view_player) &&
+                          ctx.f31.f64 > 0.0 && ctx.f29.f64 > 0.0;
+  const bool full_frame_scope = full_frame && online_scope;
   // The constrained camera path letterboxes using the console camera aspect.
   // Draw full-screen cinematics through the local viewport projection.
   t_full_frame_cinematic = full_frame && controller &&
                            (LoadU32(base, controller + kCinematicFlags) & kCinematicMode);
-  t_unconstrained_scope = full_frame_scope || (main_view && scoped && 9 * width > 16 * height);
+  t_unconstrained_scope = full_frame_scope;
   if (full_frame_scope || t_full_frame_cinematic)
   {
     // CalcSceneView builds the rectangle before the FOV call. In online play

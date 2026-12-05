@@ -74,7 +74,7 @@ namespace
 
   // A press nobody acted on within this time is dropped (not in a cutscene).
   constexpr auto kRequestLifetime = std::chrono::milliseconds(500);
-  constexpr auto kEnterHold = std::chrono::seconds(2);
+  constexpr auto kEnterHold = std::chrono::seconds(1);
   // The game thread leaves the request to the movie player while that ticked
   // a movie this recently.
   constexpr auto kMovieActive = std::chrono::milliseconds(250);

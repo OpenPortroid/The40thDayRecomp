@@ -21,6 +21,7 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <windows.h>
@@ -193,6 +194,14 @@ namespace
   constexpr uint32_t kMovieNoScale = 0;
   constexpr uint32_t kSetViewportSlot = 80;
   constexpr char kAmmoMovie[] = "AO3InGameScreens.H02_Ammo";
+  constexpr std::string_view kScopeMovie = "AO3InGameScreens.H10_SnipingScope";
+  constexpr std::string_view kCrosshairMovie = "AO3InGameScreens.H06_Crosshair";
+
+  bool SingleLocalView(const uint8_t *base)
+  {
+    const uint32_t engine = LoadU32(base, ao2::guest::kEngine);
+    return engine && LoadU32(base, engine + 824) == 1;
+  }
 
   // The NoScale HUD's projected size is inversely proportional to GViewport.Scale.
   uint32_t AmmoViewportScale(uint32_t height)
@@ -201,6 +210,53 @@ namespace
   }
   std::vector<uint64_t> g_old_sizes; // game thread: width << 32 | height
   uint32_t g_next_movie_look = 0;
+
+  bool CenteredMovieAxis(uint32_t start, uint32_t size, uint32_t extent)
+  {
+    return size && extent && std::abs(2.0 * start + size - extent) <= 8;
+  }
+
+  bool FitScopeViewport(uint8_t *base, uint32_t desc, uint32_t copy, uint32_t width, uint32_t height)
+  {
+    const uint32_t w = LoadU32(base, desc), h = LoadU32(base, desc + 4);
+    const uint32_t left = LoadU32(base, desc + 8), top = LoadU32(base, desc + 12);
+    const uint32_t rw = LoadU32(base, desc + 16), rh = LoadU32(base, desc + 20);
+    auto matches = [&](uint32_t x, uint32_t y)
+    {
+      return CenteredMovieAxis(left, rw, x) && CenteredMovieAxis(top, rh, y);
+    };
+    uint32_t source_w = w, source_h = h;
+    if (matches(width, height))
+    {
+      source_w = width;
+      source_h = height;
+    }
+    else if (!matches(w, h))
+    {
+      auto old = std::find_if(g_old_sizes.rbegin(), g_old_sizes.rend(), [&](uint64_t size)
+      {
+        return matches(uint32_t(size >> 32), uint32_t(size));
+      });
+      if (old == g_old_sizes.rend())
+        return false;
+      source_w = uint32_t(*old >> 32);
+      source_h = uint32_t(*old);
+    }
+    if (w == width && h == height && source_w == width && source_h == height)
+      return false;
+
+    // Keep the scope's native margins when its rectangle outlives a resize.
+    const uint32_t fitted_w = std::min(width, uint32_t(std::lround(double(rw) * width / source_w)));
+    const uint32_t fitted_h = std::min(height, uint32_t(std::lround(double(rh) * height / source_h)));
+    std::memcpy(base + copy, base + desc, 52);
+    StoreU32(base, copy + 0, width);
+    StoreU32(base, copy + 4, height);
+    StoreU32(base, copy + 8, (width - fitted_w) / 2);
+    StoreU32(base, copy + 12, (height - fitted_h) / 2);
+    StoreU32(base, copy + 16, fitted_w);
+    StoreU32(base, copy + 20, fitted_h);
+    return true;
+  }
 
   // Keep the complete 16:9 stage visible in noBorder mode on wide displays.
   uint32_t StageWidth(uint32_t width, uint32_t height)
@@ -238,12 +294,20 @@ namespace
     {
       const uint32_t view = movie.address;
       uint32_t vp = view + kMovieViewport;
+      if (movie.name == kScopeMovie && SingleLocalView(base))
+      {
+        if (FitScopeViewport(base, vp, desc, width, height))
+        {
+          uint32_t set = LoadU32(base, LoadU32(base, view) + kSetViewportSlot);
+          ao2::guest::Call(ctx, base, set, top, view, desc);
+        }
+        continue;
+      }
       uint32_t w = LoadU32(base, vp + 0), h = LoadU32(base, vp + 4);
       const uint32_t left = LoadU32(base, vp + 8), movie_w = LoadU32(base, vp + 16);
       const uint32_t movie_top = LoadU32(base, vp + 12), movie_h = LoadU32(base, vp + 20);
       // The lens mask and crosshair use the same rectangle as the scene.
-      const bool scene_overlay = movie.name == "AO3InGameScreens.H10_SnipingScope" ||
-                                 movie.name == "AO3InGameScreens.H06_Crosshair";
+      const bool scene_overlay = movie.name == kScopeMovie || movie.name == kCrosshairMovie;
       const uint32_t target_w = scene_overlay ? width : StageWidth(width, height);
       const uint32_t target_left = (width - target_w) / 2;
       const bool ammo = movie.name == kAmmoMovie && LoadU32(base, view + kMovieScaleMode) == kMovieNoScale;
@@ -267,6 +331,7 @@ namespace
       StoreU32(base, desc + 0, width);
       StoreU32(base, desc + 4, height);
       StoreU32(base, desc + 8, target_left);
+      StoreU32(base, desc + 12, 0);
       StoreU32(base, desc + 16, target_w);
       StoreU32(base, desc + 20, target_h);
       if (ammo)
@@ -485,18 +550,30 @@ extern "C" REX_FUNC(sub_8320ED58)
   const uint32_t stage = StageWidth(width, height);
   // Fitted full-screen stages have top=0. Ignore split-screen and any
   // independently positioned movie: both safe margins must be symmetric.
-  auto centered = [](uint32_t start, uint32_t size, uint32_t extent)
-  {
-    return std::abs(2.0 * start + size - extent) <= 8;
-  };
-  const uint32_t source_w = centered(left, rw, w) ? w : kOriginalWidth;
-  const uint32_t source_h = centered(top, rh, h) ? h : kOriginalHeight;
+  const uint32_t source_w = CenteredMovieAxis(left, rw, w) ? w : kOriginalWidth;
+  const uint32_t source_h = CenteredMovieAxis(top, rh, h) ? h : kOriginalHeight;
   const bool title_safe = left && top && (stage != source_w || height != source_h || w != width || h != height) &&
-                          centered(left, rw, source_w) && centered(top, rh, source_h);
+                          CenteredMovieAxis(left, rw, source_w) && CenteredMovieAxis(top, rh, source_h);
   const bool local_buffer = w == width && h == height;
   const bool console_buffer = w == kOriginalWidth && h == kOriginalHeight;
   const bool full_screen = local_buffer && IsOversizedConsoleMovie(w, h, left, top, rw, rh);
   // FGFxMovie's viewport setter keeps the owning GFxMovie in r31 at this call.
+  const bool scope = SingleLocalView(base) &&
+                     ao2::menumouse::MovieNamed(base, ctx.r31.u32, kScopeMovie);
+  if (scope)
+  {
+    const uint32_t copy = ctx.r1.u32 - 64;
+    if (FitScopeViewport(base, desc, copy, width, height))
+    {
+      ctx.r1.u32 -= 128;
+      ctx.r4.u32 = copy;
+      __imp__sub_8320ED58(ctx, base);
+      ctx.r1.u32 += 128;
+      return;
+    }
+    __imp__sub_8320ED58(ctx, base);
+    return;
+  }
   // Fit the ammo movie into the centered stage so it stays in view.
   const bool ammo = stage < width && (local_buffer || console_buffer) &&
                     rw >= w * 3 / 4 && rh >= h * 3 / 4 &&
