@@ -38,6 +38,7 @@
 #include "mp_launch.h"
 #include "port_dialog.h"
 #include "split_join.h"
+#include "subtitles.h"
 #include "perf_host.h"
 #include "ue3_reflect.h"
 
@@ -2127,6 +2128,14 @@ namespace ao2::menumouse
       std::lock_guard lock(g_top_mutex);
       g_top_name = top ? top->name : std::string();
     }
+    static bool radio_screen = false, radio_playing = false;
+    const bool in_radio_screen = top && top->name.ends_with(".G06_Collectables");
+    const bool playing_radio = in_radio_screen &&
+                               IsTrue(GetVariable(ctx, base, top->view, kScreen + ".mRadioIsPlaying"));
+    if ((radio_screen && !in_radio_screen) || (radio_playing && !playing_radio))
+      ao2::subs::RadioPlaybackStopped();
+    radio_screen = in_radio_screen;
+    radio_playing = playing_radio;
     ao2::split::OnTopScreen(top && (top->name == kMainMenu || top->name == kCampaignMenu));
     // Both players have their devices and player 2 is signed in: what
     // F02_Campaign's AssignP2ControllerInputHandler does on player 2's A

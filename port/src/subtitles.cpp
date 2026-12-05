@@ -34,6 +34,7 @@
 #include "subtitles.h"
 
 #include "cutscene_skip.h"
+#include "menu_mouse.h"
 #include "ui_theme.h"
 #include "utils.h"
 
@@ -87,6 +88,7 @@ namespace
   struct Line
   {
     float seconds = 0.0f;
+    bool radio = false;
     std::vector<std::pair<float, std::string>> parts; // by start
   };
 
@@ -128,7 +130,9 @@ namespace
   {
     const Line *line = nullptr;
     Clock::time_point start, end;
-    bool chopper_warning = false;
+    bool enemy = false;
+    bool radio_menu = false;
+    bool story = false;
   };
 
   struct MovieLine
@@ -255,8 +259,20 @@ namespace
       }
       Line line;
       line.seconds = std::strtof(row.c_str() + b + 1, nullptr);
-      line.parts = Parts(row.substr(c + 1));
-      g_lines[std::strtoull(row.substr(a + 1, b - a - 1).c_str(), nullptr, 16)] = std::move(line);
+      std::string text = row.substr(c + 1);
+      line.radio = text.starts_with("[radio]");
+      if (line.radio)
+        text.erase(0, 7);
+      line.parts = Parts(text);
+      // Some banks encode the same line differently. Accept alternate
+      // media hashes in the key column, separated by '|'.
+      size_t start = a + 1;
+      for (size_t separator = row.find('|', start); separator < b; separator = row.find('|', start))
+      {
+        g_lines[std::strtoull(row.c_str() + start, nullptr, 16)] = line;
+        start = separator + 1;
+      }
+      g_lines[std::strtoull(row.c_str() + start, nullptr, 16)] = std::move(line);
     }
     REXLOG_INFO("subtitles: {} lines, {} movies from {}", g_lines.size(), g_movies.size(), rex::path_to_utf8(path));
   }
@@ -289,6 +305,29 @@ namespace
     return float(double(frame - 1) * div / rate);
   }
 
+  bool EmbassyEnemyLine(uint64_t key)
+  {
+    // Enemy chatter captured around the helicopter crash, plus the
+    // looping surrender warnings from the embassy loudspeakers.
+    switch (key)
+    {
+    case 0x47f3d278f4cc5c0dull:
+    case 0xfaae5f864478d6bbull:
+    case 0x21c377e0e2fe6fb3ull:
+    case 0x68d0b624a8066c4dull:
+    case 0xa9ea8234f15a1eacull:
+    case 0xa40dd504a4a4c854ull:
+    case 0x797089c82283437dull:
+    case 0xcb4d5dfe211fe659ull:
+    case 0x9954f51f793f0823ull:
+    case 0xea52baa2ef81a013ull:
+    case 0x9a9d970690b165a7ull:
+      return true;
+    default:
+      return false;
+    }
+  }
+
   // Sound engine thread: a source's media is being parsed.
   void OnMedia(const uint8_t *base, uint32_t data, uint32_t size)
   {
@@ -311,13 +350,16 @@ namespace
       return;
     }
     Clock::time_point now = Clock::now();
+    const bool enemy = EmbassyEnemyLine(key);
+    if (enemy && ao2::skip::DirectedMatineePlaying())
+      return;
     // The looping embassy loudspeakers can start all three warnings at once.
     // Keep an occasional warning in gameplay without stacking or extending it.
     const bool chopper_warning =
         key == 0x9954f51f793f0823ull || key == 0xea52baa2ef81a013ull || key == 0x9a9d970690b165a7ull;
     if (chopper_warning)
     {
-      if (ao2::skip::DirectedMatineePlaying() || now < g_next_chopper_line)
+      if (now < g_next_chopper_line)
         return;
       g_next_chopper_line = now + std::chrono::seconds(30);
     }
@@ -332,10 +374,19 @@ namespace
         return;
       }
     }
-    g_shown.push_back({&it->second, now, now + length, chopper_warning});
+    const bool radio_menu = it->second.radio && ao2::menumouse::TopScreen().ends_with(".G06_Collectables");
+    const bool story = key == 0x1ef0c06734aaea8full || key == 0x64b57d8562d92a3aull ||
+                       key == 0x2f2069d17679be76ull || key == 0x4b301bfcac966820ull || key == 0x96273a71842ae5fcull;
+    if (enemy && std::any_of(g_shown.begin(), g_shown.end(), [&](const Shown &s) { return s.story && s.end > now; }))
+      return;
+    std::erase_if(g_shown, [&](const Shown &s) {
+      return s.end <= now || (radio_menu && s.radio_menu) || (story && s.enemy);
+    });
+    g_shown.push_back({&it->second, now, now + length, enemy, radio_menu, story});
     while (g_shown.size() > kShown)
     {
-      g_shown.pop_front();
+      auto ordinary = std::find_if(g_shown.begin(), g_shown.end(), [](const Shown &s) { return !s.story; });
+      g_shown.erase(ordinary == g_shown.end() ? g_shown.begin() : ordinary);
     }
     g_active = true;
   }
@@ -389,6 +440,13 @@ extern "C" REX_FUNC(sub_82BF1E60)
 
 namespace ao2::subs
 {
+  void RadioPlaybackStopped()
+  {
+    std::lock_guard lock(g_mutex);
+    std::erase_if(g_shown, [](const Shown &s) { return s.radio_menu; });
+    g_active = !g_shown.empty();
+  }
+
   std::string_view LanguageSetting()
   {
     const std::string lang = REXCVAR_GET(ao2_subtitles_language);
@@ -447,7 +505,7 @@ namespace ao2::subs
     {
       std::lock_guard lock(g_mutex);
       const bool cinematic = ao2::skip::DirectedMatineePlaying();
-      std::erase_if(g_shown, [&](const Shown &s) { return s.end <= now || (cinematic && s.chopper_warning); });
+      std::erase_if(g_shown, [&](const Shown &s) { return s.end <= now || (cinematic && s.enemy); });
       g_active = !g_shown.empty();
       if (!REXCVAR_GET(ao2_subtitles))
       {

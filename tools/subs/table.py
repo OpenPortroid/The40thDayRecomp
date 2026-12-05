@@ -33,11 +33,16 @@ for table in sys.argv[3:]:
         if not line or line.startswith('#'):
             rows.append(line)
             continue
-        wem, _, _, text = line.split('\t', 3)
+        wem, keys, _, text = line.split('\t', 3)
+        if wem.endswith('.bik'):
+            rows.append(line)
+            continue
         if not text.strip():
             continue
-        rows.append('%s\t%016x\t%.2f\t%s' % (wem, key(os.path.join(wem_dir, wem + '.wem')),
-                                            seconds(os.path.join(wav_dir, wem + '.wav')), text.strip()))
+        primary = '%016x' % key(os.path.join(wem_dir, wem + '.wem'))
+        if '|' in keys:
+            primary = '|'.join(dict.fromkeys([primary, *keys.split('|')]))
+        rows.append('%s\t%s\t%.2f\t%s' % (wem, primary, seconds(os.path.join(wav_dir, wem + '.wav')), text.strip()))
     with open(table, 'w', encoding='utf-8', newline='\n') as fp:
         fp.write('\n'.join(rows) + '\n')
     print(table, sum(1 for r in rows if r and not r.startswith('#')))

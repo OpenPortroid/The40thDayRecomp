@@ -546,18 +546,18 @@ extern "C" REX_FUNC(sub_82BC9230)
 
 // The viewport client can add a 160-pixel margin on each side *after*
 // CalcSceneView, at 0x82BD5788. FViewInfo then crops the rectangle and scales
-// projection X by the old/new width ratio. Its own HUD check can still be
-// true during zoom transitions, when the FOV hook sees the shoulder camera.
+// projection X by the old/new width ratio. The full-screen HUD and aiming
+// ray still use the uncropped rectangle. Keep the native crop for subviews.
 extern "C" REX_FUNC(__imp__sub_824D6E98);
 extern "C" REX_FUNC(sub_824D6E98)
 {
   const bool check_scope_crop = ctx.lr == 0x82BD5774;
   const uint32_t view = check_scope_crop ? ctx.r31.u32 : 0;
   __imp__sub_824D6E98(ctx, base);
-  if (!ctx.r3.u32 || !view || !ao2::coop::InNetworkGame(base))
+  if (!ctx.r3.u32 || !view)
     return;
   const uint32_t width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
-  if (9 * width != 16 * height && LoadF32(base, view + 48) == 0.0f && LoadF32(base, view + 52) == 0.0f &&
+  if (LoadF32(base, view + 48) == 0.0f && LoadF32(base, view + 52) == 0.0f &&
       LoadF32(base, view + 56) == float(width) && LoadF32(base, view + 60) == float(height))
     ctx.r3.u64 = 0;
 }
@@ -596,7 +596,7 @@ extern "C" REX_FUNC(sub_82902FC0)
       LoadF32(base, t_view_player + kPlayerSize) == 1.0f &&
       LoadF32(base, t_view_player + kPlayerSize + 4) == 1.0f &&
       ctx.f31.f64 > 0.0 && ctx.f29.f64 > 0.0;
-  const bool full_frame_scope = full_frame && online_scope;
+  const bool full_frame_scope = full_frame && scoped;
   // The constrained camera path letterboxes using the console camera aspect.
   // Draw full-screen cinematics through the local viewport projection.
   t_full_frame_cinematic = full_frame && controller &&

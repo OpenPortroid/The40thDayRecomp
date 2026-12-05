@@ -50,7 +50,7 @@
 00a684ec	01510c189c067d24	2.22	I'm coming, buddy! Hold on!
 00a95386	dab05ccc72bd058a	4.20	They're dead now, doesn't matter. Let's finish this thing and get on our way.
 00ae6b4d	b583ef79f01834f3	0.90	I'll deal with this.
-00b1840e	932caf94eee634aa	1.32	That's no fun.
+00b1840e	932caf94eee634aa	1.32	Aww, that's no fun.
 00b1e0a6	0f4045d9c5d01457	0.69	Let him go!
 00b68b04	dbd49547bed0d90b	2.85	How'd you manage to stay alive without me covering your ass?
 00b9ade2	fc82efafa66a7e73	0.96	Let's go to work.
@@ -62,7 +62,7 @@
 00d585bc	bdebae391d14fc1e	1.35	Heavy with the shotgun!
 00d654ea	7c01a8c732161ea2	0.64	All clear.
 00d84cf0	2677aa1201d20938	2.34	Hunting for medicine, for my parents.
-00d8f3bb	77441f8f794cd4a3	17.77	Strange reports are coming in of civilians being loaded into troop transports across the city. [5.2]They seem unharmed, but enemy combatants have been seen with lists of people, primarily political figures. [11.1]There has been no comment from Beijing, although we expect some form of retaliation if the situation continues.
+00d8f3bb	77441f8f794cd4a3	17.77	[radio]Strange reports are coming in of civilians being loaded into troop transports across the city. [5.2]They seem unharmed, but enemy combatants have been seen with lists of people, primarily political figures. [11.1]There has been no comment from Beijing, although we expect some form of retaliation if the situation continues.
 00e81dd9	15e625b96dbe33d5	0.67	No way.
 00e8354e	6df7f3666bbf2e91	1.06	Do as he says!
 00e8763f	08c0dd9cd2f3a0dd	2.38	No shit! Open fire!
@@ -141,7 +141,7 @@
 01f92547	44815b0c5687a2d3	3.33	And I didn't even have a Russian babysitter holding my hand.
 01fc312d	34d18d04b0df3035	5.45	Hey. I surrender. I'm obviously no match for the likes of you guys.
 020054a3	8d56bf28d61e5f1e	15.92	...I expected you to make a different choice based on your previous behavior in Iraq and Afghanistan, [8.4]but it's fascinating how people change. It will be interesting to see how long you can hold out in a place like this.
-02012ffd	424d21a895be8e4a	0.83	Tag the civilian.
+02012ffd	424d21a895be8e4a	0.83	Tagged a civilian.
 0202817f	b1d804e70730d468	1.38	Good! We are moving!
 0205c71f	afcf901ff30b5c81	1.03	Give me some support!
 020a582b	b3640e2381c2e0e5	3.29	This is bad. This is very bad.
@@ -168,7 +168,7 @@
 0256aa3b	64ffe83f82abb5ec	4.97	Who said that's our fastest way out? Shit. Let's move.
 025e228b	c1caf84a223fad7f	2.75	This is not good, Salem. We need to work together here.
 026242b8	c7ebe0a4b296b1aa	1.80	I don't give a shit.
-02698188	e45f01b64be4025a	37.84	Selfishness is the great scourge of the modern age. We have lost touch with the people around us. [8.0]How many of you know the names of your neighbors? How many of you care? [13.7]How often do you stop the pursuit of your own interests long enough to help another? [19.5]Not another friend or family member, but a stranger, for no other reason than it is the right thing to do. [27.8]The answer, I fear, is never. And it is this selfishness that will lead you all to your graves.
+02698188	e45f01b64be4025a	37.84	[radio]Selfishness is the great scourge of the modern age. We have lost touch with the people around us. [8.0]How many of you know the names of your neighbors? How many of you care? [13.7]How often do you stop the pursuit of your own interests long enough to help another? [19.5]Not another friend or family member, but a stranger, for no other reason than it is the right thing to do. [27.8]The answer, I fear, is never. And it is this selfishness that will lead you all to your graves.
 026bdfb8	c9f1b5937af2b299	1.63	Try it again. I dare you.
 026c4cdb	8f736a6f993d7f7e	1.10	Can't do that!
 026e62d7	de76ab80f76280df	1.10	Ah, help!
@@ -207,7 +207,7 @@
 02cc8e75	a45ddfb5f50c3aa6	1.07	Got no more ammo.
 02d25dcf	2cbfe7e02b14527f	2.01	Alice, why are you stopping?
 02d356bb	b678cb2de0d42566	2.02	Yeah, yeah, always got to be the hero.
-02da1700	aa481037faaceff5	25.65	This is my final broadcast. Our work here is done. [5.3]I would apologize for the terror or hardship we have inflicted upon you, but suffering is an opportunity for growth, destruction for rebirth. [17.5]You're back in the dirt like the animals you are. If you want to be humans, start acting like it.
+02da1700	aa481037faaceff5	25.65	[radio]This is my final broadcast. Our work here is done. [5.3]I would apologize for the terror or hardship we have inflicted upon you, but suffering is an opportunity for growth, destruction for rebirth. [17.5]You're back in the dirt like the animals you are. If you want to be humans, start acting like it.
 02dd043c	b0a2532779bc808b	2.39	You got the best guys in Shanghai for that job.
 02df6589	ad1d0bdf599666f2	0.60	Get moving.
 02e3b190	d783eeff6d861794	3.67	Rios! Salem! It wasn't Jonah! It was a decoy!
@@ -278,7 +278,7 @@
 03d5149b	d839d5e693483502	1.59	They have hostages. Watch your fire.
 03d5648b	39e56a7931afcbb7	1.75	Coming in. Don't shoot.
 03e04e5a	217aff8a9d8db8dd	5.17	It's worse you don't stick together. It's always down to the man beside you.
-03e34ef4	a1ff1485c4c69aaa	31.49	Reports are coming in of extensive destruction in the downtown area of Shanghai. [4.2]Authorities are currently refusing to confirm that this is an act of terrorism. Sources claim it began with a series of planned explosions. [11.7]Missiles targeted key inner city buildings, guided by remote beacons. [16.0]Following the explosions, large numbers of private militia have been spotted moving into the city. [21.5]Residents are advised to gather at local sporting arenas or other large open areas. [25.9]Any wounded should be taken immediately to Hua Shan Hospital or the new Pioneer Medical Center.
+03e34ef4	a1ff1485c4c69aaa	31.49	[radio]Reports are coming in of extensive destruction in the downtown area of Shanghai. [4.2]Authorities are currently refusing to confirm that this is an act of terrorism. Sources claim it began with a series of planned explosions. [11.7]Missiles that targeted key inner city buildings, guided by remote beacons. [16.0]Following the explosions, large numbers of private militia have been spotted moving into the city. [21.5]Residents are advised to gather at local sporting arenas or other large open areas. [25.9]Any wounded should be taken immediately to Hua Shan Hospital or the new Pioneer Medical Center.
 03e9ee3f	63039f2ef5c867f6	0.69	Stop there.
 03ea136d	4f2097ca1cad293b	0.87	I'll give you a leg up.
 03f197d8	2f671c70ceedcb83	2.44	I see a patrol up ahead. How should we engage?
@@ -411,11 +411,11 @@
 058d1de1	a9b525ebd865b0ee	2.49	God damn, this whole city's coming down.
 0590289c	41f9d7c16e5f4f83	1.00	Damn, they're good!
 0591e2d8	d49c524a9fee5c8b	1.27	Getting the shield, sir!
-05925f99	03e1bbb551f3feaa	2.02	You are one hell of a shot.
+05925f99	03e1bbb551f3feaa	2.02	You are one hell of a shot!
 0594fa2e	cc18bd3d7144e867	2.60	Ah, snipers! Kill them and come get me!
 059ba10d	08775d88280a4ea8	3.62	Check your fire. No need to alert the locals just yet.
 05aaf6bf	9ea502e5a2f67225	3.10	Shit. All right. Just give me a second.
-05b03580	f7001fccadc31d66	1.58	Salem, get my bag!
+05b03580	f7001fccadc31d66	1.58	Salem, get my back!
 05b40afa	37742ee0942a860e	1.03	Hit the stairs!
 05b66996	41def7cfbc61b1a3	2.33	Hey, hey, hey! Listen to me!
 05c15de8	504616fd9ac97942	2.07	Get rid of them already!
@@ -439,7 +439,7 @@
 0609430f	cec309e8eabaaed2	1.11	You'll be fine.
 060a58b5	159ad17e610855af	1.11	Shoot this guy!
 060f410c	f9ce104c41835416	0.79	Good night!
-06105edb	5c0dd84d3152b6ae	2.10	We need to get off this rooftop now!
+06105edb	5c0dd84d3152b6ae	2.10	We need to get off this rooftop, now!
 06126400	64221cb166ec3a48	1.30	Get back here, dummy!
 061666fc	81d27a84fec551bf	0.92	Our ride's here!
 06198f5e	54c9ab1460171715	1.29	Ah, shit!
@@ -449,7 +449,7 @@
 0624cbf0	bc441f44b6143287	1.49	Maybe we should snipe those guys.
 06278a8b	25c649c7d28d389c	1.92	Oh, how the tables have turned.
 062acee6	76f33fd71438f9b6	2.33	And I think I got one more sprint left in me.
-062b89c4	302239081711b933	1.45	Shake it up, baby!
+062b89c4	302239081711b933	1.45	Shock and awe, baby!
 062bb539	820b76f00d4fd91f	3.92	Move, asswipes, we're going in. He must be in there somewhere.
 062d006e	d727eff665d12e08	2.67	You can't just let him put a price tag on your honor.
 06305905	db62947e97114d63	1.97	Finally! We get to shoot some locals?
@@ -461,7 +461,7 @@
 0642e6aa	4a09d8b7a40d2627	1.20	Civilian is tagged.
 0648ac4e	e1c15b034775dc66	0.93	Almost there!
 0649971c	729037a807d161dc	0.86	Smiley.
-0655a925	44af56025a2f6e1a	29.56	It's a scorching 42 degrees Celsius in Shanghai today, but that hasn't deterred crowds outside Manchu Courthouse. [6.6]Local businessman Jiang Shen has been arrested on suspicion of corruption, and another three members of his family have been detained at Shanghai International Airport. [15.8]It's capped a busy week for local law enforcement after the discovery of large amounts of explosives on a container ship entering the port of Shanghai. [24.1]Updates to come every hour on the hour. This is Andrea Del Sato, Shanghai.
+0655a925	44af56025a2f6e1a|b8861f4649951f59	29.56	[radio]It's a scorching 42 degrees Celsius in Shanghai today, but that hasn't deterred crowds outside Manchu Courthouse. [6.6]Local businessman Jiang Shen has been arrested on suspicion of corruption, and another three members of his family have been detained at Shanghai International Airport. [15.8]It's capped a busy week for local law enforcement after the discovery of large amounts of explosives on a container ship entering the port of Shanghai. [24.1]Updates to come every hour on the hour. This is Andrea Del Sato, Shanghai.
 0659cb8f	26aed1f9ae4673b4	6.49	All right. I think we got a few seconds where nobody's trying to kill us. [3.6]Who are these guys, and why are they blowing up Shanghai?
 065bfabd	e31b18cc4d8d00e1	1.18	Quit shooting me!
 065dc9b9	83ec3af5134d15b0	0.92	Grenade!
@@ -668,7 +668,7 @@
 096ed025	ba61507d00c56842	1.65	We've got the grenade!
 097307b9	c4c213f1cfe4c1e5	0.41	Yeah.
 0974f9b8	c8f28655501da8cd	1.72	I need some cover. Going for the shield.
-097658d2	2d1d2d569681e8c2	6.75	GPS says we're right under the South African consulate. Alice should be upstairs if she's still in one piece.
+097658d2	2d1d2d569681e8c2	6.75	GPS says we're right under the South African consulate. Alice should be upstairs. [5.2]...if she's still in one piece.
 09771b48	77cd687726985234	1.70	Oh, I'm hit!
 0979b406	70cbde66d76524e7	0.92	Sure.
 0982a13c	57e1da99f0ba6ffa	1.12	Get back, damn it!
@@ -805,7 +805,7 @@
 0b656cc6	0127d1f1071e034c	0.99	Kill confirmed!
 0b681d8e	47d2a74fb09008ff	1.62	I got a shield! Get behind me!
 0b68ff81	854db4a7c334fd99	1.19	Kill that bastard!
-0b700a69	163f0aea8ee01462	27.08	We've received more information on the invading force. [3.0]It appears that this so-called 40th Day Initiative is a loose association of private military contractors, all of whom are acting independently within the city of Shanghai. [12.7]No organization or individual has yet claimed responsibility for the attacks. [17.2]More bizarrely, reports are coming in that this militia is rounding up local civilians and moving them to a central location, although for what purpose remains a mystery.
+0b700a69	163f0aea8ee01462	27.08	[radio]We've received more information on the invading force. [3.0]It appears that this so-called 40th Day Initiative is a loose association of private military contractors, all of whom are acting independently within the city of Shanghai. [12.7]No organization or individual has yet claimed responsibility for the attacks. [17.2]More bizarrely, reports are coming in that this militia is rounding up local civilians and moving them to a central location, although for what purpose remains a mystery.
 0b70a6d7	d41c4b50dc55f79e	1.03	You gotta be kidding me.
 0b7e58d1	5790fd839035abbf	3.80	Prisoner in custody. Awaiting orders, HQ.
 0b89e8dd	b5c6b7e8fb66e637	1.13	I got you, man.
@@ -832,9 +832,8 @@
 0bbe6b35	e7c8ea54cb1363e0	4.59	Yeah, for all I know there's someone pointing a rifle at me right now.
 0bc7bf13	99554ffb32faca0b	1.68	Careful where you're pointing that thing.
 0bca3edc	4bc5605cc97b1a65	4.10	Ha, war expert. I'd love to see him out here being an expert.
-0bce62e4	da0b7b693ea5ae75	6.24	Feelings like that usually mean it's time to get the hell out of Dodge. [3.3]Let me synchronize the signals, and we'll call it a day.
+0bce62e4	da0b7b693ea5ae75	6.24	Feelings like that usually mean it's time to get the hell out of dodge. [3.3]Let me synchronize the signals, and we'll call it a day.
 0bcf9430	2a551ae66c3d44d8	1.32	Just give up!
-0bd38eaa	858884c9e1fcfb1f	0.71	Murray!
 0bdb6d72	3ebf4926b7ae94a0	1.30	Dig in and hold them off.
 0bdcf92d	6d75a044cac67948	0.94	I gotcha.
 0be02171	0cd80a8b27c726b5	11.53	Shut up! Keep it quiet. [2.8]Look, just face it, you're gonna die. [6.3]Look, shut your trap. [7.7]Well, this is it. See ya.
@@ -868,7 +867,7 @@
 0c4e19b4	04cfc1673a25a33e	1.58	We need some backup.
 0c56e152	b77dfa92aeb5f73f	0.92	Baddie tagged.
 0c5835e8	402414ff1d7943bf	0.79	Get back here!
-0c5c1f4d	84f566561108e6b8	3.90	I see it out, but we're gonna have to drop some mercs first. Push forward, I'll cover you.
+0c5c1f4d	84f566561108e6b8	3.90	I see an out, but we're gonna have to drop some mercs first. [2.8]Push forward, I'll cover you.
 0c5e9a31	3e8813394f18cf0c	1.24	You'll have to find another way.
 0c6046bc	a7e5e68b3bec0917	5.00	Are you going to get my back, Rios? I'm kind of carrying a giant box of C4.
 0c60bebf	988ff76ebe888788	1.08	Enemy tagged.
@@ -939,7 +938,7 @@
 0d631150	e0070af4960cb3c4	1.22	Do as he says!
 0d660a47	36c991d8db4d40b8	1.56	There's more of them on the boat!
 0d6c11d1	07d2bfc9d406d305	2.83	Yeah, that's it! We own this place!
-0d6ec4a3	5b643bd26fd309b1	28.11	Anyone still inside Shanghai will by now be familiar with the propaganda filling the streets. [5.1]Our investigations have uncovered the identity of the man whose face has been prominently featured on these posters. [11.5]His name? Jonah Wade. Reclusive billionaire, former army officer, and movie mogul. [17.7]Best known for the controversy surrounding the military's co-funding of his films. [22.4]These action movies were accused of being little more than recruitment vehicles. We will be back.
+0d6ec4a3	5b643bd26fd309b1	28.11	[radio]Anyone still inside Shanghai will by now be familiar with the propaganda filling the streets. [5.1]Our investigations have uncovered the identity of the man whose face has been prominently featured on these posters. [11.5]His name? Jonah Wade. Reclusive billionaire, former army officer, and movie mogul. [17.7]Best known for the controversy surrounding the military's co-funding of his films. [22.4]These action movies were accused of being little more than recruitment vehicles. We will be back.
 0d715648	863fb7a00c6ad240	1.97	We need some bloody backup!
 0d732935	ee069c3fbd358db2	0.47	Hold it.
 0d77c60a	9a93f34517bb6bd7	1.25	Get around the sides of them!
@@ -975,7 +974,7 @@
 0e004fd3	12f06c8e9cafc35b	1.35	I want to kill him.
 0e06a053	dacdca10d9707d6d	0.74	Attack!
 0e070360	b7b8fb1891e041af	2.73	You guys go straight ahead. You to the right.
-0e0d818a	c83f34abd757ab99	3.68	There's our exit, but we're going to have to earn it. Get moving. I'll cover you.
+0e0d818a	c83f34abd757ab99	3.68	There's our exit, but we're gonna have to earn it. [2.2]Get moving, I'll cover you.
 0e128980	d4e8d43a375dd8f7	1.15	Let him go!
 0e14e07c	04971d9bd254f438	4.66	Happy trails, boys. Thanks for helping me keep this zoo in order.
 0e14f05d	1f717a176bae7f90	1.43	I will bring you down!
@@ -1096,7 +1095,6 @@
 10604f65	392cd87ac060b893	1.64	What happened, Section 16?
 106160fb	cbd6f82cd7de086d	1.48	This can't be safe!
 1062f64c	9d2f380f56f870da	1.11	What can we do?
-10648948	ee408168af387f72	0.49	Hooah!
 1069945b	db084595af35745d	1.76	Let's bind him and leave him here.
 106a1907	5786333a35ea6b67	1.09	Hold your fire!
 106ba66a	4dc3462354cc745f	0.70	Wouldn't you?
@@ -1120,7 +1118,7 @@
 10aabf7d	24fd403b7f43d00a	0.42	Stop!
 10ab231a	e074a1bb0d01b2dc	1.99	Heavy armor with a Gatling gun!
 10ac7390	d2ce2f534b6b96e8	6.89	Okay, Salem. Murray says that one of the rebels has escaped the prison and his backup is on the way. [4.3]We need to eliminate him and get out before they get here.
-10b40290	a4f075a168a772ca	5.40	Let's figure the math on who screwed us later and concentrate on getting the hell out of Dodge.
+10b40290	a4f075a168a772ca	5.40	Let's figure the math on who screwed us later and concentrate on getting the hell out of dodge.
 10b4f71b	6692f8b003aeb0c5	0.87	We got a grenade!
 10b55f25	397e04bcfc27e334	1.06	Gotta reload!
 10b5e813	6e5f964f0fb8a8d8	2.83	No problem. Kid's not so bad.
@@ -1234,7 +1232,7 @@
 12bfd6d1	63c1d3627d884d64	1.54	We got to shoot our way out.
 12bfd9ba	d097912310153d68	1.89	Hey, Squirt! Come out! We gotta move!
 12c09ef4	cd6731ab356e6018	1.63	Someone get on that MMG!
-12c5f109	67118fc552b6886f	27.63	I am now broadcasting breaking news. I am now in the riot area near Dongfang Mingzhu. The scene is very chaotic. [7.5]Many buildings are on fire. The fire is very big. People are running around. I can't... [14.2]The other building on the other side also exploded. I saw... I saw many people injured. [21.7]There were screams and bodies everywhere. There were bodies everywhere. I...
+12c5f109	67118fc552b6886f	27.63	[radio]I am now broadcasting breaking news. I am now in the riot area near Dongfang Mingzhu. The scene is very chaotic. [7.5]Many buildings are on fire. The fire is very big. People are running around. I can't... [14.2]The other building on the other side also exploded. I saw... I saw many people injured. [21.7]There were screams and bodies everywhere. There were bodies everywhere. I...
 12caf8ee	34673c9fe61c5f98	11.56	Help! We need help! [2.9]This man, he just... he just... [5.8]He had a gun, he started shooting! Bodies everywhere!
 12db44f6	f6adb1b931844529	0.94	Charge!
 12de0c0a	616a1bd531479b82	1.23	Well, that backfired.
@@ -1345,6 +1343,7 @@
 1486749d	598bcabb965cdcc8	1.61	On your knees!
 148cae5e	68e35a7291ed9ef1	0.98	You been practicing?!
 1495b370	1d4235ec7a47a220	1.08	He's dead.
+149aae7e	e2f86d65a2cb9e61	1.48	Patrol! Cover, now!
 149abcf2	cb10666cae6c8e49	1.44	By the gate!
 149e24dd	723df20501946f9c	3.37	Good. Seal the exits, torch the place.
 14a0a0e4	6c3533592bfd08ba	2.88	Weren't you striking out with that girl just around the corner from here?
@@ -1454,7 +1453,7 @@
 162984a4	311605757eabb447	3.62	Hmph. All-American long jumper in high school.
 162a4e17	3a934ecda5e7e9da	2.40	Give him back to us or you die.
 162b78bc	30b31cb3088ac9a5	0.47	Run!
-1636abcb	c807c655fa9f9b9c	1.21	Rios, get my bag!
+1636abcb	c807c655fa9f9b9c	1.21	Rios, get my back!
 163f8710	2f7c6b7c416672fe	1.15	On a roll now!
 164ead34	aabbf71cab9ddc17	1.39	He's dead meat!
 16613101	184902f9ca7ba25f	1.05	RPG, there!
@@ -1478,7 +1477,7 @@
 16af6565	ce988967636f486d	0.55	Cover me!
 16b2eb54	66e27d6ade074bb9	0.99	Consider it done!
 16b40fb4	753e31ef6b9223b8	1.84	Might as well get a little something for our trouble.
-16b4d9b8	af577a584b16551d	0.91	Light them up!
+16b4d9b8	af577a584b16551d	0.91	Lit 'em up!
 16b6e2f4	5df3bd57aee70b68	1.21	That's the last of them.
 16b8037a	315c83e4e4d3e0b7	2.72	We'll find a way around it. And do it fast.
 16c43a0a	43addc9cd1953257	1.61	Covering fire! Move!
@@ -1557,7 +1556,7 @@
 17f50a00	5f7fe6521187ee12	1.00	Incoming!
 18019b0c	06313f7418de1306	1.41	Hey, follow me.
 1804b95d	03f1e1317d895c5c	1.96	Keep telling yourself that.
-180729b0	beba31ee32ddb26b	0.58	Tag them.
+180729b0	beba31ee32ddb26b	0.58	Tagged 'em.
 1807be6a	4045eb3ce3d16b13	1.92	Oh, shit! Oh, shit!
 180903b4	98a05edd923eb6fd	2.77	Who the hell are you, man? Where's Rios?
 180a402f	94d01ef2149d9176	3.83	The stories about you are no joke. You're mean bastards, aren't you?
@@ -1724,7 +1723,7 @@
 1a90bc73	8b7e173f35055727	0.89	Let's take him out.
 1a91e6cd	d717917a9d114c1e	1.01	Open fire!
 1a926274	e9feb95a2713f966	1.02	Mag is dry!
-1a971b17	9a55cc7190825451	1.72	I've got a target in my sights.
+1a971b17	9a55cc7190825451|e08c3cd2aecdcee9	1.72	I've got a target in my sights.
 1a98a42d	6e3352ae59c4085f	4.18	What on earth are you doing? Consider your employment terminated.
 1a9e9dfa	ddb067c6177d1b0e	2.11	Not quite. We need our equipment.
 1a9f3518	7328003e2d40f1f8	0.62	Yes, sir!
@@ -1793,7 +1792,7 @@
 1bd1160b	6fd65b930863d347	1.49	Covering you! Advance!
 1bd2add0	9cce73fd4ffc265f	3.31	Can you hear me? I'm on the security system on the wall.
 1bd50943	fe3d4a4e1525a84f	1.56	Yeah, we're stronger together.
-1bdd077e	17ff12446bc106a6	0.90	Tag the civilian.
+1bdd077e	17ff12446bc106a6	0.90	Tagged a civilian.
 1be397c3	e5ffde28a7c431e9	1.98	Guys, I can't move ahead until it's clear.
 1be448d8	412b0d36a8dd7dab	0.60	Hooah!
 1be7b7e2	d2aa1dc9aae8f049	1.21	You'll be all right.
@@ -1806,7 +1805,7 @@
 1bfa2ed9	e9e03bdf0afe5e3c	2.34	God, when's this day gonna end?
 1bfbecdd	453d58bfd41a75f5	1.36	Would you quit calling me that?
 1bfebec1	089a7d360a50641d	0.70	Stay in tight.
-1c021c66	2e05d519b124f9bd	1.58	Hostiles, take cover!
+1c021c66	2e05d519b124f9bd	1.58	Hostiles! Take cover!
 1c03b111	d853465a5de0430a	1.31	Come on, let's go!
 1c08f8d4	2ced7e97bde8ff5e	6.62	It's getting thick. We must be close. Let's push up those stairs. [4.8]Give it everything you got, Elliot.
 1c0fda49	a2b9587f4611e900	1.92	Stick with us. We'll get you out of here.
@@ -1848,7 +1847,7 @@
 1d00f63e	b387fabbbcc37a10	1.60	You guys don't like each other, huh?
 1d027749	fc80a1053f0598f6	23.66	You are one nasty piece of work. I'm impressed. A poor old helpless woman. [5.3]I was walking through the hospital earlier and I saw her laying there. I have no idea who she is. [11.8]Maybe she was a terrible person, maybe she was somebody's mother, but it doesn't matter now, does it? [18.8]Honor for five grand. You guys are a real class act, you know that?
 1d07dcf1	38e0c4b7be7bdf9d	1.48	You still gay, Crabtree?
-1d0b9232	2f2069d17679be76	4.06	There's a tunnel at ground level that'll lead you out. Coordinates added to your GPS.
+1d0b9232	2f2069d17679be76|96273a71842ae5fc	4.06	There's a tunnel at ground level that'll lead you out. Coordinates added to your GPS.
 1d0d521b	982cae2dcce7d032	1.32	They're ambushing us!
 1d0e666d	3aa7bfaa25737504	52.46	For those of you who are scared, take comfort in that you are part of the catalyst that will change our world. [7.6]Your sacrifice is not in vain. [11.4]Your submission is what is needed to tell the leaders of this planet that we are capable of massive change. [19.4]Submit and become part of history. [22.8]Although many of you will not be alive to experience our new world order, trust that it will happen, and it will be better. [32.4]I am a man of action and honor, and my will is stronger than any government. [39.5]I am proof that the will of one man can change the face of this planet. [46.0]Look around you. Submit, and justice will come to those who deserve it.
 1d0f93f9	ed35fb16db19a1d2	1.21	Nobody backs down!
@@ -2001,7 +2000,7 @@
 200d483a	dd6a72a7fe911aa7	1.32	Let me get that shield!
 200f9389	059971777855c0c0	6.91	You've got no reason to keep him. You're operating on nothing but rumor and innuendo. [4.2]Let him go and we'll get out of your hair.
 2011a502	54a534bbf0417cc0	3.46	Why did you just stand there? An innocent person is dead.
-20131dee	4896dbf1b4ee9598	2.12	Civvie, straight ahead! Let's check our fire!
+20131dee	4896dbf1b4ee9598	2.12	Civvies, straight ahead! Let's check our fire!
 201a92ea	8d8b67fd144709f3	2.15	Enemies up there. How should we engage?
 201f8459	dcd66738eced6b38	8.10	No! Stop it! Please! Don't do this! [3.5]You cannot do this! Please! I am begging you! I am begging you!
 2021b34b	e895f2023f2293de	2.00	Well, that'll grease the rails.
@@ -2046,7 +2045,7 @@
 210a68a4	7bc52d968a5d93c8	2.45	I don't know, man, but these people look pissed.
 210c08a0	ef0bce701a6fb796	1.01	Fall back!
 210eabe6	4c513236864870c0	4.85	Salem, take it easy up here. See if we can get one of these guys alive.
-2110efc1	97a7170a45b054ff	4.70	I know you're just doing your job, so I'm going to ask my partner not to kill you.
+2110efc1	97a7170a45b054ff	4.70	I know you're just doing your job, so I'm gonna ask my partner NOT to kill you.
 2113a34f	a29bb91fe522868f	2.24	Go ahead. Kill him. I dare you.
 21281d32	bcbffe4422324088	1.33	Down on your knees!
 212ca91b	e6ebe35d07b19323	1.25	Careful of the RPG!
@@ -2074,7 +2073,7 @@
 21779ff1	ae21d44d0d539ef1	2.69	Holy hell! This guy can take a lot of punishment!
 217e0ea4	bfa1a2259fd606ec	1.04	Hold your fire!
 217f59c0	cee33246ce83c080	0.93	Need backup!
-218cf4d3	bd6733bd18164c9c	2.66	What the hell is wrong with you? Cover!
+218cf4d3	bd6733bd18164c9c	2.66	What the hell is wrong with you?! Cover!
 21916760	bbf929685551c783	2.13	Screw this guy! Open fire!
 21a9af67	236f0a10e03b9b73	0.94	Let's take him out!
 21b97073	e7541f1fcddc85c6	0.46	No!
@@ -2102,14 +2101,14 @@
 222eda1f	2709ee3f9f2faaee	3.85	Sir, sir, man down.
 22351251	275935fc3148fd7b	0.99	You're good to go.
 223dc3ef	fbb1f8bf30d15437	0.82	Flash out!
-224d3885	e9f4a43a70d77983	6.51	They're targeting anybody involved in the initial setup. [2.6]Probably didn't help, you killing, what, a few dozen other guys?
+224d3885	e9f4a43a70d77983	6.51	They're targeting anybody involved in the initial setup. [2.6]Probably didn't help, you killing, what, a few dozen of their guys?
 225d3dcd	1591c6cf85aea1b7	1.14	We're losing him!
 225de8a3	7e334edfbda511ad	1.50	Shoot the explosives!
 225e35ce	b8ff490d9ca8d2e9	0.80	Who's down?
 22626601	c83af49038469b95	0.69	No way!
 22628d6a	082ef07256a33051	8.47	Take the revolving door outside and follow the road. [2.4]There's a mall about a half mile down that backs onto the river. If you can't find a way out from there, I can't help you.
 22656077	edcb2ca5aa4e2c7d	2.68	What are you doing? Are you crazy?
-226b7232	5d50331cc7a7eb45	21.91	News of movement at the various city ports, where it seems elements of the invading force are withdrawing. [5.9]Reports are that sections of the force are declaring completion of their objectives. [10.6]Elements of the Red Army have begun to enter the outskirts of the city, but they are meeting no resistance. [16.2]We're trying to track down an official position, but so far, nothing is forthcoming. Stay tuned.
+226b7232	5d50331cc7a7eb45	21.91	[radio]News of movement at the various city ports, where it seems elements of the invading force are withdrawing. [5.9]Reports are that sections of the force are declaring completion of their objectives. [10.6]Elements of the Red Army have begun to enter the outskirts of the city, but they are meeting no resistance. [16.2]We're trying to track down an official position, but so far, nothing is forthcoming. Stay tuned.
 226d815e	a6ba3ddad27ce4c2	1.14	I'll cover you. Move.
 226f3423	2dc4d288cfe806a9	1.81	Take both of these guys out!
 22792833	2e932f0572e3acd8	2.27	Civilians ahead. Be careful.
@@ -2311,7 +2310,7 @@
 2609fd53	74754d1a2bec7fc7	2.95	Do you want me to take care of these guys, or do you want to take care of it?
 262166c1	a98f0720023b56e0	1.52	Put him down or you're dead.
 26227707	117eb4a92adb6fd7	4.56	Alright, Salem. That was a bit rough, but we made it. Just be a little bit more careful next time.
-2622a653	64b57d8562d92a3a	2.43	Murray, we're on the ground. Hostiles visible.
+2622a653	64b57d8562d92a3a|4b301bfcac966820	2.43	Murray, we're on the ground. Hostiles visible.
 262c0034	b06ce63832fec832	1.13	Salem, take point.
 262ff541	9ad997e598616175	2.70	Hey, you're falling behind. Stay close or you'll fall.
 263171b5	5e5178c1d3cb1923	2.44	No problem. Let's go have some fun.
@@ -2390,7 +2389,7 @@
 276e6dd9	f11d920cdf463673	0.86	Rush him!
 277579a1	ce720ab715d63ed2	0.58	Grab him!
 2782a67d	67778d405b22a245	0.98	We're being attacked!
-2790209c	b8137287cf176d8f	1.96	Oh, lights out.
+2790209c	b8137287cf176d8f	1.96	Whoa ho hoah! Lights out!
 27928d0b	ba7386bd4c0df5df	1.92	Get your heads down. He's unloading on us.
 279648c9	d1d1a79cdf940cc2	2.08	Over by the bridge, sir.
 27967df2	7049e1a70256f22b	1.71	Let's get what's ours.
@@ -2400,7 +2399,7 @@
 27a267ff	25dfe8f86065c418	0.83	Frag!
 27a6b9d6	00cfdd91fed0c515	1.84	Jesus, are you kidding me?
 27a74b25	8e07fba141704083	2.12	Mortar attacks! They're shelling the building!
-27a968f8	01ee70ecc9972b1c	2.99	How hard is it for you not to kill somebody?
+27a968f8	01ee70ecc9972b1c	2.99	How hard is it for you NOT to kill somebody?
 27ac4ae0	0f00cf0362cc8189	0.80	I need backup!
 27aeed3a	c844fc8154afc81b	7.48	That's better. Also, I just got an extra mission objective, but I want to confirm it before I pass it along. [5.3]Stand by a sec. I'll be right back at you.
 27b0563f	2e2d034a12589883	1.10	Incoming fire!
@@ -2424,6 +2423,7 @@
 2828d1c1	db65bc7ca6732366	2.90	Eyes front. Armored personnel carriers rolling through.
 283370fd	4e32fd7643385fc4	5.91	A shrinking window. There's heavy mercenary movement in the area and our pilot's nervous. [4.2]Get moving and watch yourselves.
 283a9770	565062f8b62609db	1.91	Okay, you got me.
+283c4205	9cc763e57040c8d0	3.44	So what? We kill her on our own time. Let God sort them out!
 283df28e	40d8a09fb5ba5ccb	1.83	Good job, man. Mission accomplished.
 28489ec5	d797c89ca190bbc1	1.82	I've got nowhere else to go!
 284f0954	c8b07a8371b4bfd5	0.73	You?
@@ -2557,7 +2557,7 @@
 2ad1d191	2257238b56f84e18	3.85	Glad it's you guys with me. I didn't think there'd be that much trouble tonight.
 2ad93431	c7c747444cce302b	1.49	Why are you doing this?!
 2ae541f9	dbdaff347e76022d	2.46	It must have misfired. I didn't pull the trigger, man.
-2ae8cfd5	612336717945276e	0.43	Yeah.
+2ae8cfd5	612336717945276e	0.43	Yeah?
 2ae9c43d	26a6d7a0e4b7161a	0.84	Breakers flipped.
 2aeaf692	904258861799d133	0.43	We're good.
 2aec1640	62a7008df54d2a44	0.57	New clip.
@@ -2590,7 +2590,7 @@
 2b9ff294	7a1db5234a6996ba	0.97	I'm sorry.
 2ba45900	5f5771b9d2707bc9	1.60	Let's see if she's a better aim.
 2ba8512b	e1312ba67c6c7333	2.98	Hostiles inside! Blow the charges!
-2bae2827	1019be03e9505dee	0.85	We can take him!
+2bae2827	1019be03e9505dee	0.85	We can take them!
 2baf99d7	5b533fee1c1930d2	2.53	Why are you still pointing your weapons?
 2bb48c46	d9aeffb50fa056df	1.50	You should get out of here.
 2bbbaf20	c0f3c855969302a3	0.68	Quit whining.
@@ -2880,7 +2880,7 @@
 32467d0c	53a7029dad236933	0.68	I'm still here.
 324699f1	04cbef42e8410da4	0.75	No.
 3247877d	1e6318280aef91d2	1.02	We've got to move!
-324bb586	bbc1612eb71f3727	4.86	We are currently facing technical problems. Please be patient and wait. The broadcast will soon return to normal.
+324bb586	bbc1612eb71f3727	4.86	[radio]We are currently facing technical problems. Please be patient and wait. The broadcast will soon return to normal.
 3252e43a	f3d0c9eaae3c4696	2.12	Here comes some heat! Stay cool!
 325ffa6f	28b173147f69e1a5	1.79	What are you talking about? What are you talking about?
 3266957c	1b53147aa05ae449	2.68	Hey Doc, you there? The generator is online.
@@ -2928,11 +2928,11 @@
 33311397	9c589c2525308310	4.54	Done! And it's friggin' beautiful! Find some cover, it's gonna be a big one!
 33356c51	2cb2fbdfa62eb454	1.11	You're good to go.
 3335f1ea	ad5be7c45a6cf0ed	1.06	Push them back!
-333687b2	6d665ce4e542bbd6	47.11	I look upon our cities, and all I see is greed and selfishness. Do you ever consider the impact of your choices on others? [10.3]Do unto others as you would have others do unto you. A fine sentiment. [17.0]But we have built walls to divide us. Cut ourselves off from physical communication. From actual people. From human physical contact. [30.0]From responsibility. But now these walls are gone. Your police and your armies, your surrogates are gone. [40.5]Your life is your own. What choices are you making?
+333687b2	6d665ce4e542bbd6	47.11	[radio]I look upon our cities, and all I see is greed and selfishness. Do you ever consider the impact of your choices on others? [10.3]Do unto others as you would have others do unto you. A fine sentiment. [17.0]But we have built walls to divide us. Cut ourselves off from physical communication. From actual people. From human physical contact. [30.0]From responsibility. But now these walls are gone. Your police and your armies, your surrogates are gone. [40.5]Your life is your own. What choices are you making?
 333fb316	efe4997fb8b778b6	3.18	Stay close to me. The floor is about to collapse.
 33440676	787678ee83c4425d	0.71	Kill who?
 334ba432	191b425cc54007c0	1.25	Yeah!
-334e7f08	0b3bb69bb4206265	34.18	Good evening. I'm sure many of you are curious as to what is happening to the city around you. [7.5]But rest assured, you do not need to understand. [11.8]My purpose here will soon become obvious, and you will be able to continue your relentless pursuit of extinction without further interruption. [23.2]We advise you to merely do as you're told, and to behave as you would any other day, [29.0]with the minor exception that we are the only people watching.
+334e7f08	0b3bb69bb4206265	34.18	[radio]Good evening. I'm sure many of you are curious as to what is happening to the city around you. [7.5]But rest assured, you do not need to understand. [11.8]My purpose here will soon become obvious, and you will be able to continue your relentless pursuit of extinction without further interruption. [23.2]We advise you to merely do as you're told, and to behave as you would any other day, [29.0]with the minor exception that we are the only people watching.
 3361cbe8	e2d9efe96f3205ae	0.95	Destroy them!
 3371410a	5fe0693aeccd2796	2.46	Look! There! That guy needs us!
 3378d1c4	cbcb712185ba2455	8.15	You can't do this. This is not fair. [2.5]He's staying right here. He's not going anywhere.
@@ -3164,6 +3164,7 @@
 39734350	799f846524b98aeb	1.93	If we don't, we're no better than them.
 397c7699	d8f2c381f4a4d30d	1.05	Execute him!
 3982cab5	237856f04f043d8a	1.22	Execute him!
+398397c2	cdf83dbbcb6fdb8c	0.91	Copy that, Alice.
 3997b15d	0dd6f9fd1bc12edf	3.99	Not so fast. The pilot says there's one more anti-aircraft gun up and running.
 399c0c6a	d5088dedaefec39b	1.09	Give me some cover!
 399e5497	20e2a9aae22278b0	0.63	Oh, yeah.
@@ -3209,7 +3210,7 @@
 3abcf468	8ec35b7399c74d93	2.67	Hey! There's someone over there! Take cover!
 3abe77e1	be27edf4a340d08f	3.63	Yeah, me neither. What do you say we take it down before it gets here?
 3ac36717	749173f7bdcb6856	3.22	Uh, slightly less likely to die today, if that counts as okay.
-3ac41f7a	61f35521b23af783	10.48	Oh yeah, smaller all the time. Here's your gear. All the stuff you asked for. [6.7]Sorry about the state of it. Your equipment is tough to come by.
+3ac41f7a	61f35521b23af783	10.48	Oh yeah, smaller all the time. Here's your gear. All the stuff you asked for. [6.7]Sorry about the state of it. Your equipment is tough to come by around here.
 3ac6d606	cabde2aa686f3b29	1.39	You ain't going nowhere!
 3acabd7a	b4862c29c0cddf6b	0.50	What?
 3ace4a85	647d69afe0d58dac	1.64	Ah, I'm hit!
@@ -3316,7 +3317,7 @@
 3e32981b	24b1ca990514b508	1.21	Engage hostiles!
 3e36ff91	8af06a26c869ec43	1.86	Good to hear.
 3e472364	0778cc472f38c73e	5.82	It's Shanghai. Better safe than sorry. I'm JB. They didn't give me your names.
-3e4e8fae	656b5d17252cfddf	28.83	Please remain calm. I have warned the Chinese authorities that any significant move to aid the city or to attack my forces will result in a disaster I truly don't want. [14.1]We have thousands of people held inside stadiums around the city. No one can help them. They are under my control. [23.8]But I promise you they will be released if we are allowed to complete our work.
+3e4e8fae	656b5d17252cfddf	28.83	[radio]Please remain calm. I have warned the Chinese authorities that any significant move to aid the city or to attack my forces will result in a disaster I truly don't want. [14.1]We have thousands of people held inside stadiums around the city. No one can help them. They are under my control. [23.8]But I promise you they will be released if we are allowed to complete our work.
 3e4f1b4d	8cf90b5ec01f4aaa	1.31	Throwing frag!
 3e6347c3	e1bad3a533185c55	9.98	You are still alive. Good. I did not mean for that to happen. [4.0]But I can't control everything that happens at the zoo anymore. Rest assured, you're almost out.
 3e66b785	d4e1f3344d9388b0	0.91	Rush them!
@@ -3375,7 +3376,8 @@
 00_Intro_Final.bik	1.0	6.0	Now boarding flight 225 from Shanghai to Montreal, Canada. Please board at gate 31.
 00_Intro_Final.bik	30.5	35.5	Hello, everyone. My name is Mr. Ping, and I will be your guide today.
 00_Intro_Final.bik	37.3	45.6	Our tour will take you through several popular destinations before we stop for lunch at one of the oldest tea houses in the city.
-00_Intro_Final.bik	46.7	53.9	We are now traveling along the Bund, one of the most famous areas here in Pudong District.
+00_Intro_Final.bik	46.7	51.6	We are now traveling along the Bund, one of the most famous areas here in Pudong District.
+00_Intro_Final.bik	51.8	53.9	Welcome to Shanghai!
 00_Intro_Final.bik	70.8	79.0	If you look to your left, you will see the Pearl of the Orient. At 468 meters high, it is the tallest completed
 00_Intro_Final.bik	79.0	84.0	tower in Asia. Over 3 million people visit it each year.
 PAI.bik	0.0	1.6	Are you guys working together?

@@ -972,9 +972,8 @@ namespace ao2::actionkeys
       wheel_from_game = ao2::mouse::PlayerInControl();
     g_y_held = y;
     uint16_t extra = WeaponWheel(base, focused);
-    auto direction = ao2::mouse::WheelDirection(wheel_from_game);
-    if (!(extra & 15) && !(buttons & 15))
-      extra |= direction;
+    constexpr uint16_t kWheelKeys = 0x030F; // D-pad and the shoulders (scope / silencer)
+    extra |= ao2::mouse::WheelDirection(wheel_from_game, ((extra | buttons) & kWheelKeys) != 0);
     if (!focused)
     {
       return extra;

@@ -1028,18 +1028,34 @@ namespace ao2::mouse
   {
     bool wheel_held = false;
     float wheel_x = 0, wheel_y = 0;
-    uint16_t wheel_direction = 0;
+    uint16_t wheel_pending = 0, wheel_direction = 0, wheel_last = 0;
+    clock::time_point wheel_pressed, wheel_ready;
   }
 
-  uint16_t WheelDirection(bool held)
+  uint16_t WheelDirection(bool held, bool manual_input)
   {
     std::lock_guard lock(g_mutex);
-    if (!held || !wheel_held)
+    if (!held || !wheel_held || manual_input)
     {
       wheel_x = wheel_y = 0;
-      wheel_direction = 0;
+      wheel_pending = wheel_direction = wheel_last = 0;
+      wheel_ready = manual_input ? clock::now() + std::chrono::milliseconds(35) : clock::time_point{};
     }
     wheel_held = held;
+    const auto now = clock::now();
+    // Let the game see a D-pad press and release across its input polls.
+    // A held synthetic direction prevents later keys from getting an edge.
+    if (wheel_direction && now - wheel_pressed >= std::chrono::milliseconds(60))
+    {
+      wheel_direction = 0;
+      wheel_ready = now + std::chrono::milliseconds(35);
+    }
+    if (!wheel_direction && wheel_pending && now >= wheel_ready)
+    {
+      wheel_last = wheel_direction = wheel_pending;
+      wheel_pending = 0;
+      wheel_pressed = now;
+    }
     return wheel_direction;
   }
 
@@ -1053,10 +1069,10 @@ namespace ao2::mouse
       if (std::max(std::abs(wheel_x), std::abs(wheel_y)) >= 14.0f)
       {
         // Down opens the shop. Only an explicit D-pad/key press may select it.
-        if (std::abs(wheel_x) > std::abs(wheel_y))
-          wheel_direction = wheel_x < 0 ? 4 : 8;
-        else if (wheel_y < 0)
-          wheel_direction = 1;
+        const uint16_t direction = std::abs(wheel_x) > std::abs(wheel_y) ? (wheel_x < 0 ? 4 : 8)
+                                                                              : (wheel_y < 0 ? 1 : 0);
+        if (direction)
+          wheel_pending = direction != wheel_last ? direction : 0;
         wheel_x = wheel_y = 0;
       }
       return;
