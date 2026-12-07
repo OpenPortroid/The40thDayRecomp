@@ -311,9 +311,7 @@ namespace
     // looping surrender warnings from the embassy loudspeakers.
     switch (key)
     {
-    case 0x47f3d278f4cc5c0dull:
     case 0xfaae5f864478d6bbull:
-    case 0x21c377e0e2fe6fb3ull:
     case 0x68d0b624a8066c4dull:
     case 0xa9ea8234f15a1eacull:
     case 0xa40dd504a4a4c854ull:
@@ -365,23 +363,25 @@ namespace
     }
     auto length = std::chrono::duration_cast<Clock::duration>(
         std::chrono::duration<float>(std::max(it->second.seconds, 1.0f) + kLinger));
-    // The same line again (a retrigger) only extends it.
-    for (Shown &s : g_shown)
-    {
-      if (s.line == &it->second)
-      {
-        s.end = now + length;
-        return;
-      }
-    }
     const bool radio_menu = it->second.radio && ao2::menumouse::TopScreen().ends_with(".G06_Collectables");
-    const bool story = key == 0x1ef0c06734aaea8full || key == 0x64b57d8562d92a3aull ||
+    const bool story = key == 0x806f464e62eed553ull || // "Quiet. Hostiles ahead."
+                       key == 0x1ef0c06734aaea8full || key == 0x64b57d8562d92a3aull ||
                        key == 0x2f2069d17679be76ull || key == 0x4b301bfcac966820ull || key == 0x96273a71842ae5fcull;
     if (enemy && std::any_of(g_shown.begin(), g_shown.end(), [&](const Shown &s) { return s.story && s.end > now; }))
       return;
     std::erase_if(g_shown, [&](const Shown &s) {
       return s.end <= now || (radio_menu && s.radio_menu) || (story && s.enemy);
     });
+    // Keep an active line on screen when it retriggers. A radio replay
+    // in the collectables menu starts again at the first timed part.
+    for (Shown &s : g_shown)
+    {
+      if (s.line == &it->second && s.radio_menu == radio_menu)
+      {
+        s.end = now + length;
+        return;
+      }
+    }
     g_shown.push_back({&it->second, now, now + length, enemy, radio_menu, story});
     while (g_shown.size() > kShown)
     {
