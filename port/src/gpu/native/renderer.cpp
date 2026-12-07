@@ -85,6 +85,9 @@ REXCVAR_DECLARE(bool, ao2_fps_unlock);
 REXCVAR_DECLARE(bool, ao2_vsync);
 REXCVAR_DECLARE(int32_t, ao2_anisotropy);
 REXCVAR_DECLARE(double, ao2_brightness);
+REXCVAR_DECLARE(double, ao2_bloom_threshold_scale);
+REXCVAR_DECLARE(double, ao2_bloom_strength);
+REXCVAR_DECLARE(double, ao2_scene_exposure);
 REXCVAR_DECLARE(double, ao2_contrast);
 REXCVAR_DECLARE(double, ao2_saturation);
 REXCVAR_DECLARE(double, ao2_sharpen);
@@ -5565,6 +5568,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     // The mission-failure effect reads the frozen scene from a full-size
     // resolve. Only the local viewport's part of that texture was drawn.
     constexpr uint64_t kMissionFailureShader = 0x84D12D45047CB921ull;
+    constexpr uint64_t kSceneBloomBrightPassShader = 0x1D7DD77AD7376D02ull;
+    constexpr uint64_t kSceneToneMapShader = 0xB7489F2F7490DD64ull;
 
     // `lowres`: the draw renders into a small target (see SmallTarget).
     void PrepareTextures(const CompiledShader *s, const RegisterFile &r, TextureTable &table,
@@ -6153,17 +6158,120 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       std::memcpy(c.vfetch, &r.v[0x4800], sizeof(c.vfetch));
     }
 
-    D3D12_GPU_VIRTUAL_ADDRESS UploadFloatConstants(const RegisterFile &r, bool pixel)
+    std::array<float, 2> SmoothSceneExposure(const uint32_t *values, bool bright_pass)
+    {
+      constexpr uint32_t kExposure = 7 * 4 + 2;
+      std::array<float, 2> raw = {std::bit_cast<float>(values[kExposure]),
+                                  std::bit_cast<float>(values[kExposure + 1])};
+      struct ViewExposure
+      {
+        std::array<float, 2> stops{};
+        std::array<float, 2> filtered{};
+        std::chrono::steady_clock::time_point last_update{};
+        uint64_t frame = UINT64_MAX;
+      };
+      static std::array<ViewExposure, 2> views;
+      static uint64_t frame = UINT64_MAX;
+      static uint32_t bright_passes = 0, tone_maps = 0;
+      if (frame != g.frame_number)
+      {
+        frame = g.frame_number;
+        bright_passes = tone_maps = 0;
+      }
+      // The bright pass precedes the tone mapper. Pair draws by view so
+      // split-screen players keep their own adaptation and bloom agrees.
+      uint32_t view_index = bright_pass ? bright_passes++ : tone_maps++;
+      if (view_index >= views.size())
+      {
+        return raw;
+      }
+      auto &view = views[view_index];
+      if (view.frame == frame)
+      {
+        return view.filtered;
+      }
+      const auto now = std::chrono::steady_clock::now();
+      // The shader uses both exposure and exposure * shoulder. Limit the
+      // speed of those two coefficients so a histogram update cannot move
+      // both in the same direction and double the change in the curve.
+      if (raw[0] > 0.0f && raw[1] > 0.0f && std::isfinite(raw[0]) && std::isfinite(raw[1]))
+      {
+        const float stops = std::log2(raw[0]);
+        const std::array<float, 2> target = {stops, stops + std::log2(raw[1])};
+        if (view.frame == UINT64_MAX || frame - view.frame > 60)
+        {
+          view.stops = target;
+        }
+        else
+        {
+          constexpr float kHalfLifeSeconds = 0.35f;
+          constexpr float kStopsPerSecond = 1.0f;
+          // A hitch still presents just one frame. It must not bypass the limit.
+          const float seconds = std::min(std::chrono::duration<float>(now - view.last_update).count(), 1.0f / 30.0f);
+          const float blend = 1.0f - std::exp2(-seconds / kHalfLifeSeconds);
+          const float limit = seconds * kStopsPerSecond;
+          for (size_t i = 0; i < target.size(); ++i)
+          {
+            view.stops[i] += std::clamp((target[i] - view.stops[i]) * blend, -limit, limit);
+          }
+        }
+        view.filtered = {std::exp2(view.stops[0]), std::exp2(view.stops[1] - view.stops[0])};
+      }
+      else if (view.frame == UINT64_MAX)
+      {
+        return raw;
+      }
+      view.frame = frame;
+      view.last_update = now;
+      return view.filtered;
+    }
+
+    D3D12_GPU_VIRTUAL_ADDRESS UploadFloatConstants(const RegisterFile &r, bool pixel, uint64_t shader_hash = 0)
     {
       uint32_t base = pixel ? (r.v[XE_GPU_REG_SQ_PS_CONST] & 0x1FF) : (r.v[XE_GPU_REG_SQ_VS_CONST] & 0x1FF);
       base = std::min(base, 256u);
+      const uint32_t *values = &r.v[0x4000 + base * 4];
+      uint32_t bloom_component = 0;
+      float bloom_scale = 1.0f;
+      const bool bloom_bright_pass = pixel && shader_hash == kSceneBloomBrightPassShader;
+      const bool tone_map = pixel && shader_hash == kSceneToneMapShader;
+      if (bloom_bright_pass)
+      {
+        // The bright pass subtracts c8.z from tone-mapped luminance.
+        bloom_component = 8 * 4 + 2;
+        bloom_scale = float(REXCVAR_GET(ao2_bloom_threshold_scale));
+      }
+      else if (tone_map)
+      {
+        // The tone mapper multiplies the decoded bloom by c8.x.
+        bloom_component = 8 * 4;
+        bloom_scale = float(REXCVAR_GET(ao2_bloom_strength));
+      }
+      if (bloom_bright_pass || tone_map)
+      {
+        // Leave the guest registers and the cached constants for other draws alone.
+        std::array<uint32_t, 256 * 4> constants;
+        std::memcpy(constants.data(), values, sizeof(constants));
+        const auto exposure = SmoothSceneExposure(values, bloom_bright_pass);
+        constexpr uint32_t kExposureComponent = 7 * 4 + 2;
+        constants[kExposureComponent] =
+            std::bit_cast<uint32_t>(exposure[0] * float(REXCVAR_GET(ao2_scene_exposure)));
+        constants[kExposureComponent + 1] = std::bit_cast<uint32_t>(exposure[1]);
+        Trace("    filtered exposure c7.zw = %g %g\n", std::bit_cast<float>(constants[kExposureComponent]), exposure[1]);
+        if (bloom_scale != 1.0f)
+        {
+          constants[bloom_component] =
+              std::bit_cast<uint32_t>(std::bit_cast<float>(constants[bloom_component]) * bloom_scale);
+        }
+        return Upload(constants.data(), sizeof(constants));
+      }
       State::ConstantUpload &c = g.constant_uploads[pixel ? 1 : 0];
       if (c.generation == g.upload_generation && c.base == base && c.version0 == r.float_version[0] &&
           c.version1 == r.float_version[1] && c.address)
       {
         return c.address;
       }
-      c.address = Upload(&r.v[0x4000 + base * 4], 256 * 16);
+      c.address = Upload(values, 256 * 16);
       c.generation = g.upload_generation;
       c.base = base;
       c.version0 = r.float_version[0];
@@ -6491,7 +6599,19 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       return format == 1 ? xenos::Float20e4To32(d24) : float(d24) / 16777215.0f;
     }
 
-    const char kTransferShader[] = R"(
+    constexpr char kFloat7e3Hlsl[] = R"(
+uint Encode7e3(float f) {
+  uint b = asuint(clamp(f, 0.0, 31.875));
+  uint biased = b < 0x3E800000u ? ((b & 0x7FFFFFu) | 0x800000u) >> min(125u - (b >> 23), 24u) : b + 0xC2000000u;
+  return ((biased + 0x7FFFu + ((biased >> 16) & 1u)) >> 16) & 0x3FFu;
+}
+float Decode7e3(uint v) {
+  uint m = v & 0x7Fu, e = (v >> 7) & 7u;
+  return e == 0u ? float(m) / 512.0 : (1.0 + float(m) / 128.0) * exp2(float(e) - 3.0);
+}
+)";
+
+    const std::string kTransferShader = std::string(kFloat7e3Hlsl) + R"(
 cbuffer c : register(b0) {
   uint dst_base; uint dst_pitch_tiles; uint dst_samples; uint dst_format;
   uint src_base; uint src_pitch_tiles; uint src_samples; uint src_format;
@@ -6527,16 +6647,7 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
   return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
 }
 
-// Xenos 7e3 (2_10_10_10_FLOAT color) and 20e4 (D24FS8 depth) floats.
-uint Encode7e3(float f) {
-  uint b = asuint(clamp(f, 0.0, 31.875));
-  uint biased = b < 0x3E800000u ? ((b & 0x7FFFFFu) | 0x800000u) >> min(125u - (b >> 23), 24u) : b + 0xC2000000u;
-  return ((biased + 0x7FFFu + ((biased >> 16) & 1u)) >> 16) & 0x3FFu;
-}
-float Decode7e3(uint v) {
-  uint m = v & 0x7Fu, e = (v >> 7) & 7u;
-  return e == 0u ? float(m) / 512.0 : (1.0 + float(m) / 128.0) * exp2(float(e) - 3.0);
-}
+// Xenos 20e4 (D24FS8 depth).
 uint Encode20e4(float f) {
   uint b = asuint(clamp(f, 0.0, 1.99999988));
   uint biased = b < 0x38800000u ? ((b & 0x7FFFFFu) | 0x800000u) >> min(113u - (b >> 23), 24u) : b + 0xC8000000u;
@@ -6678,7 +6789,7 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
       {
         return false;
       }
-      g.transfer_vs = Compile(kTransferShader, "vs", "vs_5_1");
+      g.transfer_vs = Compile(kTransferShader.c_str(), "vs", "vs_5_1");
       for (uint32_t variant = 0; variant < 8; ++variant)
       {
         D3D_SHADER_MACRO macros[] = {{"SRC_DEPTH", (variant & 2) ? "1" : "0"},
@@ -6686,7 +6797,7 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
                                      {"DST_DEPTH", (variant & 4) ? "1" : "0"},
                                      {nullptr, nullptr}};
         ComPtr<ID3DBlob> code, errors;
-        if (FAILED(ShaderCompiler()(kTransferShader, std::strlen(kTransferShader), nullptr, macros, nullptr, "ps", "ps_5_1",
+        if (FAILED(ShaderCompiler()(kTransferShader.data(), kTransferShader.size(), nullptr, macros, nullptr, "ps", "ps_5_1",
                               D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors)))
         {
           NativeLog("transfer shader %u failed: %s\n", variant,
@@ -7413,16 +7524,27 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
 
     // Resolve pass: one fullscreen triangle per destination, the scissor
     // limits it to the resolved rectangle; source texel = destination pixel.
-    const char kResolveShader[] = R"(
-cbuffer c : register(b0) { float scale; uint sample_mask; uint sample_count; uint swap_red_blue; int dest_x; };
+    const std::string kResolveShader = std::string(kFloat7e3Hlsl) + R"(
+cbuffer c : register(b0) {
+  float scale; uint sample_mask; uint sample_count; uint swap_red_blue; int dest_x; uint quantize_7e3;
+};
 float4 vs(uint id : SV_VertexID) : SV_Position {
   float2 uv = float2((id << 1) & 2, id & 2);
   return float4(uv * float2(2, -2) + float2(-1, 1), 0, 1);
 }
+// The host keeps these EDRAM targets in FP16. Restore the guest's 7e3 RGB
+// and 2-bit UNORM alpha before averaging or applying the copy exponent.
+float4 EdramSample(float4 c) {
+  [branch] if (quantize_7e3 != 0u) {
+    c.rgb = float3(Decode7e3(Encode7e3(c.r)), Decode7e3(Encode7e3(c.g)), Decode7e3(Encode7e3(c.b)));
+    c.a = round(saturate(c.a) * 3.0) / 3.0;
+  }
+  return c;
+}
 #if VARIANT == 0
 Texture2D<float4> src : register(t0);
 float4 ps(float4 p : SV_Position) : SV_Target {
-  float4 c = src.Load(int3(int2(p.xy) - int2(dest_x, 0), 0)) * scale;
+  float4 c = EdramSample(src.Load(int3(int2(p.xy) - int2(dest_x, 0), 0))) * scale;
   return swap_red_blue != 0u ? c.bgra : c;
 }
 #elif VARIANT == 1
@@ -7430,7 +7552,10 @@ Texture2DMS<float4> src : register(t0);
 float4 ps(float4 p : SV_Position) : SV_Target {
   float4 sum = 0.0; uint n = 0u;
   [unroll] for (uint i = 0u; i < 4u; ++i) {
-    if (i < sample_count && ((sample_mask >> i) & 1u) != 0u) { sum += src.Load(int2(p.xy) - int2(dest_x, 0), i); ++n; }
+    if (i < sample_count && ((sample_mask >> i) & 1u) != 0u) {
+      sum += EdramSample(src.Load(int2(p.xy) - int2(dest_x, 0), i));
+      ++n;
+    }
   }
   float4 c = sum / float(max(n, 1u)) * scale;
   return swap_red_blue != 0u ? c.bgra : c;
@@ -7474,7 +7599,7 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       p[0].DescriptorTable.pDescriptorRanges = &range;
       p[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
       p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-      p[1].Constants.Num32BitValues = 5;
+      p[1].Constants.Num32BitValues = 6;
       p[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
       D3D12_ROOT_SIGNATURE_DESC desc = {};
       desc.NumParameters = 2;
@@ -7486,13 +7611,13 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       {
         return false;
       }
-      g.resolve_vs = Compile(kResolveShader, "vs", "vs_5_1");
+      g.resolve_vs = Compile(kResolveShader.c_str(), "vs", "vs_5_1");
       for (uint32_t variant = 0; variant < 5; ++variant)
       {
         char value[2] = {char('0' + variant), 0};
         D3D_SHADER_MACRO macros[] = {{"VARIANT", value}, {nullptr, nullptr}};
         ComPtr<ID3DBlob> code, errors;
-        if (FAILED(ShaderCompiler()(kResolveShader, std::strlen(kResolveShader), nullptr, macros, nullptr, "ps", "ps_5_1",
+        if (FAILED(ShaderCompiler()(kResolveShader.data(), kResolveShader.size(), nullptr, macros, nullptr, "ps", "ps_5_1",
                               D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors)))
         {
           NativeLog("resolve shader %u failed: %s\n", variant,
@@ -7540,8 +7665,8 @@ float4 ps(float4 p : SV_Position) : SV_Target {
     // `rect`: the destination rectangle; the source rectangle is it moved
     // back by `dest_x_offset` (guest texels).
     bool ResolveWithShader(RenderTarget &src, HostTexture &dest, const ResolveFormat &rf, const D3D12_RECT &rect,
-                           float scale, xenos::CopySampleSelect sample_select, bool swap_red_blue = false,
-                           uint32_t dest_x_offset = 0)
+                           float scale, xenos::CopySampleSelect sample_select, bool swap_red_blue,
+                           uint32_t dest_x_offset, bool quantize_7e3)
     {
       Frame &f = CurrentFrame();
       if (f.views_used >= kViewsPerFrame)
@@ -7576,12 +7701,13 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       g.device->CreateRenderTargetView(dest.resource.Get(), &rd, rtv);
 
       static const uint32_t kSampleMasks[] = {1, 2, 4, 8, 3, 12, 15, 15};
-      uint32_t constants[5];
+      uint32_t constants[6];
       std::memcpy(&constants[0], &scale, 4);
       constants[1] = kSampleMasks[uint32_t(sample_select) & 7];
       constants[2] = src.samples;
       constants[3] = swap_red_blue ? 1u : 0u;
       constants[4] = ScaleSize(dest_x_offset, dest.scale4);
+      constants[5] = quantize_7e3 ? 1u : 0u;
 
       Transition(src.resource.Get(), src.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
       Transition(dest.resource.Get(), dest.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -7597,7 +7723,7 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       list->SetGraphicsRootSignature(g.resolve_root.Get());
       list->SetPipelineState(pso);
       list->SetGraphicsRootDescriptorTable(0, srv_gpu);
-      list->SetGraphicsRoot32BitConstants(1, 5, constants, 0);
+      list->SetGraphicsRoot32BitConstants(1, uint32_t(std::size(constants)), constants, 0);
       list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       GpuMark(kGpuResolve);
       Crumb("resolve draw", uint64_t(src.resource.Get()), uint64_t(dest.resource.Get()), variant, rf.rtv);
@@ -8608,13 +8734,14 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     }
     if (!rtv_count && !ds)
     {
-      TraceSkippedDraw("no target", d, pm4);
-      ++g.draws_skipped;
-      return;
-    }
-    if (rtv_count == 0)
-    {
-      rt_height = ds->height;
+      // The luminance histogram uses pixel shader kills to count samples
+      // with all color, depth and stencil writes disabled.
+      if (!g.occlusion_active || !ps || color_mask || depth_control.z_enable || depth_control.stencil_enable)
+      {
+        TraceSkippedDraw("no target", d, pm4);
+        ++g.draws_skipped;
+        return;
+      }
     }
 
     timer.Mark(1);
@@ -8803,7 +8930,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       }
     }
     D3D12_GPU_VIRTUAL_ADDRESS vs_constants = UploadFloatConstants(r, false);
-    D3D12_GPU_VIRTUAL_ADDRESS ps_constants = UploadFloatConstants(r, true);
+    D3D12_GPU_VIRTUAL_ADDRESS ps_constants = UploadFloatConstants(r, true, ps ? ps->shader->ucode_data_hash() : 0);
     D3D12_GPU_VIRTUAL_ADDRESS sys_constants = Upload(&sys, sizeof(sys));
     D3D12_GPU_VIRTUAL_ADDRESS ib = indices.empty() ? 0 : Upload(indices.data(), indices.size() * 4, 4);
     if (!vs_constants || !ps_constants || !sys_constants || (!indices.empty() && !ib))
@@ -9300,12 +9427,15 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       }
       D3D12_RECT rect = {x0, y0, std::min(x1, int32_t(w)), std::min(y1, int32_t(h))};
       bool same_family = !is_depth && TypelessFormat(src->format) == TypelessFormat(rf.rtv);
+      bool quantize_7e3 = !is_depth &&
+                          xenos::GetStorageColorFormat(xenos::ColorRenderTargetFormat(src->edram_format)) ==
+                              xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT;
       // Red and blue swapped on the way (e.g. ABGR render target -> ARGB texture).
       bool swap_red_blue = !is_depth && dest_info.copy_dest_swap;
       tex->red_blue_swapped = swap_red_blue;
       // Traced frame: the resolve's GPU time goes to gpu_draws.txt like a draw's.
       uint32_t stamp_begin = g_trace ? GpuStamp(kGpuResolve) : UINT32_MAX;
-      if (same_family && src->samples == 1 && scale == 1.0f && !swap_red_blue)
+      if (same_family && src->samples == 1 && scale == 1.0f && !swap_red_blue && !quantize_7e3)
       {
         // Plain copy of the bits.
         Transition(src->resource.Get(), src->state, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -9327,7 +9457,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       else if (ResolveWithShader(*src, *tex, rf,
                                  D3D12_RECT{rect.left + LONG(dest_x_offset), rect.top, rect.right + LONG(dest_x_offset),
                                             rect.bottom},
-                                 scale, copy.copy_sample_select, swap_red_blue, dest_x_offset))
+                                 scale, copy.copy_sample_select, swap_red_blue, dest_x_offset, quantize_7e3))
       {
         ++g.resolves_drawn;
       }

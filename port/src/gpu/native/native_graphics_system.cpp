@@ -96,6 +96,15 @@ REXCVAR_DEFINE_INT32(ao2_anisotropy, 0, "GPU",
 REXCVAR_DEFINE_DOUBLE(ao2_brightness, 1.0, "GPU",
                       "Picture brightness (a gamma curve on the presented frame, 1 = the game's)")
     .range(0.5, 2.0);
+REXCVAR_DEFINE_DOUBLE(ao2_bloom_threshold_scale, 1.0, "GPU",
+                      "Scale the scene bloom threshold (1 = game threshold)")
+    .range(0.1, 1.0);
+REXCVAR_DEFINE_DOUBLE(ao2_bloom_strength, 1.0, "GPU",
+                      "Scale the bloom added during scene tone mapping (1 = game strength)")
+    .range(0.0, 64.0);
+REXCVAR_DEFINE_DOUBLE(ao2_scene_exposure, 1.0, "GPU",
+                      "Scale the exposure used by the scene tone mapper and bloom bright pass")
+    .range(0.25, 8.0);
 REXCVAR_DEFINE_DOUBLE(ao2_contrast, 1.0, "GPU", "Picture contrast (1 = the game's)").range(0.5, 1.5);
 REXCVAR_DEFINE_DOUBLE(ao2_saturation, 1.0, "GPU", "Colour saturation (0 = grey, 1 = the game's)").range(0.0, 2.0);
 REXCVAR_DEFINE_DOUBLE(ao2_sharpen, 0.0, "GPU",

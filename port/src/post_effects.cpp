@@ -46,6 +46,8 @@ REXCVAR_DEFINE_BOOL(ao2_depth_of_field, true, "GPU",
                     "Depth of field: the game's blur in front of and behind the focus (aiming, scenes)");
 REXCVAR_DEFINE_DOUBLE(ao2_motion_blur, 1.0, "GPU", "Motion blur strength: 1 = the game's, 0 = off, up to 2")
     .range(0.0, 2.0);
+REXCVAR_DEFINE_BOOL(ao2_hdr_adaptive_range, false, "GPU",
+                   "Let the game's luminance histogram change the HDR scene encoding range");
 
 namespace
 {
@@ -58,6 +60,20 @@ namespace
   constexpr uint32_t kMotionBlurAmount = 104;  // TCMotionBlurEffect.MotionBlurAmount
   constexpr uint32_t kPlayers = 820;           // GEngine.GamePlayers (data, count)
   constexpr uint32_t kEveryFrames = 60;
+  constexpr uint32_t kHdrRangeMode = 0x83719CB0;
+
+  void ApplyHdrRange(uint8_t *base)
+  {
+    // The view setup at 0x8285DD68 uses the histogram's range and exponent
+    // when this mode is nonzero. Mode zero selects the game's fallback
+    // range (8, resolve exponent -2) without skipping tone mapping or bloom.
+    static const uint32_t guest_mode = LoadU32(base, kHdrRangeMode);
+    uint32_t mode = REXCVAR_GET(ao2_hdr_adaptive_range) ? guest_mode : 0;
+    if (LoadU32(base, kHdrRangeMode) != mode)
+    {
+      StoreU32(base, kHdrRangeMode, mode);
+    }
+  }
 
   bool WideSplitScreen(int32_t player_count)
   {
@@ -175,6 +191,10 @@ namespace ao2::post
     static Settings applied{};
     static bool ever = false;
     const uint32_t engine = LoadU32(base, ao2::guest::kEngine);
+    if (engine)
+    {
+      ApplyHdrRange(base);
+    }
     const int32_t player_count = engine ? int32_t(LoadU32(base, engine + kPlayers + 4)) : 0;
     Settings s{std::clamp(int32_t(REXCVAR_GET(ao2_antialiasing)), 0, 2), bool(REXCVAR_GET(ao2_depth_of_field)),
                std::clamp(double(REXCVAR_GET(ao2_motion_blur)), 0.0, 2.0)};
