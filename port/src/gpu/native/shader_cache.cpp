@@ -242,17 +242,18 @@ namespace ao2::gpu
     void WriteFile(const std::string &path, const void *data, size_t size)
     {
       // Write to a temporary name first so a crash never leaves a truncated entry.
-      std::string temp = path + ".tmp";
+      // Multiple workers or processes may produce the same DXBC.
+      std::string temp = fmt::format("{}.{}.{}.tmp", path, GetCurrentProcessId(), GetCurrentThreadId());
       if (FILE *f = std::fopen(temp.c_str(), "wb"))
       {
         bool ok = std::fwrite(data, 1, size, f) == size;
-        std::fclose(f);
+        ok = std::fclose(f) == 0 && ok;
         std::error_code ec;
         if (ok)
         {
           std::filesystem::rename(temp, path, ec);
         }
-        else
+        if (!ok || ec)
         {
           std::filesystem::remove(temp, ec);
         }
@@ -284,20 +285,22 @@ namespace ao2::gpu
 
   void ShaderCache::WorkerMain()
   {
+    SetThreadDescription(GetCurrentThread(), L"Native GPU shaders");
+    HlslShaderTranslator translator;
     for (;;)
     {
       Job job;
       {
         std::unique_lock lock(jobs_mutex_);
         jobs_cv_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
-        if (jobs_.empty())
+        if (stop_)
         {
           return;
         }
         job = std::move(jobs_.front());
         jobs_.pop_front();
       }
-      Compile(job);
+      Compile(job, translator);
       {
         std::lock_guard lock(jobs_mutex_);
         --pending_count_;
@@ -312,21 +315,106 @@ namespace ao2::gpu
     idle_cv_.wait(lock, [this] { return pending_count_ == 0; });
   }
 
-  void ShaderCache::Compile(Job &job)
+  void ShaderCache::WaitForDraw(const CompiledShader &vertex, const CompiledShader *pixel)
   {
+    auto ready = [&] { return !vertex.pending() && (!pixel || !pixel->pending()); };
+    if (ready())
+      return;
+    std::unique_lock lock(jobs_mutex_);
+    auto prioritize = [&](const CompiledShader *shader) {
+      auto job = std::find_if(jobs_.begin(), jobs_.end(), [&](const Job &item) { return item.out == shader; });
+      if (job != jobs_.end())
+        std::rotate(jobs_.begin(), job, std::next(job));
+    };
+    if (pixel && pixel->pending())
+      prioritize(pixel);
+    if (vertex.pending())
+      prioritize(&vertex);
+    idle_cv_.wait(lock, ready);
+  }
+
+  void ShaderCache::Compile(const Job &job, HlslShaderTranslator &translator)
+  {
+    ShaderEntry &shader = *job.shader;
     CompiledShader &out = *job.out;
+    auto type = shader.type();
+    uint64_t hash = shader.ucode_data_hash();
+    const char *stage = type == xenos::ShaderType::kVertex ? "vs" : "ps";
+
+    std::call_once(shader.analyzed, [&shader] {
+      rex::string::StringBuffer disasm;
+      shader.AnalyzeUcode(disasm);
+    });
+    if (dump_ucode)
+    {
+      std::error_code ec;
+      std::filesystem::create_directories(dump_dir, ec);
+      std::string name = fmt::format("{}/{:016X}_{:X}.{}.bin", dump_dir, hash, out.modification, stage);
+      std::vector<uint32_t> dwords(shader.ucode_data());
+      for (uint32_t &word : dwords)
+      {
+        word = __builtin_bswap32(word);
+      }
+      WriteFile(name, dwords.data(), dwords.size() * sizeof(uint32_t));
+    }
+
+    auto &translation = *job.translation;
+    bool translated = translator.Translate(translation);
+    if (type == xenos::ShaderType::kVertex)
+    {
+      out.position_passthrough = translator.position_passthrough();
+    }
+    for (const auto &error : translation.errors())
+    {
+      out.error += error.message;
+      out.error += "\n";
+    }
+    if (!translated)
+    {
+      if (log)
+        log("shader translation failed: %016llX_%llX.%s: %s\n",
+            static_cast<unsigned long long>(hash), static_cast<unsigned long long>(out.modification),
+            stage, out.error.c_str());
+      ++failed_count_;
+      out.ready.store(true, std::memory_order_release);
+      return;
+    }
+
+    std::string hlsl = translation.GetTranslatedBinaryString();
+    if (type == xenos::ShaderType::kPixel)
+    {
+      PatchHlsl(hash, hlsl, patch_smoke_edges);
+    }
+    std::string cache_path;
+    if (!disk_cache_dir.empty())
+    {
+      cache_path = fmt::format("{}/{:016X}.{}{}.dxbc", disk_cache_dir,
+                               XXH3_64bits(hlsl.data(), hlsl.size()), stage,
+                               ShaderCompiler() == &D3DCompile ? "" : ".fxc");
+      if (ReadFile(cache_path, out.bytecode))
+      {
+        ++disk_hits_;
+        ++compiled_count_;
+        out.ready.store(true, std::memory_order_release);
+        return;
+      }
+      out.bytecode.clear();
+      std::error_code ec;
+      std::filesystem::create_directories(disk_cache_dir, ec);
+    }
+
     ID3DBlob *code = nullptr;
     ID3DBlob *errors = nullptr;
-    HRESULT hr = ShaderCompiler()(job.hlsl.data(), job.hlsl.size(), nullptr, nullptr, nullptr, "main",
-                            job.type == xenos::ShaderType::kVertex ? "vs_5_1" : "ps_5_1",
-                            D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+    HRESULT hr = ShaderCompiler()(hlsl.data(), hlsl.size(), nullptr, nullptr, nullptr, "main",
+                                  type == xenos::ShaderType::kVertex ? "vs_5_1" : "ps_5_1",
+                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
     if (SUCCEEDED(hr) && code)
     {
       auto *p = static_cast<const uint8_t *>(code->GetBufferPointer());
       out.bytecode.assign(p, p + code->GetBufferSize());
-      if (!job.cache_path.empty())
+      if (!cache_path.empty())
       {
-        WriteFile(job.cache_path, out.bytecode.data(), out.bytecode.size());
+        WriteFile(cache_path, out.bytecode.data(), out.bytecode.size());
       }
     }
     if (errors)
@@ -343,124 +431,51 @@ namespace ao2::gpu
     ok ? ++compiled_count_ : ++failed_count_;
     if (!ok || dump_all)
     {
-      const char *stage = job.type == xenos::ShaderType::kVertex ? "vs" : "ps";
       if (!ok && log)
         log("shader compile failed: %016llX_%llX.%s HRESULT %08lX: %s\n",
-            static_cast<unsigned long long>(job.hash), static_cast<unsigned long long>(out.modification),
+            static_cast<unsigned long long>(hash), static_cast<unsigned long long>(out.modification),
             stage, static_cast<unsigned long>(hr), out.error.c_str());
       std::error_code ec;
       std::filesystem::create_directories(dump_dir, ec);
-      std::string base = fmt::format("{}/{:016X}_{:X}.{}", dump_dir, job.hash, out.modification, stage);
-      WriteFile(base + ".hlsl", job.hlsl.data(), job.hlsl.size());
+      std::string base = fmt::format("{}/{:016X}_{:X}.{}", dump_dir, hash, out.modification, stage);
+      WriteFile(base + ".hlsl", hlsl.data(), hlsl.size());
       std::string text = out.shader->ucode_disassembly() + "\n--- errors ---\n" + out.error;
       WriteFile(base + ".txt", text.data(), text.size());
     }
     out.ready.store(true, std::memory_order_release);
   }
 
-  Shader *ShaderCache::GetShader(xenos::ShaderType type, const uint32_t *dwords, uint32_t dword_count,
-                                 uint64_t hash)
+  const CompiledShader *ShaderCache::Get(xenos::ShaderType type, const uint32_t *dwords, uint32_t dword_count,
+                                         uint64_t hash, uint64_t modification)
   {
     if (!dwords || !dword_count)
     {
       return nullptr;
     }
-    uint64_t key = hash ^ (uint64_t(type) << 63);
-    auto it = shaders_.find(key);
-    if (it != shaders_.end())
-    {
-      return it->second.get();
-    }
-    auto shader = std::make_unique<Shader>(type, hash, dwords, dword_count, std::endian::big);
-    rex::string::StringBuffer disasm;
-    shader->AnalyzeUcode(disasm);
-    Shader *result = shader.get();
-    shaders_.emplace(key, std::move(shader));
-    return result;
-  }
-
-  const CompiledShader *ShaderCache::Get(xenos::ShaderType type, const uint32_t *dwords, uint32_t dword_count,
-                                         uint64_t hash, uint64_t modification)
-  {
-    Shader *shader = GetShader(type, dwords, dword_count, hash);
-    if (!shader)
-    {
-      return nullptr;
-    }
-    uint64_t key = (hash ^ (uint64_t(type) << 63)) * 0x9E3779B97F4A7C15ull ^ modification;
+    uint64_t shader_key = hash ^ (uint64_t(type) << 63);
+    uint64_t key = shader_key * 0x9E3779B97F4A7C15ull ^ modification;
     auto it = compiled_.find(key);
     if (it != compiled_.end())
     {
       return it->second.get();
     }
+
+    auto &shader = shaders_[shader_key];
+    if (!shader)
+    {
+      shader = std::make_unique<ShaderEntry>(type, hash, dwords, dword_count, std::endian::big);
+    }
     auto owned = std::make_unique<CompiledShader>();
     CompiledShader *out = owned.get();
-    compiled_.emplace(key, std::move(owned));
-    out->shader = shader;
+    out->shader = shader.get();
     out->modification = modification;
+    compiled_.emplace(key, std::move(owned));
 
-    const char *stage = type == xenos::ShaderType::kVertex ? "vs" : "ps";
-    if (dump_ucode)
-    {
-      std::error_code ec;
-      std::filesystem::create_directories(dump_dir, ec);
-      std::string name = fmt::format("{}/{:016X}_{:X}.{}.bin", dump_dir, hash, modification, stage);
-      WriteFile(name, dwords, size_t(dword_count) * 4);
-    }
-
-    Shader::Translation *translation = shader->GetOrCreateTranslation(modification);
-    bool translated = translator_.Translate(*translation);
-    if (type == xenos::ShaderType::kVertex)
-    {
-      out->position_passthrough = translator_.position_passthrough();
-    }
-    for (const auto &e : translation->errors())
-    {
-      out->error += e.message;
-      out->error += "\n";
-    }
-    Job job{out, type, hash, translation->GetTranslatedBinaryString(), {}};
-    if (translated && type == xenos::ShaderType::kPixel)
-    {
-      PatchHlsl(hash, job.hlsl, patch_smoke_edges);
-    }
-    if (!translated)
-    {
-      if (log)
-        log("shader translation failed: %016llX_%llX.%s: %s\n",
-            static_cast<unsigned long long>(hash), static_cast<unsigned long long>(modification),
-            stage, out->error.c_str());
-      ++failed_count_;
-      out->ready.store(true, std::memory_order_release);
-      return out;
-    }
-
-    if (!disk_cache_dir.empty())
-    {
-      job.cache_path = fmt::format("{}/{:016X}.{}{}.dxbc", disk_cache_dir,
-                                   XXH3_64bits(job.hlsl.data(), job.hlsl.size()), stage,
-                                   ShaderCompiler() == &D3DCompile ? "" : ".fxc");
-      if (ReadFile(job.cache_path, out->bytecode))
-      {
-        ++disk_hits_;
-        ++compiled_count_;
-        out->ready.store(true, std::memory_order_release);
-        return out;
-      }
-      out->bytecode.clear();
-      std::error_code ec;
-      std::filesystem::create_directories(disk_cache_dir, ec);
-    }
-
-    if (!async)
-    {
-      Compile(job);
-      return out;
-    }
+    Job job{out, shader.get(), shader->GetOrCreateTranslation(modification)};
     {
       std::lock_guard lock(jobs_mutex_);
       ++pending_count_;
-      jobs_.push_back(std::move(job));
+      jobs_.push_back(job);
     }
     jobs_cv_.notify_one();
     return out;

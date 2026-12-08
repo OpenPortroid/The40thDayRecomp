@@ -249,6 +249,7 @@ namespace ao2::gpu
                                        reinterpret_cast<rex::runtime::MMIOReadCallback>(ReadThunk),
                                        reinterpret_cast<rex::runtime::MMIOWriteCallback>(WriteThunk));
 
+        RendererStartShaderPrewarm(shaders_);
         running_ = true;
         command_thread_ = rex::system::object_ref<rex::system::XHostThread>(
             new rex::system::XHostThread(kernel_state_, 128 * 1024, 0, [this]() {

@@ -558,9 +558,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       FILE *storage = nullptr;
       bool storage_loaded = false;
       std::unordered_set<uint64_t> stored_shaders, stored_pipelines;
-      std::vector<StoredShader> prewarm_shaders;
       std::vector<StoredPipeline> prewarm_pipelines;
-      size_t prewarm_shader_pos = 0;
       std::unordered_map<uint64_t, const CompiledShader *> prewarm_compiled;
       uint64_t prewarm_frame = ~0ull;
       uint32_t prewarm_created = 0;
@@ -4065,12 +4063,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
 
     // ------------------------------------------------------------ Pipeline storage
 
-    // Every shader variant and pipeline the game uses is appended to
-    // shader_cache/pipelines.bin. In the next sessions they are translated
-    // at startup (on this thread, a few ms per frame: the shader cache is not
-    // thread safe; FXC runs on its workers or comes from the DXBC cache) and
-    // the pipelines created on a background thread, so neither a new area
-    // nor the first frames stall on them.
+    // Reload shader variants before the guest starts drawing. ShaderCache
+    // prepares them on its workers, and completed shaders feed the PSO worker.
     constexpr uint32_t kStorageMagic = 0x50324F41; // "AO2P"
     constexpr uint32_t kStorageVersion = 1;
     constexpr const char *kStoragePath = "shader_cache/pipelines.bin";
@@ -4164,7 +4158,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       std::fflush(g.storage);
     }
 
-    void LoadStorage()
+    void LoadStorage(ShaderCache &shaders)
     {
       g.storage_loaded = true;
       g.prewarm_start = std::chrono::steady_clock::now();
@@ -4184,7 +4178,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           State::StoredShader st;
           int type = std::fgetc(f);
           uint32_t count = 0;
-          if (type == EOF || std::fread(&st.hash, 8, 1, f) != 1 || std::fread(&st.modification, 8, 1, f) != 1 ||
+          if ((type != int(xenos::ShaderType::kVertex) && type != int(xenos::ShaderType::kPixel)) ||
+              std::fread(&st.hash, 8, 1, f) != 1 || std::fread(&st.modification, 8, 1, f) != 1 ||
               std::fread(&count, 4, 1, f) != 1 || count == 0 || count > 65536)
           {
             break;
@@ -4197,7 +4192,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           }
           if (g.stored_shaders.insert(StoredShaderId(st.type, st.hash, st.modification)).second)
           {
-            g.prewarm_shaders.push_back(std::move(st));
+            const CompiledShader *cs = shaders.Get(xenos::ShaderType(st.type), st.dwords.data(),
+                                                   uint32_t(st.dwords.size()), st.hash, st.modification);
+            g.prewarm_compiled.emplace(StoredShaderId(st.type, st.hash, st.modification), cs);
           }
         }
         else if (tag == 'P')
@@ -4224,7 +4221,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         std::error_code ec;
         std::filesystem::remove(kStoragePath, ec);
       }
-      NativeLog("pipeline storage: %zu shaders, %zu pipelines to prepare\n", g.prewarm_shaders.size(),
+      NativeLog("pipeline storage: %zu shaders, %zu pipelines to prepare\n", g.prewarm_compiled.size(),
                 g.prewarm_pipelines.size());
     }
 
@@ -4249,20 +4246,14 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       }
     }
 
-    // Once per frame on the GPU thread: translates stored shaders within a
-    // time budget, hands pipelines whose shaders are ready to the background
-    // thread, and takes in the pipelines it created.
-    void PrewarmStep(ShaderCache &shaders)
+    // Once per frame, hand off PSOs whose shaders are ready and collect results.
+    void PrewarmStep()
     {
       if (g.prewarm_frame == g.frame_number)
       {
         return;
       }
       g.prewarm_frame = g.frame_number;
-      if (!g.storage_loaded)
-      {
-        LoadStorage();
-      }
       {
         std::lock_guard lock(g.pso_mutex);
         for (auto &done : g.pso_done)
@@ -4289,28 +4280,18 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         }
         g.pso_done.clear();
       }
-      if (g.prewarm_shader_pos >= g.prewarm_shaders.size() && g.prewarm_pipelines.empty())
+      if (g.prewarm_pipelines.empty())
       {
-        if (!g.prewarm_logged && g.pso_queued.empty() && (g.prewarm_created || g.prewarm_shader_pos))
+        if (!g.prewarm_logged && g.pso_queued.empty() && !g.prewarm_compiled.empty() &&
+            std::none_of(g.prewarm_compiled.begin(), g.prewarm_compiled.end(),
+                         [](const auto &item) { return item.second->pending(); }))
         {
           g.prewarm_logged = true;
-          NativeLog("pipeline storage: prepared %zu shaders, %u pipelines in %.1f s\n", g.prewarm_shader_pos,
+          NativeLog("pipeline storage: prepared %zu shaders, %u pipelines in %.1f s\n", g.prewarm_compiled.size(),
                     g.prewarm_created,
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - g.prewarm_start).count());
         }
         return;
-      }
-      auto start = std::chrono::steady_clock::now();
-      auto budget = std::chrono::microseconds(3000);
-      while (g.prewarm_shader_pos < g.prewarm_shaders.size() && std::chrono::steady_clock::now() - start < budget)
-      {
-        const auto &st = g.prewarm_shaders[g.prewarm_shader_pos++];
-        const CompiledShader *cs = shaders.Get(xenos::ShaderType(st.type), st.dwords.data(),
-                                               uint32_t(st.dwords.size()), st.hash, st.modification);
-        if (cs)
-        {
-          g.prewarm_compiled[StoredShaderId(st.type, st.hash, st.modification)] = cs;
-        }
       }
       // Pipelines whose shaders are translated and compiled.
       size_t kept = 0;
@@ -4325,12 +4306,6 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         bool shaders_known = vs_it != g.prewarm_compiled.end() && (!sp.ps_hash || ps_it != g.prewarm_compiled.end());
         if (!shaders_known)
         {
-          // Not translated yet: wait, unless all stored shaders are (then it
-          // refers to a shader that is gone).
-          if (g.prewarm_shader_pos < g.prewarm_shaders.size())
-          {
-            g.prewarm_pipelines[kept++] = sp;
-          }
           continue;
         }
         const CompiledShader *vs = vs_it->second;
@@ -8542,6 +8517,11 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
 
   // ------------------------------------------------------------ Draw
 
+  void RendererStartShaderPrewarm(ShaderCache &shaders)
+  {
+    LoadStorage(shaders);
+  }
+
   void RendererDraw(Pm4Consumer &pm4, const DrawPacket &d, ShaderCache &shaders)
   {
     if (!Ready())
@@ -8568,7 +8548,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     {
       return;
     }
-    PrewarmStep(shaders);
+    PrewarmStep();
     auto program_cntl = r.Get<reg::SQ_PROGRAM_CNTL>();
     auto context_misc = r.Get<reg::SQ_CONTEXT_MISC>();
     PhaseTimer timer;
@@ -8622,6 +8602,12 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       pm.alpha_test = colorcontrol.alpha_test_enable && colorcontrol.alpha_func != xenos::CompareFunction::kAlways;
       ps = shaders.Get(xenos::ShaderType::kPixel, ps_code.dwords, ps_code.dword_count, ps_code.hash, pm.value);
     }
+    if (vs)
+    {
+      // Leaving out a first-use draw also leaves holes in depth, shadow or
+      // post-process targets that later passes still read.
+      shaders.WaitForDraw(*vs, ps);
+    }
     {
       uint64_t shader_ns = TscElapsedNs(shader_start);
       g.frame_shader_ns += shader_ns;
@@ -8630,14 +8616,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         ++g.frame_shader_slow;
       }
     }
-    if (!vs || vs->pending() || (ps && ps->pending()))
-    {
-      // Still compiling on the shader cache's worker threads.
-      RingSkip("shader pending", d, pm4);
-      ++g.draws_pending;
-      return;
-    }
-    if (!vs->ok() || (ps && !ps->ok()) ||
+    if (!vs || !vs->ok() || (ps && !ps->ok()) ||
         SkipDrawForDebug(vs->shader->ucode_data_hash(), ps ? ps->shader->ucode_data_hash() : 0) ||
         FxaaInsteadOfDraw(ps ? ps->shader->ucode_data_hash() : 0))
     {

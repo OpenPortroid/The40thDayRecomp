@@ -9,6 +9,9 @@ namespace ao2::gpu
   class ShaderCache;
   struct DrawPacket;
 
+  // Queue cached shader variants before starting the command thread.
+  void RendererStartShaderPrewarm(ShaderCache &shaders);
+
   // All functions are called on the guest thread that kicks the ring, with the
   // ring mutex held. Initialization is lazy; on failure the renderer stays disabled.
   void RendererDraw(Pm4Consumer &pm4, const DrawPacket &draw, ShaderCache &shaders);
