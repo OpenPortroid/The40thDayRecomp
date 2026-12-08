@@ -407,10 +407,10 @@ extern "C" REX_FUNC(__imp__sub_82BF1E60);
 extern "C" REX_FUNC(sub_82BF1E60)
 {
   uint32_t player = ctx.r3.u32, name_at = ctx.r5.u32;
-  if (REXCVAR_GET(ao2_subtitles) && player && name_at)
+  std::string name;
+  if (player && name_at)
   {
     const uint8_t *at = Host(base, name_at);
-    std::string name;
     for (uint32_t i = 0; i < 260 && at[i]; ++i)
     {
       name += char(at[i]);
@@ -424,6 +424,9 @@ extern "C" REX_FUNC(sub_82BF1E60)
     {
       name.resize(name.size() - 4);
     }
+  }
+  if (REXCVAR_GET(ao2_subtitles) && player && name_at)
+  {
     g_base = base;
     std::lock_guard lock(g_mutex);
     SyncTable();
@@ -436,6 +439,8 @@ extern "C" REX_FUNC(sub_82BF1E60)
     }
   }
   __imp__sub_82BF1E60(ctx, base);
+  if (player)
+    ao2::skip::MovieOpened(player, Load32(base, player + 88), name);
 }
 
 namespace ao2::subs

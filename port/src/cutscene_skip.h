@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 
 #include <rex/ppc.h>
 
@@ -18,6 +19,9 @@ namespace ao2::skip
   // Asks for an immediate skip (scripted input).
   void Request();
 
+  // Records the Bink movie opened by the engine (normalized name, without extension).
+  void MovieOpened(uint32_t player, uint32_t bink, std::string_view name);
+
   // Any thread: the co-op partner skipped a movie on lockstep frame `frame`
   // (coop_invite.cpp carries it); this game ends the movie it plays too.
   void RemoteRequest(uint32_t frame);
@@ -30,8 +34,14 @@ namespace ao2::skip
   // is on the screen.
   bool MoviePlaying();
 
-  // -1 when manual skip is unavailable, otherwise the Enter hold progress (0 to 1).
-  float PromptProgress();
+  struct SkipProgress
+  {
+    float enter;
+    float gamepad_b;
+  };
+
+  // Each button reports -1 when unavailable, otherwise its hold progress (0 to 1).
+  SkipProgress PromptProgress();
 
   // A matinee of the level's top sequence plays: a cinematic, even when the
   // controller is not in cinematic mode (the ambient ones are in sub-sequences).

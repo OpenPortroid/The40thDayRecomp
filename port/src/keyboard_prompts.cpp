@@ -39,6 +39,7 @@
 // while a gamepad is in use the renderer samples the guest's own textures
 // again; a key press or a mouse move brings the keys back.
 #include "keyboard_prompts.h"
+#include "cyrillic_fonts.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -1914,15 +1915,55 @@ namespace ao2::prompts
     REXLOG_INFO("keyboard_prompts: {} drawn with keys", t.name);
     return true;
   }
-  std::vector<uint8_t> BuildKeyGlyph(std::string_view key, int size)
+  std::vector<uint8_t> BuildKeyGlyph(std::string_view key, int width, int height)
   {
-    Canvas canvas(size, size);
+    Canvas canvas(width, height);
     TextRenderer text;
     constexpr float inset = 2.0f;
-    DrawCap(canvas, text, CapForKey(key), Box{inset, inset, float(size) - inset, float(size) - inset});
+    const Box cap{inset, inset, float(width) - inset, float(height) - inset};
+    DrawFace(canvas, text, CapForKey(key), DrawKeycap(canvas, cap), cap.H());
+    DrawReflection(canvas, cap);
     std::vector<uint8_t> rgba(canvas.px.size());
     std::transform(canvas.px.begin(), canvas.px.end(), rgba.begin(),
                    [](float v) { return uint8_t(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); });
+    return rgba;
+  }
+
+  std::vector<uint8_t> LoadGamepadBGlyph(uint32_t &size)
+  {
+    size = 0;
+    const auto *runtime = rex::Runtime::instance();
+    if (!runtime)
+      return {};
+    const Texture &texture = kTextures[kButtonB];
+    const auto path = runtime->game_data_root() / "AO3Game" / "CookedXenon" / "AO3FrontEnd.xxx";
+    const auto mip = ao2::cyrillic::ReadTextureMip(path, "B_button_png", texture.bytes);
+    if (mip.empty() || XXH3_64bits(mip.data(), mip.size()) != texture.hash)
+    {
+      REXLOG_WARN("keyboard_prompts: cannot load the original B glyph from AO3FrontEnd.xxx");
+      return {};
+    }
+    const auto pixels = DecodeDxt5(mip.data(), int(texture.width), int(texture.height));
+    // The menu texture has a dark matte around the disc. Clip that matte
+    // with an antialiased circle for the standalone overlay.
+    constexpr uint32_t kX = 12, kY = 14, kSide = 42;
+    constexpr float kCenter = kSide * 0.5f;
+    constexpr float kRadius = 19.5f;
+    std::vector<uint8_t> rgba(kSide * kSide * 4);
+    for (uint32_t y = 0; y < kSide; ++y)
+    {
+      const auto *row = pixels.data() + ((kY + y) * texture.width + kX) * 4;
+      auto *out = rgba.data() + y * kSide * 4;
+      std::transform(row, row + kSide * 4, out,
+                     [](float v) { return uint8_t(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); });
+      for (uint32_t x = 0; x < kSide; ++x)
+      {
+        const float distance = std::hypot(float(x) + 0.5f - kCenter, float(y) + 0.5f - kCenter);
+        const float coverage = std::clamp(kRadius + 0.5f - distance, 0.0f, 1.0f);
+        out[x * 4 + 3] = uint8_t(out[x * 4 + 3] * coverage + 0.5f);
+      }
+    }
+    size = kSide;
     return rgba;
   }
 } // namespace ao2::prompts

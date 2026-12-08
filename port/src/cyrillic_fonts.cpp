@@ -1565,6 +1565,27 @@ namespace ao2::cyrillic
     }
   } // namespace
 
+  std::vector<uint8_t> ReadTextureMip(const fs::path &path, std::string_view name, uint32_t size)
+  {
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+      return {};
+    const std::string file((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    Package pkg;
+    if (!ReadPackage(file, pkg))
+      return {};
+    const Export *e = pkg.Find(name);
+    if (!e || size > e->size)
+      return {};
+    const uint8_t *d = pkg.Data(*e);
+    for (size_t at = 0; at + 16 + size <= e->size; at += 4)
+    {
+      if (Be32(d + at + 4) == size && Be32(d + at + 8) == size && Be32(d + at + 12) == e->offset + at + 16)
+        return {d + at + 16, d + at + 16 + size};
+    }
+    return {};
+  }
+
   std::string BuildFontPackage(const std::string &package, const fs::path &dump_dir)
   {
     Package pkg;

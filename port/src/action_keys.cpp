@@ -1100,12 +1100,15 @@ extern "C" REX_FUNC(__imp__sub_82DAB788);
 extern "C" REX_FUNC(sub_82DAB788)
 {
   constexpr uint64_t kDash = uint64_t{848} << 32; // FName index and number.
+  constexpr uint64_t kContextSensitiveItem1 = uint64_t{834} << 32;
+  constexpr uint32_t kDoorUseReleased = 0x825E02D4;
   constexpr uint8_t kNotHeld = 0, kHeld = 4;
-  if (ctx.r4.u64 == kDash && ctx.r5.u8 == kNotHeld)
+  if (ctx.r5.u8 == kNotHeld &&
+      (ctx.r4.u64 == kDash || (ctx.lr == kDoorUseReleased && ctx.r4.u64 == kContextSensitiveItem1)))
   {
-    // The original query returns true if any binding is up. A resting A
-    // button therefore cancelled an active Shift sprint (and vice versa).
-    // Keep the original answer for modes with no Dash input.
+    // The stock query returns true if any binding is up. A resting pad A
+    // cancelled Shift sprint and made the door treat held Interact as a tap.
+    // Preserve the stock result when the intention has no active inputs.
     PPCContext held = ctx;
     __imp__sub_82DAB788(ctx, base);
     if (ctx.r3.u32)

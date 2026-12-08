@@ -26,8 +26,11 @@
 // menu; here the menu (debug_menu.cpp) is one of the port windows.
 #include "perf_host.h"
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -72,7 +75,7 @@ namespace
   rex::ui::Window *g_window = nullptr;
   // The frame rate overlay's and the notice's layer.
   std::unique_ptr<rex::ui::ImmediateDrawer> g_immediate;
-  std::unique_ptr<rex::ui::ImmediateTexture> g_enter_glyph;
+  std::unique_ptr<rex::ui::ImmediateTexture> g_skip_enter_glyph, g_skip_b_glyph;
   std::unique_ptr<rex::ui::ImGuiDrawer> g_drawer;
   std::unique_ptr<rex::ui::ImGuiDialog> g_dialog; // UI thread
   // The port windows' layer.
@@ -186,7 +189,17 @@ namespace
     return "Skip";
   }
 
-  void DrawCutscenePrompt(float progress, const char *label, ImTextureID enter_glyph)
+  bool ShowGamepadSkipGlyph()
+  {
+    using ReadInput = uint32_t (*)();
+    const HMODULE runtime = GetModuleHandleW(L"rexruntime.dll");
+    static const auto count = reinterpret_cast<ReadInput>(GetProcAddress(runtime, "rex_input_gamepads"));
+    static const auto last_press = reinterpret_cast<ReadInput>(GetProcAddress(runtime, "rex_input_last_press"));
+    const bool gamepad_last = last_press ? last_press() == 2 : !ao2::prompts::KeyboardInputActive();
+    return gamepad_last && count && count() != 0;
+  }
+
+  void DrawCutscenePrompt(ao2::skip::SkipProgress progress, const char *label)
   {
     using namespace ao2::ui;
     const auto *vp = ImGui::GetMainViewport();
@@ -199,17 +212,85 @@ namespace
     Text(dl, FontKind::kDisplaySmall, {title.x + s, title.y + s}, IM_COL32(0, 0, 0, 255), label);
     Text(dl, FontKind::kDisplaySmall, title, kWhite, label);
 
-    const ImVec2 key_min(center - 19.0f * s, bottom - 48.0f * s);
-    const ImVec2 key_max(center + 19.0f * s, bottom - 10.0f * s);
-    if (enter_glyph)
-      dl->AddImage(enter_glyph, key_min, key_max);
+    constexpr float kQuarterTurn = 1.5707963f;
+    const float middle = bottom - 26.0f * s;
+    if (ShowGamepadSkipGlyph())
+    {
+      static bool attempted = false;
+      if (!attempted)
+      {
+        attempted = true;
+        uint32_t size = 0;
+        const auto rgba = ao2::prompts::LoadGamepadBGlyph(size);
+        if (!rgba.empty())
+          g_skip_b_glyph = g_immediate->CreateTexture(size, size, rex::ui::ImmediateTextureFilter::kLinear, false,
+                                                      rgba.data());
+      }
+      const ImVec2 pad_center(center, middle);
+      const float half = 17.0f * s;
+      const float radius = 19.0f * s;
+      if (g_skip_b_glyph)
+        dl->AddImage(reinterpret_cast<ImTextureID>(g_skip_b_glyph.get()),
+                     {center - half, middle - half}, {center + half, middle + half});
+      else
+      {
+        dl->AddCircleFilled(pad_center, half, IM_COL32(64, 15, 15, 235));
+        const ImVec2 size = CapsSize(FontKind::kLabel, "B");
+        Caps(dl, FontKind::kLabel, {center - size.x * 0.5f, middle - size.y * 0.5f}, kWhite, "B");
+      }
+      if (progress.gamepad_b > 0.0f)
+      {
+        dl->PathArcTo(pad_center, radius, -kQuarterTurn,
+                      kQuarterTurn * (4.0f * Clamp01(progress.gamepad_b) - 1.0f), 48);
+        dl->PathStroke(kWhite, ImDrawFlags_None, 2.0f * s);
+      }
+      return;
+    }
 
-    const ImVec2 bar_min(center - 20.0f * s, bottom - 4.0f * s);
-    const ImVec2 bar_max(center + 20.0f * s, bottom);
-    dl->AddRectFilled({bar_min.x - s, bar_min.y - s}, {bar_max.x + s, bar_max.y + s}, IM_COL32(0, 0, 0, 220));
-    dl->AddRectFilled(bar_min, bar_max, IM_COL32(112, 112, 112, 255));
-    if (progress > 0.0f)
-      dl->AddRectFilled(bar_min, {bar_min.x + (bar_max.x - bar_min.x) * progress, bar_max.y}, kWhite);
+    constexpr int kEnterWidth = 224, kEnterHeight = 96;
+    if (!g_skip_enter_glyph)
+    {
+      const auto rgba = ao2::prompts::BuildKeyGlyph("Return", kEnterWidth, kEnterHeight);
+      g_skip_enter_glyph = g_immediate->CreateTexture(kEnterWidth, kEnterHeight,
+                                                       rex::ui::ImmediateTextureFilter::kLinear, false, rgba.data());
+    }
+    const ImVec2 min(center - 42.0f * s, middle - 18.0f * s);
+    const ImVec2 max(center + 42.0f * s, middle + 18.0f * s);
+    if (g_skip_enter_glyph)
+      dl->AddImage(reinterpret_cast<ImTextureID>(g_skip_enter_glyph.get()), min, max);
+    if (progress.enter <= 0.0f)
+      return;
+
+    const float radius = 8.0f * s;
+    if (progress.enter >= 1.0f)
+    {
+      dl->AddRect(min, max, kWhite, radius, ImDrawFlags_None, 2.0f * s);
+      return;
+    }
+    const ImVec2 arc_centers[] = {{max.x - radius, min.y + radius}, {max.x - radius, max.y - radius},
+                                 {min.x + radius, max.y - radius}, {min.x + radius, min.y + radius}};
+    constexpr int kArcSteps = 8;
+    std::array<ImVec2, 4 * (kArcSteps + 1) + 2> outline;
+    outline.front() = outline.back() = {center, min.y};
+    for (int corner = 0, i = 1; corner < 4; ++corner)
+      for (int step = 0; step <= kArcSteps; ++step, ++i)
+      {
+        const float angle = kQuarterTurn * (corner - 1 + float(step) / kArcSteps);
+        outline[i] = {arc_centers[corner].x + radius * std::cos(angle),
+                      arc_centers[corner].y + radius * std::sin(angle)};
+      }
+    float remaining = progress.enter * (2.0f * (max.x - min.x + max.y - min.y - 4.0f * radius) +
+                                         4.0f * kQuarterTurn * radius);
+    dl->PathLineTo(outline.front());
+    for (size_t i = 1; i < outline.size() && remaining > 0.0f; ++i)
+    {
+      const ImVec2 from = outline[i - 1], to = outline[i];
+      const float length = std::hypot(to.x - from.x, to.y - from.y);
+      const float fraction = std::min(remaining / length, 1.0f);
+      dl->PathLineTo({from.x + (to.x - from.x) * fraction, from.y + (to.y - from.y) * fraction});
+      remaining -= length;
+    }
+    dl->PathStroke(kWhite, ImDrawFlags_None, 2.0f * s);
   }
 
   class PerfDialog final : public rex::ui::ImGuiDialog
@@ -226,18 +307,10 @@ namespace
       }
       DrawNetworkStats();
       ao2::subs::Draw();
-      const float skip_progress = ao2::skip::PromptProgress();
-      if (skip_progress >= 0.0f && !Blocking())
+      const auto skip_progress = ao2::skip::PromptProgress();
+      if (skip_progress.enter >= 0.0f && !Blocking())
       {
-        if (!g_enter_glyph)
-        {
-          constexpr int size = 96;
-          auto rgba = ao2::prompts::BuildKeyGlyph("Return", size);
-          g_enter_glyph = g_immediate->CreateTexture(size, size, rex::ui::ImmediateTextureFilter::kLinear, false,
-                                                    rgba.data());
-        }
-        DrawCutscenePrompt(skip_progress, CutsceneSkipLabel(ao2::lang::Code()),
-                           reinterpret_cast<ImTextureID>(g_enter_glyph.get()));
+        DrawCutscenePrompt(skip_progress, CutsceneSkipLabel(ao2::lang::Code()));
       }
       DrawNotice();
     }
@@ -299,7 +372,7 @@ namespace
   void SyncPerfDialog()
   {
     bool on = ao2::perf::GetMode() != ao2::perf::kOff || g_notice_on.load(std::memory_order_relaxed) ||
-              ao2::subs::Active() || ao2::coop::NetworkStatsActive() || ao2::skip::PromptProgress() >= 0.0f;
+              ao2::subs::Active() || ao2::coop::NetworkStatsActive() || ao2::skip::PromptProgress().enter >= 0.0f;
     if (on && !g_dialog)
     {
       g_dialog = std::make_unique<PerfDialog>(g_drawer.get());
@@ -347,7 +420,7 @@ namespace
   {
     return g_frames_wanted.load(std::memory_order_relaxed) || ao2::perf::GetMode() != ao2::perf::kOff ||
            g_notice_on.load(std::memory_order_relaxed) || ao2::subs::Active() || ao2::coop::NetworkStatsActive() ||
-           ao2::skip::PromptProgress() >= 0.0f;
+           ao2::skip::PromptProgress().enter >= 0.0f;
   }
 
   // UI thread: poll the pads and draw the layers that are active.

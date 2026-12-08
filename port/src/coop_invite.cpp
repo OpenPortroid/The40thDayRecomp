@@ -516,6 +516,43 @@ namespace
     return ao2::lang::Russian() ? russian : english;
   }
 
+  struct InviteNoticeText
+  {
+    std::string_view language;
+    const char *title;
+    const char *invite;
+    const char *private_invite;
+    const char *accept;
+    const char *list_decline;
+    const char *accepted;
+    const char *declined;
+  };
+
+  const InviteNoticeText &InviteNoticeCopy()
+  {
+    static constexpr InviteNoticeText kText[] = {
+        {"en", "INCOMING INVITE", "invites you to a co-op game", "invites you to a private co-op game",
+         "ACCEPT", "LIST / DECLINE", "ACCEPTED INVITE  ·  CONNECTING", "DECLINED INVITE"},
+        {"ru", "ВХОДЯЩЕЕ ПРИГЛАШЕНИЕ", "зовёт вас в кооперативную игру", "зовёт вас в закрытую кооперативную игру",
+         "ПРИНЯТЬ", "СПИСОК / ОТКЛОНИТЬ", "ПРИГЛАШЕНИЕ ПРИНЯТО  ·  ПОДКЛЮЧЕНИЕ", "ПРИГЛАШЕНИЕ ОТКЛОНЕНО"},
+        {"fr", "INVITATION REÇUE", "vous invite à une partie en coop", "vous invite à une partie privée en coop",
+         "ACCEPTER", "LISTE / REFUSER", "INVITATION ACCEPTÉE  ·  CONNEXION", "INVITATION REFUSÉE"},
+        {"de", "EINGEHENDE EINLADUNG", "lädt dich zu einem Koop-Spiel ein", "lädt dich zu einem privaten Koop-Spiel ein",
+         "ANNEHMEN", "LISTE / ABLEHNEN", "EINLADUNG ANGENOMMEN  ·  VERBINDUNGSAUFBAU", "EINLADUNG ABGELEHNT"},
+        {"es", "INVITACIÓN RECIBIDA", "te invita a una partida cooperativa", "te invita a una partida cooperativa privada",
+         "ACEPTAR", "LISTA / RECHAZAR", "INVITACIÓN ACEPTADA  ·  CONECTANDO", "INVITACIÓN RECHAZADA"},
+        {"it", "INVITO RICEVUTO", "ti invita a una partita cooperativa", "ti invita a una partita cooperativa privata",
+         "ACCETTA", "ELENCO / RIFIUTA", "INVITO ACCETTATO  ·  CONNESSIONE IN CORSO", "INVITO RIFIUTATO"},
+    };
+    const std::string_view language = ao2::lang::Code();
+    for (const auto &text : kText)
+    {
+      if (text.language == language)
+        return text;
+    }
+    return kText[0];
+  }
+
   std::string Lower(std::string text)
   {
     for (char &c : text)
@@ -1715,8 +1752,9 @@ namespace
       }
       dl->AddCircleFilled(c, (2.5f + 1.5f * pulse) * s, ui::Fade(ui::kAccentLight, a));
 
+      const auto &text = InviteNoticeCopy();
       float tx = mn.x + 100.0f * s;
-      ui::Caps(dl, FontKind::kLabel, ImVec2(tx, mn.y + 13.0f * s), ui::Fade(ui::kMuted, a), "ВХОДЯЩЕЕ ПРИГЛАШЕНИЕ");
+      ui::Caps(dl, FontKind::kLabel, ImVec2(tx, mn.y + 13.0f * s), ui::Fade(ui::kMuted, a), text.title);
       char timer[16];
       int secs = std::max(int(left), 0);
       std::snprintf(timer, sizeof(timer), "%d:%02d", secs / 60, secs % 60);
@@ -1725,7 +1763,7 @@ namespace
                timer);
       ui::Text(dl, FontKind::kHeading, ImVec2(tx, mn.y + 30.0f * s), ui::Fade(ui::kText, a), name.c_str());
       ui::Text(dl, FontKind::kSmall, ImVec2(tx, mn.y + 62.0f * s), ui::Fade(ui::kMuted, a),
-               is_private ? "зовёт вас в приватную кооперативную игру" : "зовёт вас в кооперативную игру");
+               is_private ? text.private_invite : text.invite);
 
       float kx = tx, ky = mn.y + 86.0f * s, kh = 22.0f * s;
       auto hint = [&](const std::string &key, const char *text) {
@@ -1738,8 +1776,8 @@ namespace
                  ui::Fade(ui::kText, a), text);
         kx += ui::CapsSize(FontKind::kLabel, text).x + 22.0f * s;
       };
-      hint(REXCVAR_GET(ao2_invite_accept_key), "ПРИНЯТЬ");
-      hint(REXCVAR_GET(ao2_players_key), "СПИСОК / ОТКЛОНИТЬ");
+      hint(REXCVAR_GET(ao2_invite_accept_key), text.accept);
+      hint(REXCVAR_GET(ao2_players_key), text.list_decline);
 
       float frac = ui::Clamp01(left / lifetime);
       ImVec2 bar(mn.x + 2.0f * s, mx.y - 2.0f * s);
@@ -1794,10 +1832,11 @@ namespace
         ui::Cross(dl, c, 20.0f * s * pop, 3.0f * s, ui::Fade(accent, a));
       }
 
+      const auto &text = InviteNoticeCopy();
       float tx = mn.x + 80.0f * s;
       ui::Text(dl, FontKind::kHeading, ImVec2(tx, mn.y + 10.0f * s), ui::Fade(ui::kText, a), who.c_str());
       ui::Text(dl, FontKind::kSmall, ImVec2(tx, mn.y + 44.0f * s), ui::Fade(accepted ? ui::kText : ui::kMuted, a),
-               accepted ? "ПРИНЯЛ ПРИГЛАШЕНИЕ  ·  ПОДКЛЮЧАЕТСЯ" : "ОТКЛОНИЛ ПРИГЛАШЕНИЕ");
+               accepted ? text.accepted : text.declined);
       return true;
     });
   }

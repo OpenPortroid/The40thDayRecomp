@@ -32,6 +32,7 @@ namespace ao2::prompts
   // picture with keys drawn over the buttons.
   bool BuildPicture(int index, const uint8_t *guest_data, std::vector<uint8_t> &rgba, uint32_t &width,
                     uint32_t &height);
-  // A standalone key in the same style, as a square straight-alpha RGBA8 texture.
-  std::vector<uint8_t> BuildKeyGlyph(std::string_view key, int size);
+  // Standalone glyphs, as straight-alpha RGBA8 textures.
+  std::vector<uint8_t> BuildKeyGlyph(std::string_view key, int width, int height);
+  std::vector<uint8_t> LoadGamepadBGlyph(uint32_t &size);
 } // namespace ao2::prompts

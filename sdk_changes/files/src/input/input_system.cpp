@@ -10,6 +10,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <string_view>
@@ -88,10 +89,12 @@ void NoteLastInput(LastInput kind) {
 
 namespace {
 std::atomic<uint32_t> g_key_presses{0};
+std::atomic<LastInput> g_last_press{LastInput::kKeyboardMouse};
 }  // namespace
 
 void NoteKeyPress() {
   g_key_presses.fetch_add(1, std::memory_order_relaxed);
+  g_last_press.store(LastInput::kKeyboardMouse, std::memory_order_relaxed);
 }
 
 LastInput GetLastInput() {
@@ -284,6 +287,8 @@ void InputSystem::SetDeviceAssignment(std::unique_ptr<DeviceAssignment> assignme
 uint32_t InputSystem::PressedPads(uint32_t* back, uint32_t* start, uint32_t* chord) {
   constexpr uint16_t kButtonB = 0x2000;
   std::lock_guard<std::mutex> lock(mutex_);
+  static std::array<uint32_t, 32> previous_controls{};
+  std::array<uint32_t, 32> controls{};
   RefreshDevices();
   uint32_t pressed = 0;
   *back = 0;
@@ -300,7 +305,15 @@ uint32_t InputSystem::PressedPads(uint32_t* back, uint32_t* start, uint32_t* cho
     if (device_owners_[i]->GetDeviceState(devices_[i].id, &state) != X_ERROR_SUCCESS) {
       continue;
     }
-    uint32_t bit = 1u << devices_[i].ordinal;
+    const uint32_t ordinal = devices_[i].ordinal;
+    const uint32_t bit = 1u << ordinal;
+    controls[ordinal] = state.gamepad.buttons;
+    if (state.gamepad.left_trigger > 64)
+      controls[ordinal] |= kLeftTrigger;
+    if (state.gamepad.right_trigger > 64)
+      controls[ordinal] |= kRightTrigger;
+    if (controls[ordinal] & ~previous_controls[ordinal])
+      g_last_press.store(LastInput::kGamepad, std::memory_order_relaxed);
     if (start) {
       uint16_t buttons = state.gamepad.buttons;
       if (buttons & X_INPUT_GAMEPAD_START) {
@@ -320,6 +333,7 @@ uint32_t InputSystem::PressedPads(uint32_t* back, uint32_t* start, uint32_t* cho
       *back |= bit;
     }
   }
+  previous_controls = controls;
   return pressed;
 }
 
@@ -664,6 +678,10 @@ extern "C" uint32_t rex_input_last_input() {
 
 extern "C" uint32_t rex_input_key_presses() {
   return rex::input::g_key_presses.load(std::memory_order_relaxed);
+}
+
+extern "C" uint32_t rex_input_last_press() {
+  return static_cast<uint32_t>(rex::input::g_last_press.load(std::memory_order_relaxed));
 }
 
 extern "C" uint32_t rex_input_pressed_pads(uint32_t* back) {

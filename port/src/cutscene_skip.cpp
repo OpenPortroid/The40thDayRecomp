@@ -1,4 +1,4 @@
-// cutscene_skip.cpp - Skip cutscenes and movies by holding Enter.
+// cutscene_skip.cpp - Skip cutscenes and movies by holding Enter or gamepad B.
 //
 // The game has two kinds of cutscenes, and the skip key ends whichever is
 // playing:
@@ -11,11 +11,9 @@
 //   current frame the last one, so the movie ends on that path - exactly as
 //   if it had played through (the next movie of a playlist follows). Looping
 //   movies (the loading screen) are the game's own wait and are left alone.
-//   The startup logos (the movies of the player's playlist) can be skipped
-//   without a key by opting in to ao2_skip_startup_movies, or every movie with
-//   ao2_auto_skip_cutscenes - which also sends CANCELMATINEE once a second
-//   while the player's controller is in cinematic mode
-//   (Controller.bCinematicMode).
+//   The startup logos take a tap. ao2_skip_startup_movies skips them
+//   automatically, and ao2_auto_skip_cutscenes also skips other movies and
+//   offline in-engine cinematics.
 //
 // - In-engine cinematics (Kismet matinees, USeqAct_Interp). Unreal Engine 3
 //   ends them with the console command CANCELMATINEE (ULocalPlayer::Exec,
@@ -25,8 +23,8 @@
 //   in one of its groups jumps to its end, and the game info gets
 //   MatineeCancelled. The game never sends the command itself and most of
 //   its matinees are not marked skippable, so playing matinees are marked
-//   skippable for the duration of the command. It runs on the game thread,
-//   once a frame (game_thread.cpp).
+//   skippable for the duration of the command. For camera sequences that the
+//   command misses, use the same end-of-sequence jump as CANCELMATINEE.
 //
 // Online co-op is a lockstep simulation (coop.h). A movie is outside of it:
 // the player who skipped waits on a black screen until the partner's movie
@@ -41,10 +39,13 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
+
+#include <windows.h>
 
 #include <rex/cvar.h>
 #include <rex/ppc.h>
@@ -58,6 +59,11 @@
 #include "game_constants.h"
 #include "perf_host.h"
 #include "ue3_reflect.h"
+
+namespace ao2::skip
+{
+  bool HasDirector(const uint8_t *base, uint32_t matinee);
+}
 
 REXCVAR_DEFINE_BOOL(ao2_skip_fires_events, true, "Input",
                     "A skipped in-engine cinematic still fires the events it would have fired up to its end (level "
@@ -74,7 +80,7 @@ namespace
 
   // A press nobody acted on within this time is dropped (not in a cutscene).
   constexpr auto kRequestLifetime = std::chrono::milliseconds(500);
-  constexpr auto kEnterHold = std::chrono::seconds(1);
+  constexpr auto kSkipHold = std::chrono::seconds(1);
   // The game thread leaves the request to the movie player while that ticked
   // a movie this recently.
   constexpr auto kMovieActive = std::chrono::milliseconds(250);
@@ -95,10 +101,20 @@ namespace
   constexpr uint32_t kLocalPlayerExec = 0x82BC9CB8;  // (FExec* = local player + 60, command, output device)
   constexpr uint32_t kInterpFlags = 312;
   constexpr uint32_t kInterpPlaying = 0x80000000;
+  constexpr uint32_t kInterpPaused = 0x40000000;
+  constexpr uint32_t kInterpLooping = 0x20000000;
+  constexpr uint32_t kInterpReverse = 0x02000000;
   constexpr uint32_t kInterpSkippable = 0x00200000;
+  constexpr uint32_t kInterpRate = 300, kInterpPosition = 304, kInterpData = 316;
+  constexpr uint32_t kInterpLength = 148; // UInterpData
+  constexpr uint32_t kSetInterpPosition = 0x829BAF28;
+  constexpr float kEndLead = 0.1f; // CANCELMATINEE leaves this to the normal end-of-sequence tick.
 
   std::atomic<int64_t> g_request{0};      // clock ticks of the last press, 0 = none
   std::atomic<int64_t> g_enter_press{0};  // held Enter press, consumed at most once
+  std::atomic<uint64_t> g_startup_logo{0}; // player and Bink handle of the startup logo
+  std::atomic<uint64_t> g_story_intro{0};  // the story intro can play before a controller exists
+  std::atomic<int64_t> g_logo_press{0};    // a tap can begin and end between movie ticks
   std::atomic<int64_t> g_remote{0};       // clock ticks of the partner's skip, 0 = none
   std::atomic<int64_t> g_movie_ticked{0}; // clock ticks of the last tick of a playing movie
   std::atomic<int64_t> g_movie_playing{0}; // the same, movies that end by themselves only
@@ -106,6 +122,9 @@ namespace
   // Any matinee plays (GameThreadTick's check, every 250 ms).
   std::atomic<bool> g_any_matinee{false};
   std::atomic<bool> g_directed_matinee{false};
+  // Game thread only. Paused and looping sequences still count for the overlays.
+  bool g_advanceable_matinee = false;
+  bool g_advanceable_camera = false;
   std::atomic<int64_t> g_story_started{0}; // clock ticks of the last story matinee's start
   // Longer than a scene: the level's background matinees, which play on from its start.
   constexpr auto kStoryMatineeTime = std::chrono::seconds(60);
@@ -182,14 +201,70 @@ namespace
         started = now;
       }
       const auto elapsed = now - started;
-      progress.store(std::min(1.0f, std::chrono::duration<float>(elapsed) / kEnterHold),
+      progress.store(std::min(1.0f, std::chrono::duration<float>(elapsed) / kSkipHold),
                      std::memory_order_relaxed);
-      return elapsed >= kEnterHold &&
+      return elapsed >= kSkipHold &&
              g_enter_press.compare_exchange_strong(current, 0, std::memory_order_relaxed);
     }
   };
 
   EnterHold g_movie_hold, g_matinee_hold;
+
+  // The runtime reports physical pads by ordinal, independently of keyboard
+  // emulation and guest input polling (the movie may run on its own thread).
+  uint32_t GamepadsHoldingB()
+  {
+    using ReadPads = uint32_t (*)(uint32_t *);
+    static const auto read = reinterpret_cast<ReadPads>(
+        GetProcAddress(GetModuleHandleW(L"rexruntime.dll"), "rex_input_pressed_pads"));
+    uint32_t back = 0;
+    if (read && g_window &&
+        GetForegroundWindow() == static_cast<HWND>(g_window->GetNativeWindowHandle()))
+      read(&back);
+    return back;
+  }
+
+  // A pad that completed a skip must release B before it can skip again.
+  std::atomic<uint32_t> g_pad_consumed{0};
+  struct PadHold
+  {
+    uint32_t buttons = 0;
+    clock::time_point started;
+    std::atomic<float> progress{-1.0f};
+
+    bool Tick(bool eligible, bool instant = false)
+    {
+      uint32_t held = 0;
+      if (eligible || g_pad_consumed.load(std::memory_order_relaxed))
+      {
+        held = GamepadsHoldingB();
+        held &= ~g_pad_consumed.fetch_and(held, std::memory_order_relaxed);
+      }
+      if (!eligible || !held || ao2::menu::IsOpen())
+      {
+        buttons = 0;
+        progress.store(eligible && !instant ? 0.0f : -1.0f, std::memory_order_relaxed);
+        return false;
+      }
+
+      const auto now = clock::now();
+      buttons &= held;
+      if (!buttons)
+      {
+        buttons = held;
+        started = now;
+      }
+      const auto elapsed = now - started;
+      const bool complete = instant || elapsed >= kSkipHold;
+      progress.store(instant ? -1.0f : std::min(1.0f, std::chrono::duration<float>(elapsed) / kSkipHold),
+                     std::memory_order_relaxed);
+      if (complete)
+        g_pad_consumed.fetch_or(held, std::memory_order_relaxed);
+      return complete;
+    }
+  };
+
+  PadHold g_movie_pad_hold, g_matinee_pad_hold;
 
   // The partner's skip (movies only).
   bool TakeRemote()
@@ -266,6 +341,8 @@ namespace
       if (e.virtual_key() == rex::ui::VirtualKey::kReturn && !e.prev_state() && g_window && g_window->HasFocus())
       {
         g_enter_press.store(Now(), std::memory_order_relaxed);
+        if (g_startup_logo.load(std::memory_order_relaxed) && !ao2::menu::IsOpen())
+          g_logo_press.store(Now(), std::memory_order_relaxed);
       }
     }
 
@@ -275,7 +352,11 @@ namespace
         g_enter_press.store(0, std::memory_order_relaxed);
     }
 
-    void OnLostFocus(rex::ui::UISetupEvent &) override { g_enter_press.store(0, std::memory_order_relaxed); }
+    void OnLostFocus(rex::ui::UISetupEvent &) override
+    {
+      g_enter_press.store(0, std::memory_order_relaxed);
+      g_logo_press.store(0, std::memory_order_relaxed);
+    }
   };
 
   KeyListener g_listener;
@@ -339,8 +420,15 @@ namespace
     return 0;
   }
 
+  bool CanAdvanceMatinee(const uint8_t *base, uint32_t matinee)
+  {
+    constexpr uint32_t kPlaybackMask = kInterpPlaying | kInterpPaused | kInterpLooping | kInterpReverse;
+    return (LoadU32(base, matinee + kInterpFlags) & kPlaybackMask) == kInterpPlaying &&
+           std::bit_cast<float>(LoadU32(base, matinee + kInterpRate)) > 0.0f;
+  }
+
   // Ends the playing in-engine cinematic. Game thread.
-  void SkipMatinee(PPCContext &ctx, uint8_t *base)
+  void SkipMatinee(PPCContext &ctx, uint8_t *base, bool cinematic_mode)
   {
     if (ao2::coop::InNetworkGame(base))
     {
@@ -361,6 +449,7 @@ namespace
 
     // Mark the playing matinees skippable for the command.
     std::vector<uint32_t> marked;
+    std::vector<uint32_t> directed;
     uint32_t playing = 0;
     for (uint32_t i = 0; cls && objects && i < count; ++i)
     {
@@ -370,12 +459,16 @@ namespace
         continue;
       }
       uint32_t flags = LoadU32(base, object + kInterpFlags);
-      if (!(flags & kInterpPlaying))
+      if (!CanAdvanceMatinee(base, object))
       {
         continue;
       }
+      if (ao2::skip::HasDirector(base, object))
+        directed.push_back(object);
+      else if (!cinematic_mode)
+        continue;
       ++playing;
-      if (!(flags & kInterpSkippable))
+      if (cinematic_mode && !(flags & kInterpSkippable))
       {
         StoreU32(base, object + kInterpFlags, flags | kInterpSkippable);
         marked.push_back(object);
@@ -416,7 +509,7 @@ namespace
         }
       }
     }
-    uint32_t local_player = FindLocalPlayer(base);
+    uint32_t local_player = cinematic_mode ? FindLocalPlayer(base) : 0;
     uint32_t handled = 0;
     if (local_player)
     {
@@ -427,13 +520,34 @@ namespace
       std::memcpy(base + text, kCommand, sizeof(kCommand));
       handled = CallGuest(ctx, base, kLocalPlayerExec, top, local_player + 60, text, 0);
     }
+    // CANCELMATINEE requires cinematic mode and a group bound to the local
+    // player. Some scripted cameras play without either. Advance only
+    // directed sequences the command has left short of their end.
+    for (uint32_t object : directed)
+    {
+      if (!ao2::ue3::IsLive(base, object) || !CanAdvanceMatinee(base, object))
+        continue;
+      const uint32_t data = LoadU32(base, object + kInterpData);
+      if (!ao2::ue3::IsLive(base, data))
+        continue;
+      const float end = std::bit_cast<float>(LoadU32(base, data + kInterpLength)) - kEndLead;
+      const float current = std::bit_cast<float>(LoadU32(base, object + kInterpPosition));
+      if (!std::isfinite(end) || !(end > current && current >= 0.0f))
+        continue;
+      PPCContext jump = ctx;
+      jump.f1.f64 = end;
+      CallGuest(jump, base, kSetInterpPosition, top, object, 0, 1);
+      Logf("matinee: advanced camera sequence %08X from %.2f to %.2f\n", object, current, end);
+    }
     for (uint32_t object : marked)
     {
-      StoreU32(base, object + kInterpFlags, LoadU32(base, object + kInterpFlags) & ~kInterpSkippable);
+      if (ao2::ue3::IsLive(base, object))
+        StoreU32(base, object + kInterpFlags, LoadU32(base, object + kInterpFlags) & ~kInterpSkippable);
     }
     for (uint32_t object : firing)
     {
-      StoreU32(base, object + jump_offset, LoadU32(base, object + jump_offset) & ~jump_mask);
+      if (ao2::ue3::IsLive(base, object))
+        StoreU32(base, object + jump_offset, LoadU32(base, object + jump_offset) & ~jump_mask);
     }
     uint32_t still_playing = 0;
     for (uint32_t i = 0; cls && objects && i < count; ++i)
@@ -469,6 +583,16 @@ namespace ao2::skip
     g_request.store(Now(), std::memory_order_relaxed);
   }
 
+  void MovieOpened(uint32_t player, uint32_t bink, std::string_view name)
+  {
+    const uint64_t movie = bink ? (uint64_t{player} << 32) | bink : 0;
+    const bool logo = name == "esrblogo" || name == "ea_ao2_logo";
+    const bool story_intro = name == "00_intro_final" || name == "00_intro_final_fra";
+    g_logo_press.store(0, std::memory_order_relaxed);
+    g_startup_logo.store(logo ? movie : 0, std::memory_order_relaxed);
+    g_story_intro.store(story_intro ? movie : 0, std::memory_order_relaxed);
+  }
+
   void RemoteRequest(uint32_t frame)
   {
     auto *runtime = rex::Runtime::instance();
@@ -500,6 +624,7 @@ extern "C" REX_FUNC(sub_82BF3EA8)
   {
     hold_movie = bink;
     g_movie_hold.press = 0;
+    g_movie_pad_hold.buttons = 0;
   }
   if (bink)
   {
@@ -514,12 +639,25 @@ extern "C" REX_FUNC(sub_82BF3EA8)
                       (REXCVAR_GET(ao2_skip_startup_movies) && int32_t(LoadU32(base, player + 152)) != -1));
     const uint32_t frame = LoadU32(base, bink + 12);
     const uint32_t frames = LoadU32(base, bink + 8);
-    const bool started = MovieMayEnd(base, player, frame);
-    const bool enter = g_movie_hold.Tick(started && !looping && frame < frames);
+    const uint64_t movie = (uint64_t{player} << 32) | bink;
+    const bool logo = g_startup_logo.load(std::memory_order_relaxed) == movie;
+    const bool story_intro = g_story_intro.load(std::memory_order_relaxed) == movie;
+    const bool movie_ready = MovieMayEnd(base, player, frame);
+    const bool started = movie_ready || ((logo || story_intro) && frame >= kMovieMinFrame);
+    const bool eligible = started && !looping && frame < frames;
+    bool enter = g_movie_hold.Tick(eligible && !logo);
+    if (eligible && logo)
+    {
+      enter = Within(g_logo_press.exchange(0, std::memory_order_relaxed), kRequestLifetime) && !ao2::menu::IsOpen();
+      if (enter)
+        g_enter_press.store(0, std::memory_order_relaxed);
+    }
+    const bool gamepad_b = g_movie_pad_hold.Tick(eligible, logo);
     g_movie_ticked.store(Now(), std::memory_order_relaxed);
-    bool local = started && (TakeRequest() || enter || automatic);
+    bool local = eligible && (TakeRequest() || enter || gamepad_b || automatic);
     // The partner's skip stays for the movie that is not the loading screen.
-    bool remote = !local && !looping && g_remote.load(std::memory_order_relaxed) && TakeRemote();
+    bool remote = started && !local && !looping && frame < frames &&
+                  g_remote.load(std::memory_order_relaxed) && TakeRemote();
     if (local || remote)
     {
       Logf("movie: player=%08X frame %u/%u index %d/%d%s%s\n", player, frame, frames,
@@ -528,6 +666,7 @@ extern "C" REX_FUNC(sub_82BF3EA8)
       if (!looping && frame < frames)
       {
         g_movie_hold.Tick(false);
+        g_movie_pad_hold.Tick(false);
         StoreU32(base, bink + 8, frame);
         if (local && ao2::coop::InNetworkGame(base))
         {
@@ -702,33 +841,43 @@ namespace ao2::skip
         return true;
       });
       g_any_matinee.store(!matinees.empty(), std::memory_order_relaxed);
-      g_directed_matinee.store(std::any_of(now_matinees.begin(), now_matinees.end(),
-                                           [&](uint32_t m) { return HasDirector(base, m); }),
-                               std::memory_order_relaxed);
+      bool directed = false;
+      g_advanceable_matinee = false;
+      g_advanceable_camera = false;
+      for (uint32_t matinee : now_matinees)
+      {
+        if (!ao2::ue3::IsLive(base, matinee))
+          continue;
+        const bool camera = HasDirector(base, matinee);
+        const bool advanceable = CanAdvanceMatinee(base, matinee);
+        directed |= camera;
+        g_advanceable_matinee |= advanceable;
+        g_advanceable_camera |= camera && advanceable;
+      }
+      g_directed_matinee.store(directed, std::memory_order_relaxed);
       g_story_matinee.store(std::any_of(matinees.begin(), matinees.end(), [](const auto &e) {
                               return e.second.ends_with("(in Main_Sequence)");
                             }),
                             std::memory_order_relaxed);
     }
     const bool movie_active = Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive);
-    const bool matinee_eligible = !movie_active && g_any_matinee.load(std::memory_order_relaxed) &&
-                                  !ao2::coop::InNetworkGame(base) && InCinematicMode(base);
+    const bool cinematic_mode = !movie_active && InCinematicMode(base);
+    const bool matinee_eligible = !movie_active && !ao2::coop::InNetworkGame(base) &&
+                                  ((cinematic_mode && g_advanceable_matinee) || g_advanceable_camera);
     const bool enter = g_matinee_hold.Tick(matinee_eligible);
-    if (!movie_active && ((g_request.load(std::memory_order_relaxed) && TakeRequest()) || enter))
+    const bool gamepad_b = g_matinee_pad_hold.Tick(matinee_eligible);
+    if (matinee_eligible && ((g_request.load(std::memory_order_relaxed) && TakeRequest()) || enter || gamepad_b))
     {
-      SkipMatinee(ctx, base);
+      SkipMatinee(ctx, base, cinematic_mode);
       return;
     }
     static clock::time_point next_auto{};
-    if (!REXCVAR_GET(ao2_auto_skip_cutscenes) || ao2::coop::InNetworkGame(base) || clock::now() < next_auto)
+    if (!matinee_eligible || !REXCVAR_GET(ao2_auto_skip_cutscenes) || clock::now() < next_auto)
     {
       return;
     }
     next_auto = clock::now() + std::chrono::seconds(1);
-    if (InCinematicMode(base))
-    {
-      SkipMatinee(ctx, base);
-    }
+    SkipMatinee(ctx, base, cinematic_mode);
   }
 
   bool MoviePlaying()
@@ -736,12 +885,14 @@ namespace ao2::skip
     return Within(g_movie_playing.load(std::memory_order_relaxed), kMovieActive);
   }
 
-  float PromptProgress()
+  SkipProgress PromptProgress()
   {
     const bool movie_active = Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive);
     const auto &hold = movie_active ? g_movie_hold : g_matinee_hold;
+    const auto &pad = movie_active ? g_movie_pad_hold : g_matinee_pad_hold;
     const float progress = hold.progress.load(std::memory_order_relaxed);
-    return progress > 0.0f && !g_enter_press.load(std::memory_order_relaxed) ? 0.0f : progress;
+    return {progress > 0.0f && !g_enter_press.load(std::memory_order_relaxed) ? 0.0f : progress,
+            pad.progress.load(std::memory_order_relaxed)};
   }
 
   bool MatineePlaying()
