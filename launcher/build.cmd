@@ -16,6 +16,8 @@ if not exist bin mkdir bin
 set "OUTPUT=bin"
 if not "%~2"=="" set "OUTPUT=%~2"
 if not exist "%OUTPUT%" mkdir "%OUTPUT%" || exit /b 1
+set "FXC_RESOURCE="
+if not "%~3"=="" set FXC_RESOURCE=-resource:"%~3",AO40Launcher.ao40_d3dcompiler_47.dll
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\build_version.ps1 -Output "%OUTPUT%\BuildVersion.cs" -Tag "%~1"
 if errorlevel 1 exit /b 1
 set "MASK=bin\mask-host"
@@ -48,6 +50,7 @@ if errorlevel 1 exit /b 1
   -resource:masks\app.js,AO40Launcher.MaskCreator/editor/app.js ^
   -resource:masks\shapes.js,AO40Launcher.MaskCreator/editor/shapes.js ^
   -resource:masks\preview3d.js,AO40Launcher.MaskCreator/editor/preview3d.js ^
+  %FXC_RESOURCE% ^
   src\*.cs "%OUTPUT%\BuildVersion.cs"
 if errorlevel 1 exit /b 1
 echo Built %OUTPUT%\ArmyOfTwo40thDayLauncher.exe

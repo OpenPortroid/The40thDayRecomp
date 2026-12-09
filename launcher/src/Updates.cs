@@ -14,7 +14,9 @@ namespace AO40Launcher
     static class Updates
     {
         public const string LauncherExe = "ArmyOfTwo40thDayLauncher.exe";
+        public const string ResumeGameArgument = "--resume-game-update=";
         const string VersionFileName = "ao40recomp.version";
+        const string ShaderCompiler = "ao40_d3dcompiler_47.dll";
         public static readonly string Current = ((AssemblyInformationalVersionAttribute)Attribute.GetCustomAttribute(
             typeof(Updates).Assembly, typeof(AssemblyInformationalVersionAttribute))).InformationalVersion;
         public static string Dir { get { return Path.GetDirectoryName(Application.ExecutablePath); } }
@@ -53,7 +55,8 @@ namespace AO40Launcher
                     offer.Unavailable = hasGame && !offer.Removed;
                 }
                 else if (!hasGame || offer.Removed || ReleaseCatalog.Compare(channel.Latest.Version, installed.Version) > 0 ||
-                    (channel.Latest.Version == installed.Version && !IsInstalled(channel.Latest, installed)))
+                    (channel.Latest.Version == installed.Version &&
+                        (!IsInstalled(channel.Latest, installed) || NeedsBundledLauncher(channel.Latest))))
                     offer.Target = channel.Latest;
                 else
                     offer.Unavailable = channel.Find(installed.Version) == null;
@@ -118,7 +121,18 @@ namespace AO40Launcher
         public static bool IsInstalled(ReleaseCatalog.Release release, Installed installed)
         {
             return installed != null && installed.Released && installed.Version == release.Version &&
-                installed.Isa == release.Isa && Current == release.Version;
+                installed.Isa == release.Isa;
+        }
+
+        public static bool NeedsBundledLauncher(ReleaseCatalog.Release release)
+        {
+            return release.Channel != ReleaseCatalog.ChannelOf(Current) ||
+                ReleaseCatalog.Compare(release.Version, Current) > 0;
+        }
+
+        public static bool UpdateLauncherFirst(ReleaseCatalog.Release release)
+        {
+            return ReleaseCatalog.Compare(release.Version, Current) > 0;
         }
 
         public static Mutex PackageMutex(string exe)
@@ -134,7 +148,8 @@ namespace AO40Launcher
             catch (AbandonedMutexException) { return true; }
         }
 
-        public static void Prepare(ReleaseCatalog.Release release, Action<long, long> progress, Func<bool> cancel)
+        public static void Prepare(ReleaseCatalog.Release release, Action<long, long> progress, Func<bool> cancel,
+            bool launcherOnly = false)
         {
             Recover(Dir);
             Directory.CreateDirectory(Stage);
@@ -143,7 +158,14 @@ namespace AO40Launcher
             string launcher = Path.GetFileName(Application.ExecutablePath);
             if (GamePath(launcher)) throw new IOException("Please use the original launcher filename.");
             Directory.CreateDirectory(files);
-            DownloadChecked(release.Launcher, Path.Combine(files, launcher), progress, cancel);
+            if (launcherOnly || NeedsBundledLauncher(release))
+            {
+                string path = SafePath(files, launcher);
+                DownloadChecked(release.Launcher, path, progress, cancel);
+                if (FileVersionInfo.GetVersionInfo(path).ProductVersion != release.Version)
+                    throw new InvalidDataException("The launcher version does not match the release");
+            }
+            if (launcherOnly) return;
             DownloadChecked(release.Game, zip, progress, cancel);
             using (var archive = ZipFile.OpenRead(zip))
             {
@@ -166,8 +188,7 @@ namespace AO40Launcher
             string expected = "release_version = " + release.Version + "\nchannel = " + release.Channel +
                 "\nisa = " + release.Isa + "\norigin = release\n";
             if (File.ReadAllText(Path.Combine(files, VersionFileName)).Replace("\r\n", "\n") != expected ||
-                FileVersionInfo.GetVersionInfo(Path.Combine(files, Game.ExeName)).ProductVersion != release.Version ||
-                FileVersionInfo.GetVersionInfo(Path.Combine(files, launcher)).ProductVersion != release.Version)
+                FileVersionInfo.GetVersionInfo(Path.Combine(files, Game.ExeName)).ProductVersion != release.Version)
                 throw new InvalidDataException("The package version does not match the release");
         }
 
@@ -177,7 +198,7 @@ namespace AO40Launcher
             {
                 case Game.ExeName: case VersionFileName:
                 case "rexruntime.dll": case "rexgpu-xenos.dll": case "gamecontrollerdb.txt":
-                case "ao40_d3dcompiler_47.dll":
+                case ShaderCompiler:
                 case "steam_api64.dll": case "ao2_install.exe": case "ao40mp.exe":
                 case "settings/audio.toml": case "settings/graphics.toml": case "settings/hardware.toml":
                 case "settings/mapping.toml": case "settings/online.toml":
@@ -201,6 +222,30 @@ namespace AO40Launcher
                     throw new IOException("The update path is a link: " + path);
             }
             return path;
+        }
+
+        public static void InstallBundledCompiler()
+        {
+            if (!File.Exists(Path.Combine(Dir, Game.ExeName))) return;
+            using (var resource = typeof(Updates).Assembly.GetManifestResourceStream("AO40Launcher." + ShaderCompiler))
+            {
+                if (resource == null) return;
+                string destination = Path.Combine(Dir, ShaderCompiler);
+                if (File.Exists(destination)) return;
+                string temporary = Path.Combine(Dir, Guid.NewGuid().ToString("N") + ".tmp");
+                try
+                {
+                    try
+                    {
+                        using (var output = new FileStream(temporary, FileMode.CreateNew))
+                            resource.CopyTo(output);
+                        File.Move(temporary, destination);
+                    }
+                    finally { File.Delete(temporary); }
+                }
+                catch (IOException ex) { Trace.TraceWarning(ex.Message); }
+                catch (UnauthorizedAccessException ex) { Trace.TraceWarning(ex.Message); }
+            }
         }
 
         static void DownloadChecked(ReleaseCatalog.Asset asset, string path, Action<long, long> progress, Func<bool> cancel)
@@ -236,7 +281,7 @@ namespace AO40Launcher
             return File.Exists(SafePath(stage, "journal")) && !File.Exists(SafePath(stage, "committed"));
         }
 
-        public static void StartApply(bool backup, bool recovery = false)
+        public static void StartApply(bool backup, bool recovery = false, string resumeGame = null, bool manualGame = false)
         {
             string helper = Path.Combine(Stage, "apply.exe");
             if (!recovery || !File.Exists(helper)) File.Copy(Application.ExecutablePath, helper);
@@ -247,13 +292,18 @@ namespace AO40Launcher
             };
             if (backup) argv.Add("--backup-user-data");
             if (recovery) argv.Add("--recover-release");
+            if (resumeGame != null) argv.Add("--launcher-only");
             argv.Add("--");
             string[] original = Environment.GetCommandLineArgs();
-            for (int i = 1; i < original.Length; ++i) argv.Add(original[i]);
+            for (int i = 1; i < original.Length; ++i)
+                if (recovery || !original[i].StartsWith(ResumeGameArgument, StringComparison.Ordinal))
+                    argv.Add(original[i]);
+            if (resumeGame != null) argv.Add(ResumeGameArgument + (manualGame ? "manual:" : "") + resumeGame);
             Start(helper, argv);
         }
 
-        public static void ApplyAfterExit(int parent, string exe, bool backup, bool recovery, IEnumerable<string> original)
+        public static void ApplyAfterExit(int parent, string exe, bool backup, bool recovery, bool launcherOnly,
+            IEnumerable<string> original)
         {
             try
             {
@@ -270,11 +320,11 @@ namespace AO40Launcher
                     if (recovery) Recover(dir);
                     else
                     {
-                        if (Game.IsRunning()) throw new IOException("Close the game before installing the update.");
+                        if (!launcherOnly && Game.IsRunning()) throw new IOException("Close the game before installing the update.");
                         if (backup) UserData.Backup();
                         try
                         {
-                            Apply(dir, Path.GetFileName(exe));
+                            Apply(dir, Path.GetFileName(exe), launcherOnly);
                             try { Start(exe, original); }
                             catch
                             {
@@ -305,7 +355,7 @@ namespace AO40Launcher
                 if (process == null) throw new IOException("Could not start " + exe);
         }
 
-        internal static void Apply(string dir, string exe)
+        internal static void Apply(string dir, string exe, bool launcherOnly = false)
         {
             string stage = SafePath(dir, "update.tmp"), files = SafePath(stage, "new"), before = SafePath(stage, "before");
             string journal = SafePath(stage, "journal");
@@ -313,16 +363,17 @@ namespace AO40Launcher
             foreach (string source in Directory.GetFiles(files, "*", SearchOption.AllDirectories))
             {
                 string name = source.Substring(files.Length + 1).Replace('\\', '/');
-                if (name == VersionFileName) continue;
-                if (name != exe && !GamePath(name)) throw new InvalidDataException("Invalid staged file: " + name);
+                if (name != exe && (launcherOnly || !GamePath(name)))
+                    throw new InvalidDataException("Invalid staged file: " + name);
                 entries.Add(name);
             }
-            if (!entries.Contains(exe) || !entries.Contains(Game.ExeName)) throw new InvalidDataException("Incomplete staged update");
-            entries.Add(VersionFileName);
+            if (launcherOnly ? !entries.Contains(exe) : !entries.Contains(Game.ExeName) || !entries.Remove(VersionFileName))
+                throw new InvalidDataException("Incomplete staged update");
+            if (!launcherOnly) entries.Add(VersionFileName);
             var changes = new List<string>();
             const string versus = "ao40mp.exe";
             string installedVersus = SafePath(dir, versus);
-            if (!entries.Contains(versus) && File.Exists(installedVersus))
+            if (!launcherOnly && !entries.Contains(versus) && File.Exists(installedVersus))
             {
                 var installed = ReadInstallation(Path.Combine(dir, Game.ExeName));
                 if (installed?.Released == true && FileVersionInfo.GetVersionInfo(installedVersus).ProductVersion == installed.Version)

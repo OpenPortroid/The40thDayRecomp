@@ -18,10 +18,11 @@ TAG = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([a-z0-9
 LAUNCHER = 'ArmyOfTwo40thDayLauncher.exe'
 CHECKSUMS = 'SHA256SUMS.txt'
 MARKER = 'ao40recomp.version'
+SHADER_COMPILER = 'ao40_d3dcompiler_47.dll'
 REQUIRED_FILES = {'ao40recomp.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'gamecontrollerdb.txt',
                   'subtitles/en.tsv', 'subtitles/ru.tsv'}
 SETTINGS = {'settings/' + name + '.toml' for name in ('audio', 'graphics', 'hardware', 'mapping', 'online')}
-OPTIONAL_FILES = {'steam_api64.dll', 'ao40mp.exe', 'ao2_install.exe', 'ao40_d3dcompiler_47.dll'}
+OPTIONAL_FILES = {'steam_api64.dll', 'ao40mp.exe', 'ao2_install.exe'}
 
 
 def version(tag):
@@ -119,7 +120,11 @@ def build(tag, variants, staging, allowed):
                 if (build_dir / name).is_file():
                     archive.write(build_dir / name, name)
             archive.writestr(MARKER, marker(tag, isa))
-    run('cmd.exe', '/d', '/c', r'launcher\build.cmd', tag, str(staging / 'launcher'))
+    # Keep both archives readable by launchers that predate the Wine compiler.
+    compiler = staging / variants[0] / SHADER_COMPILER
+    if not compiler.is_file():
+        raise ValueError(f'The Windows SDK redistributable {SHADER_COMPILER} is missing from {compiler.parent}')
+    run('cmd.exe', '/d', '/c', r'launcher\build.cmd', tag, str(staging / 'launcher'), str(compiler))
     shutil.copyfile(staging / 'launcher' / LAUNCHER, products / LAUNCHER)
     (products / CHECKSUMS).write_bytes(checksum_text(products))
     return products
@@ -139,7 +144,16 @@ def check_exe(path, tag):
         raise ValueError(f'{path.name} declares version {info.stdout.strip()!r}, expected {tag}')
 
 
-def check_packages(tag, products, scratch, allowed):
+def has_bundled_compiler(launcher):
+    resource = subprocess.run(
+        ['powershell.exe', '-NoProfile', '-Command',
+         '$assembly = [Reflection.Assembly]::ReflectionOnlyLoadFrom([Console]::ReadLine()); '
+         f'$assembly.GetManifestResourceNames() -ccontains "AO40Launcher.{SHADER_COMPILER}"'],
+        input=str(launcher) + '\n', text=True, capture_output=True, check=True)
+    return resource.stdout.strip() == 'True'
+
+
+def check_packages(tag, products, scratch, allowed, *, require_bundled_compiler=False):
     archives = {game_zip(tag, isa): isa for isa in ('avx1', 'avx2')}
     names = {path.name for path in products.iterdir()}
     if not {LAUNCHER, CHECKSUMS} <= names or not names & archives.keys() or names - archives.keys() - {LAUNCHER, CHECKSUMS}:
@@ -147,12 +161,16 @@ def check_packages(tag, products, scratch, allowed):
     if (products / CHECKSUMS).read_bytes() != checksum_text(products):
         raise ValueError('SHA256SUMS.txt does not match the release files')
     check_exe(products / LAUNCHER, tag)
+    bundled_compiler = has_bundled_compiler(products / LAUNCHER)
+    if require_bundled_compiler and not bundled_compiler:
+        raise ValueError(f'{LAUNCHER} does not contain {SHADER_COMPILER}')
+    optional = OPTIONAL_FILES if bundled_compiler else OPTIONAL_FILES | {SHADER_COMPILER}
     for name in sorted(names & archives.keys()):
         isa = archives[name]
         with zipfile.ZipFile(products / name) as archive:
             entries = set(archive.namelist())
             if (len(entries) != len(archive.infolist()) or not (allowed | {MARKER}) <= entries or
-                    entries - allowed - OPTIONAL_FILES - {MARKER}):
+                    entries - allowed - optional - {MARKER}):
                 raise ValueError(f'{name} has missing, duplicate or disallowed entries')
             if archive.testzip() is not None or archive.read(MARKER) != marker(tag, isa):
                 raise ValueError(f'{name} is damaged or has incorrect installation information')
@@ -177,7 +195,7 @@ def publish(args, staging, allowed):
     check_tag(repo, tag)
     published_version(tag, releases(repo))
     products = build(tag, args.isa or ['avx2', 'avx1'], staging, allowed)
-    check_packages(tag, products, staging / 'verify', allowed)
+    check_packages(tag, products, staging / 'verify', allowed, require_bundled_compiler=True)
 
     catalog = releases(repo)
     published_version(tag, catalog)

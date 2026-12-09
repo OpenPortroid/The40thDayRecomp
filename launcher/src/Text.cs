@@ -1052,6 +1052,8 @@ namespace AO40Launcher
               "Deine Version wurde entfernt. {0} installieren?", "Tu versión se retiró. ¿Instalar {0}?", "La tua versione è stata ritirata. Installare {0}?");
             a("Switch to channel {0} and install {1}?", "Перейти в канал {0} и установить {1}?", "Passer au canal {0} et installer {1} ?",
               "Zum Kanal {0} wechseln und {1} installieren?", "¿Cambiar al canal {0} e instalar {1}?", "Passare al canale {0} e installare {1}?");
+            a("Install {0} for the game?", "Установить версию игры {0}?", "Installer la version {0} du jeu ?",
+                "Spielversion {0} installieren?", "¿Instalar la versión {0} del juego?", "Installare la versione {0} del gioco?");
             a("Install {0} for the game and launcher?", "Установить игру и лаунчер {0}?", "Installer la version {0} du jeu et du lanceur ?",
               "Spiel und Launcher in Version {0} installieren?", "¿Instalar la versión {0} del juego y del lanzador?", "Installare gioco e launcher alla versione {0}?");
             a("A backup of your saves is made before installation.", "Перед установкой будет создана копия сохранений.",

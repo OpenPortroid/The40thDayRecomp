@@ -166,11 +166,13 @@ namespace AO40Launcher
         Updates.Offer offer = new Updates.Offer();
         ReleaseCatalog.Release gameNew, gameTarget;
         bool checkingUpdates, manualGameUpdate, updatePrompt;
+        string resumeGameUpdate;
         int promptSel;
         public static bool NoAutoUpdate;
 
-        public LauncherForm()
+        public LauncherForm(string resumeGameUpdate = null)
         {
+            this.resumeGameUpdate = resumeGameUpdate;
             Text = "Army of Two: The 40th Day Launcher";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -270,6 +272,21 @@ namespace AO40Launcher
             checkingUpdates = false;
             if (IsDisposed || Disposing || updatePrompt) return;
             catalog = result;
+            if (resumeGameUpdate != null && result.Complete)
+            {
+                const string manualPrefix = "manual:";
+                bool manual = resumeGameUpdate.StartsWith(manualPrefix, StringComparison.Ordinal);
+                string version = manual ? resumeGameUpdate.Substring(manualPrefix.Length) : resumeGameUpdate;
+                resumeGameUpdate = null;
+                var target = version == Updates.Current ? result.Releases.Find(release => release.Version == version) : null;
+                if (target != null && Updates.ManagesGame(gameExe))
+                {
+                    CheckGame(false);
+                    OpenGamePrompt(target, manual);
+                    StartUpdate();
+                    return;
+                }
+            }
             CheckGame(!versionsOpen);
             if (versionsOpen) RefreshVersionBrowser();
             if (!result.Complete) ShowToast(L.T("Could not check for updates."), true);
@@ -495,7 +512,7 @@ namespace AO40Launcher
 
         void StartUpdate()
         {
-            if (UpdateBusy || catalog?.Complete != true || gameTarget == null || NoAutoUpdate) return;
+            if (UpdateBusy || InstallBusy || catalog?.Complete != true || gameTarget == null || NoAutoUpdate) return;
             if (searching || startingGame || Game.IsRunning())
             {
                 UpdateFailed(L.T("Close the game first."));
@@ -507,7 +524,8 @@ namespace AO40Launcher
             updError = null;
             cancelUpdate = false;
             var target = gameTarget;
-            bool backup = offer.Removed || IsDowngrade(target);
+            bool launcherFirst = Updates.UpdateLauncherFirst(target);
+            bool backup = !launcherFirst && (offer.Removed || IsDowngrade(target));
             var worker = new System.Threading.Thread(() =>
             {
                 try
@@ -516,8 +534,8 @@ namespace AO40Launcher
                     {
                         System.Threading.Interlocked.Exchange(ref updDone, done);
                         System.Threading.Interlocked.Exchange(ref updTotal, total);
-                    }, () => cancelUpdate);
-                    UiDo(() => FinishDownload(target, backup));
+                    }, () => cancelUpdate, launcherFirst);
+                    UiDo(() => FinishDownload(target, backup, launcherFirst));
                 }
                 catch (OperationCanceledException) { UiDo(CancelDownload); }
                 catch (Exception ex) { UiDo(() => UpdateFailed(ex.Message)); }
@@ -538,19 +556,22 @@ namespace AO40Launcher
             }
         }
 
-        void FinishDownload(ReleaseCatalog.Release target, bool backup)
+        void FinishDownload(ReleaseCatalog.Release target, bool backup, bool launcherFirst)
         {
             if (cancelUpdate) { CancelDownload(); return; }
             if (Game.IsRunning()) { UpdateFailed(L.T("Close the game first.")); return; }
             updState = UpdState.Installing;
             try
             {
-                var latest = catalog.Find(target.Channel)?.Latest;
-                S["game_update_muted"] = manualGameUpdate && latest != null && latest.Version != target.Version
-                    ? ReleaseCatalog.ProjectPage + "|" + target.Version + "|" + latest.Version + "|available"
-                    : "";
-                S.Save();
-                Updates.StartApply(backup);
+                if (!launcherFirst)
+                {
+                    var latest = catalog.Find(target.Channel)?.Latest;
+                    S["game_update_muted"] = manualGameUpdate && latest != null && latest.Version != target.Version
+                        ? ReleaseCatalog.ProjectPage + "|" + target.Version + "|" + latest.Version + "|available"
+                        : "";
+                    S.Save();
+                }
+                Updates.StartApply(backup, resumeGame: launcherFirst ? target.Version : null, manualGame: manualGameUpdate);
                 restarting = true;
                 Close();
             }
@@ -3048,7 +3069,8 @@ namespace AO40Launcher
                 DrawText(g, offer.Removed ? L.F("Your release was removed. Install {0}?", ver)
                     : installed?.Released == true && installed.Channel != gameTarget.Channel
                         ? L.F("Switch to channel {0} and install {1}?", gameTarget.Channel, ver)
-                    : L.F("Install {0} for the game and launcher?", ver), fLabel, TextLight, line1, text);
+                    : L.F(Updates.NeedsBundledLauncher(gameTarget) ? "Install {0} for the game and launcher?" : "Install {0} for the game?", ver),
+                    fLabel, TextLight, line1, text);
                 DrawText(g, L.T(offer.Removed || downgrade ? "A backup of your saves is made before installation."
                     : "The launcher restarts after installation."),
                     fSmall, TextDim, line2, text);
@@ -3503,8 +3525,9 @@ namespace AO40Launcher
             {
                 try
                 {
-                    Updates.ApplyAfterExit(parent, opt("target-exe"), args.Contains("--backup-user-data"), args.Contains("--recover-release"),
-                        args.Skip(Array.IndexOf(args, "--") + 1));
+                    var helperArgs = args.TakeWhile(arg => arg != "--").ToArray();
+                    Updates.ApplyAfterExit(parent, opt("target-exe"), helperArgs.Contains("--backup-user-data"),
+                        helperArgs.Contains("--recover-release"), helperArgs.Contains("--launcher-only"), args.Skip(helperArgs.Length + 1));
                 }
                 catch (Exception ex)
                 {
@@ -3595,6 +3618,7 @@ namespace AO40Launcher
                         return;
                     }
                     Updates.Recover(Updates.Dir);
+                    Updates.InstallBundledCompiler();
                     RunUi(args, opt, snap);
                 }
                 catch (IOException ex)
@@ -3618,7 +3642,8 @@ namespace AO40Launcher
             float.TryParse(opt("logo-gap") ?? LauncherForm.LogoGap.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out LauncherForm.LogoGap);
             float.TryParse(opt("fade") ?? LauncherForm.LogoFade.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out LauncherForm.LogoFade);
             int.TryParse(opt("fade-mid") ?? LauncherForm.LogoFadeMid.ToString(CultureInfo.InvariantCulture), out LauncherForm.LogoFadeMid);
-            var form = new LauncherForm();
+            string resumeGame = args.FirstOrDefault(arg => arg.StartsWith(Updates.ResumeGameArgument, StringComparison.Ordinal));
+            var form = new LauncherForm(snap == null ? resumeGame?.Substring(Updates.ResumeGameArgument.Length) : null);
             if (opt("bench") != null)
             {
                 form.Bench(opt("bench"));
