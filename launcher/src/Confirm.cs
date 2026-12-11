@@ -10,10 +10,14 @@ namespace AO40Launcher
     {
         public string Title;
         public string Text;
+        public string ShaderTiming;
         public string Destination;
         public string Check;       // the check box's text; null: none
         public bool Checked;
         public string Ok = "OK";
+        public string Secondary = "CANCEL";
+        public Action OnSecondary;
+        public bool DefaultOk;
         public bool Danger;        // the title in red (deleting things)
         public Action<bool> OnOk;  // gets the check box's state
     }
@@ -28,7 +32,7 @@ namespace AO40Launcher
             ActiveControl = null;
             CloseDrop();
             confirm = c;
-            confirmSel = c.Destination == null ? 1 : -1;
+            confirmSel = c.Destination != null ? -1 : c.DefaultOk ? 0 : 1;
             LayoutRows(false);
         }
 
@@ -55,6 +59,10 @@ namespace AO40Launcher
             if (i == 0 && c.OnOk != null)
             {
                 c.OnOk(c.Checked);
+            }
+            if (i == 1 && c.OnSecondary != null)
+            {
+                c.OnSecondary();
             }
             LayoutRows(false);
         }
@@ -132,6 +140,11 @@ namespace AO40Launcher
                 DrawLinkConfirm(g, c, offset);
                 return;
             }
+            if (c.ShaderTiming != null)
+            {
+                DrawShaderConfirm(g, c, offset);
+                return;
+            }
 
             bool check = c.Check != null;
             var box = new RectangleF((W - 560) / 2, (check ? 170 : 186) + offset, 560, check ? 276 : 236);
@@ -165,6 +178,38 @@ namespace AO40Launcher
             DrawConfirmButtons(g, c, ok, cancel, true);
         }
 
+        void DrawShaderConfirm(Graphics g, Confirm c, float offset)
+        {
+            const float width = 498, height = 237, inset = 27, gap = 12;
+            var box = new RectangleF((W - width) / 2, (H - height) / 2 + offset, width, height);
+            Panel(g, box, true);
+
+            float left = box.X + inset, right = box.Right - inset;
+            using (var middle = new StringFormat { LineAlignment = StringAlignment.Center })
+            {
+                DrawText(g, L.T(c.Title), fHero, PaperHi, new RectangleF(left, box.Y + 24, right - left, 42), middle);
+                DrawText(g, c.ShaderTiming, fSmall, Ember,
+                    new RectangleF(left + 23, box.Y + 126, right - left - 23, 24), middle);
+            }
+            using (var body = new StringFormat())
+            {
+                DrawText(g, c.Text, fReading, TextLight, new RectangleF(left, box.Y + 77, right - left, 46), body);
+            }
+            float clockY = box.Y + 138;
+            using (var pen = new Pen(Ember, 1.15f))
+            {
+                g.DrawEllipse(pen, left + 2, clockY - 6, 12, 12);
+                g.DrawLines(pen, new[] { new PointF(left + 8, clockY - 3), new PointF(left + 8, clockY),
+                                        new PointF(left + 11, clockY + 1) });
+            }
+            Line(g, Hairline, left, box.Y + 166, right, box.Y + 166);
+
+            float buttonWidth = (right - left - gap) / 2;
+            var ok = new RectangleF(left, box.Bottom - 54, buttonWidth, 36);
+            var cancel = new RectangleF(ok.Right + gap, ok.Y, buttonWidth, ok.Height);
+            DrawConfirmButtons(g, c, ok, cancel, true);
+        }
+
         void DrawLinkConfirm(Graphics g, Confirm c, float offset)
         {
             const float width = 448, height = 198, inset = 26;
@@ -194,7 +239,7 @@ namespace AO40Launcher
         {
             bool onButton = IsHover("cf_ok") || IsHover("cf_cancel");
             FlatButton(g, ok, "cf_ok", L.T(c.Ok), fBtn, primaryOk, IsHover("cf_ok") || (!onButton && confirmSel == 0), false);
-            FlatButton(g, cancel, "cf_cancel", L.T("CANCEL"), fBtn, false, IsHover("cf_cancel") || (!onButton && confirmSel == 1), false);
+            FlatButton(g, cancel, "cf_cancel", L.T(c.Secondary), fBtn, false, IsHover("cf_cancel") || (!onButton && confirmSel == 1), false);
             AddHot(ok, "cf_ok", () => ConfirmActivate(0));
             AddHot(cancel, "cf_cancel", () => ConfirmActivate(1));
         }

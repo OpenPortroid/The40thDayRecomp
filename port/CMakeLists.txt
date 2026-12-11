@@ -92,6 +92,7 @@ set(AO40RECOMP_SOURCES
     src/perf_host.cpp
     src/subtitles.cpp
     src/game_language.cpp
+    src/game_language_code.cpp
     src/cyrillic_fonts.cpp
     src/ue3_fonts.cpp
     src/text_probe.cpp
@@ -121,6 +122,7 @@ set(AO40RECOMP_SOURCES
     src/gpu/native/pm4.cpp
     src/gpu/native/hlsl_translator.cpp
     src/gpu/native/shader_cache.cpp
+    src/gpu/native/shader_prewarm_window.cpp
     src/gpu/native/renderer.cpp
     src/gpu/native/overlay.cpp
     src/gpu/native/texture_loader.cpp

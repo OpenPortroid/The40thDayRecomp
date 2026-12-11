@@ -22,11 +22,13 @@
 #include <vector>
 
 #include <rex/cvar.h>
+#include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 #include <rex/system/xthread.h>
 #include <rex/thread.h>
+#include <rex/ui/window.h>
 
 #include "../../aspect_ratio.h"
 #include "../../d3d_wait.h"
@@ -34,6 +36,7 @@
 #include "pm4.h"
 #include "renderer.h"
 #include "shader_cache.h"
+#include "shader_prewarm_window.h"
 #include "../../log_files.h"
 
 REXCVAR_DEFINE_STRING(ao2_native_gpu, "on", "GPU",
@@ -41,6 +44,8 @@ REXCVAR_DEFINE_STRING(ao2_native_gpu, "on", "GPU",
     .allowed({"on", "off"});
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_dump_shaders, false, "GPU",
                     "Native renderer: dump every shader to shader_dump/ (microcode; HLSL and disassembly of those compiled, not taken from shader_cache/)");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_startup_precompile, true, "GPU",
+                    "Native renderer: finish preparing known shaders before the game starts");
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_smoke_edges, true, "GPU",
                     "Native renderer: smoke, fire, heat haze and fog of the half-resolution particles reach the edges of objects in "
                     "them by depth-aware upsampling (false = the game's full-resolution redraw of the edges, which "
@@ -184,6 +189,8 @@ namespace ao2::gpu
     class NativeGraphicsSystem final : public rex::system::IGraphicsSystem
     {
     public:
+      explicit NativeGraphicsSystem(bool multiplayer) : multiplayer_(multiplayer) {}
+
       X_STATUS SetupPresentation(rex::ui::WindowedAppContext *) override
       {
         return X_STATUS_SUCCESS;
@@ -251,7 +258,16 @@ namespace ao2::gpu
                                        reinterpret_cast<rex::runtime::MMIOReadCallback>(ReadThunk),
                                        reinterpret_cast<rex::runtime::MMIOWriteCallback>(WriteThunk));
 
-        RendererStartShaderPrewarm(shaders_);
+        auto *runtime = rex::Runtime::instance();
+        const auto catalog = runtime->game_data_root() /
+            (multiplayer_ ? "shader_prewarm_mp.bin" : "shader_prewarm.bin");
+        const auto total = RendererStartShaderPrewarm(shaders_, catalog);
+        if (REXCVAR_GET(ao2_native_gpu_startup_precompile))
+        {
+          auto *window = runtime->display_window();
+          FinishShaderPrewarm(shaders_, total,
+                              window ? window->GetNativeWindowHandle() : nullptr, multiplayer_);
+        }
         running_ = true;
         command_thread_ = rex::system::object_ref<rex::system::XHostThread>(
             new rex::system::XHostThread(kernel_state_, 128 * 1024, 0, [this]() {
@@ -312,6 +328,8 @@ namespace ao2::gpu
       }
 
     private:
+      const bool multiplayer_;
+
       static uint32_t ReadThunk(void *, NativeGraphicsSystem *self, uint32_t addr)
       {
         return self->ReadRegister(addr);
@@ -523,9 +541,9 @@ namespace ao2::gpu
     };
   } // namespace
 
-  std::unique_ptr<rex::system::IGraphicsSystem> CreateNativeGraphicsSystem()
+  std::unique_ptr<rex::system::IGraphicsSystem> CreateNativeGraphicsSystem(bool multiplayer)
   {
-    return std::make_unique<NativeGraphicsSystem>();
+    return std::make_unique<NativeGraphicsSystem>(multiplayer);
   }
 
   void SetPresentWindow(void *native_window_handle)

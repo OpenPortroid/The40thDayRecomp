@@ -239,7 +239,7 @@ namespace ao2::gpu
       return ok;
     }
 
-    void WriteFile(const std::string &path, const void *data, size_t size)
+    bool WriteFile(const std::string &path, const void *data, size_t size)
     {
       // Write to a temporary name first so a crash never leaves a truncated entry.
       // Multiple workers or processes may produce the same DXBC.
@@ -256,8 +256,11 @@ namespace ao2::gpu
         if (!ok || ec)
         {
           std::filesystem::remove(temp, ec);
+          return false;
         }
+        return true;
       }
+      return false;
     }
   } // namespace
 
@@ -313,6 +316,12 @@ namespace ao2::gpu
   {
     std::unique_lock lock(jobs_mutex_);
     idle_cv_.wait(lock, [this] { return pending_count_ == 0; });
+  }
+
+  void ShaderCache::WaitIdleFor(std::chrono::milliseconds timeout)
+  {
+    std::unique_lock lock(jobs_mutex_);
+    idle_cv_.wait_for(lock, timeout, [this] { return pending_count_ == 0; });
   }
 
   void ShaderCache::WaitForDraw(const CompiledShader &vertex, const CompiledShader *pixel)
@@ -405,6 +414,7 @@ namespace ao2::gpu
 
     ID3DBlob *code = nullptr;
     ID3DBlob *errors = nullptr;
+    compiler_started_ = true;
     HRESULT hr = ShaderCompiler()(hlsl.data(), hlsl.size(), nullptr, nullptr, nullptr, "main",
                                   type == xenos::ShaderType::kVertex ? "vs_5_1" : "ps_5_1",
                                   D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
@@ -412,9 +422,9 @@ namespace ao2::gpu
     {
       auto *p = static_cast<const uint8_t *>(code->GetBufferPointer());
       out.bytecode.assign(p, p + code->GetBufferSize());
-      if (!cache_path.empty())
+      if (!cache_path.empty() && WriteFile(cache_path, out.bytecode.data(), out.bytecode.size()))
       {
-        WriteFile(cache_path, out.bytecode.data(), out.bytecode.size());
+        ++disk_writes_;
       }
     }
     if (errors)

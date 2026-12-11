@@ -64,6 +64,21 @@ namespace AO40Launcher
             a("Open this website in your browser?", "Открыть этот сайт в браузере?", "Ouvrir ce site dans votre navigateur ?",
               "Diese Website im Browser öffnen?", "¿Abrir este sitio web en el navegador?", "Aprire questo sito nel browser?");
             a("PLAY", "ИГРАТЬ", "JOUER", "SPIELEN", "JUGAR", "GIOCA");
+            a("Precompile shaders?", "Подготовить шейдеры?", "Précompiler les shaders ?", "Shader vorkompilieren?", "¿Precompilar sombreadores?", "Precompilare gli shader?");
+            a("PRECOMPILE", "ПОДГОТОВИТЬ", "PRÉCOMPILER", "VORKOMPILIEREN", "PRECOMPILAR", "PRECOMPILA");
+            a("PLAY NOW", "ИГРАТЬ СРАЗУ", "JOUER MAINTENANT", "JETZT SPIELEN", "JUGAR AHORA", "GIOCA SUBITO");
+            a("Preparing shaders before the game starts can reduce stutter.",
+              "Подготовка шейдеров перед запуском помогает уменьшить рывки в игре.",
+              "Préparer les shaders avant de jouer peut réduire les saccades.",
+              "Das Vorbereiten der Shader kann Ruckler im Spiel reduzieren.",
+              "Preparar los sombreadores antes de jugar puede reducir los tirones.",
+              "Preparare gli shader prima di giocare può ridurre gli scatti.");
+            a("The first run may take a few minutes.",
+              "Подготовка может занять несколько минут.",
+              "La première préparation peut prendre quelques minutes.",
+              "Die erste Vorbereitung kann einige Minuten dauern.",
+              "La primera preparación puede tardar unos minutos.",
+              "La prima preparazione può richiedere alcuni minuti.");
             a("INSTALL", "УСТАНОВИТЬ", "INSTALLER", "INSTALLIEREN", "INSTALAR", "INSTALLA");
             a("LOOKING FOR A HOST…", "ПОИСК ХОСТА…", "RECHERCHE D'UN HÔTE…", "SUCHE HOST…", "BUSCANDO ANFITRIÓN…", "RICERCA HOST…");
             a("Sign in with gh auth login, then retry.",

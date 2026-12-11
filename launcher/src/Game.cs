@@ -19,6 +19,7 @@ namespace AO40Launcher
     static class Game
     {
         public const string ExeName = "ao40recomp.exe";
+        const string ShaderPrecompile = "ao2_native_gpu_startup_precompile";
         // Steam play is not ready yet: the network picker shows it locked and a saved "steam" means OpenPortroid.
         public static readonly bool SteamAvailable = false;
         public const string LobbyServerName = "ao2_lobby_server.exe";
@@ -251,15 +252,57 @@ namespace AO40Launcher
             return a;
         }
 
-        public static string CommandLine(Settings s, string hostIp, ISet<string> shared = null)
+        public static string CommandLine(Settings s, string hostIp, ISet<string> shared = null, bool? precompile = null)
         {
-            string line = string.Join(" ", BuildArgs(s, hostIp, shared).Select(Quote));
+            var args = BuildArgs(s, hostIp, shared);
+            if (precompile.HasValue) args.Add(Flag(ShaderPrecompile, precompile.Value));
+            string line = string.Join(" ", args.Select(Quote));
             string extra = s["extra_args"].Trim();
             if (extra.Length > 0)
             {
                 line += " " + extra;
             }
             return line;
+        }
+
+        public static bool OfferShaderPrecompile(string exe, Settings settings)
+        {
+            string extra = settings["extra_args"];
+            if (string.IsNullOrEmpty(exe) || extra.IndexOf(ShaderPrecompile, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                extra.IndexOf("--ao2_native_gpu=off", StringComparison.OrdinalIgnoreCase) >= 0)
+                return false;
+            try
+            {
+                var game = new FileInfo(exe);
+                string cache = Path.Combine(game.DirectoryName, "shader_cache");
+                string assets = settings["game_data_root"];
+                if (string.IsNullOrEmpty(assets))
+                {
+                    var folder = game.Directory;
+                    for (int i = 0; i < 6 && folder != null; ++i, folder = folder.Parent)
+                    {
+                        assets = Path.Combine(folder.FullName, "assets");
+                        if (Directory.Exists(assets)) break;
+                    }
+                }
+                else if (!Path.IsPathRooted(assets))
+                {
+                    assets = Path.Combine(game.DirectoryName, assets);
+                }
+                var catalog = new FileInfo(Path.Combine(assets, "shader_prewarm.bin"));
+                var learned = new FileInfo(Path.Combine(cache, "pipelines.bin"));
+                if ((!catalog.Exists || catalog.Length <= 12) && (!learned.Exists || learned.Length <= 12))
+                    return false;
+
+                var ready = new FileInfo(Path.Combine(cache, "startup.ready"));
+                return !ready.Exists || ready.Length == 0 || ready.LastWriteTimeUtc < game.LastWriteTimeUtc ||
+                    (catalog.Exists && ready.LastWriteTimeUtc < catalog.LastWriteTimeUtc) ||
+                    !Directory.EnumerateFiles(cache, "*.dxbc").Any();
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
+            {
+                return false;
+            }
         }
 
         public static bool ParseSize(string text, out int w, out int h)
@@ -279,10 +322,10 @@ namespace AO40Launcher
         static extern bool SetForegroundWindow(IntPtr window);
 
         // Starts the game, counts its time played and hands off the foreground window.
-        public static async Task Start(string exe, Settings s, string hostIp, IntPtr launcherWindow)
+        public static async Task Start(string exe, Settings s, string hostIp, IntPtr launcherWindow, bool? precompile)
         {
             var shared = SharedGameSettings.Load(s, exe);
-            var psi = new ProcessStartInfo(exe, CommandLine(s, hostIp, shared))
+            var psi = new ProcessStartInfo(exe, CommandLine(s, hostIp, shared, precompile))
             {
                 WorkingDirectory = Path.GetDirectoryName(exe),
                 UseShellExecute = false,

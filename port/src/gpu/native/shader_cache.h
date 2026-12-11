@@ -8,6 +8,7 @@
 #include <d3dcompiler.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -54,13 +55,16 @@ namespace ao2::gpu
 
     // Blocks until all queued compilations are done.
     void WaitIdle();
+    void WaitIdleFor(std::chrono::milliseconds timeout);
     // Prioritizes shaders needed by the current draw over prewarm jobs.
     void WaitForDraw(const CompiledShader &vertex, const CompiledShader *pixel);
 
     uint32_t compiled_count() const { return compiled_count_; }
     uint32_t failed_count() const { return failed_count_; }
     uint32_t disk_hits() const { return disk_hits_; }
+    uint32_t persisted_count() const { return disk_hits_ + disk_writes_; }
     uint32_t pending_count() const { return pending_count_; }
+    bool compiler_started() const { return compiler_started_; }
 
     // Directory of the DXBC cache (empty = disabled).
     std::string disk_cache_dir = "shader_cache";
@@ -96,6 +100,8 @@ namespace ao2::gpu
     std::unordered_map<uint64_t, std::unique_ptr<ShaderEntry>, FastHash> shaders_;
     std::unordered_map<uint64_t, std::unique_ptr<CompiledShader>, FastHash> compiled_;
     std::atomic<uint32_t> compiled_count_{0}, failed_count_{0}, disk_hits_{0}, pending_count_{0};
+    std::atomic<uint32_t> disk_writes_{0};
+    std::atomic<bool> compiler_started_{false};
 
     std::mutex jobs_mutex_;
     std::condition_variable jobs_cv_, idle_cv_;

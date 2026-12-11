@@ -44,7 +44,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <string>
@@ -63,11 +62,6 @@
 #include "ue3_fonts.h"
 #include "utils.h"
 
-REXCVAR_DEFINE_STRING(ao2_game_language, "auto", "General",
-                      "Language of the game: auto (Windows' language when the game has it, else English), en, "
-                      "ru (Russian text, English voices), fr, de, es, it (the disc's, text and voices). "
-                      "Co-op partners need the same voices: en and ru go together, the others only with "
-                      "themselves.");
 REXCVAR_DEFINE_STRING(ao2_ue3_fonts, "on", "Debug",
                       "Startup_int.xxx in Russian: on (the UE3 fonts with Russian letters), repack (the disc's "
                       "package stored as the Russian one is, no letters), off (the disc's)");
@@ -492,43 +486,6 @@ namespace ao2::lang
   std::string GameText(const std::string &utf8)
   {
     return ToGameText(utf8);
-  }
-
-  const char *Code()
-  {
-    // The names the cvar takes for each language.
-    struct Language
-    {
-      std::initializer_list<const char *> names;
-      const char *code;
-    };
-    static const Language kLanguages[] = {
-        {{"en", "int", "eng", "english"}, "en"},          {{"ru", "rus", "russian"}, "ru"},
-        {{"fr", "fra", "french", "francais"}, "fr"},       {{"de", "deu", "ger", "german", "deutsch"}, "de"},
-        {{"es", "esn", "spa", "spanish", "espanol"}, "es"}, {{"it", "ita", "italian", "italiano"}, "it"},
-    };
-    std::string value = ToLower(REXCVAR_GET(ao2_game_language));
-    for (const Language &language : kLanguages)
-      for (const char *name : language.names)
-        if (value == name)
-          return language.code;
-    if (value != "auto")
-      REXLOG_WARN("game_language: unknown ao2_game_language '{}', auto", value);
-    switch (PRIMARYLANGID(GetUserDefaultUILanguage()))
-    {
-    case LANG_RUSSIAN:
-      return "ru";
-    case LANG_FRENCH:
-      return "fr";
-    case LANG_GERMAN:
-      return "de";
-    case LANG_SPANISH:
-      return "es";
-    case LANG_ITALIAN:
-      return "it";
-    default:
-      return "en";
-    }
   }
 
   bool Russian() { return std::strcmp(Code(), "ru") == 0; }

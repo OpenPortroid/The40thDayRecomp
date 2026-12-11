@@ -42,7 +42,11 @@ namespace AO40Launcher
         // Debug (--snapshot with --ask=uninstall): that question open.
         public void SnapshotAsk(string what)
         {
-            if (what == "uninstall")
+            if (what == "shaders")
+            {
+                Ask(ShaderPrecompileQuestion(null));
+            }
+            else if (what == "uninstall")
             {
                 Ask(new Confirm
                 {

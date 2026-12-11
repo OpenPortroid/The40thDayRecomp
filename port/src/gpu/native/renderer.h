@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 
 namespace ao2::gpu
 {
@@ -10,7 +11,7 @@ namespace ao2::gpu
   struct DrawPacket;
 
   // Queue cached shader variants before starting the command thread.
-  void RendererStartShaderPrewarm(ShaderCache &shaders);
+  uint32_t RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog);
 
   // All functions are called on the guest thread that kicks the ring, with the
   // ring mutex held. Initialization is lazy; on failure the renderer stays disabled.

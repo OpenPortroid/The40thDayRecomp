@@ -4170,12 +4170,10 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       std::fflush(g.storage);
     }
 
-    void LoadStorage(ShaderCache &shaders)
+    void LoadStorage(ShaderCache &shaders, const std::filesystem::path &path, bool learned)
     {
-      g.storage_loaded = true;
-      g.prewarm_start = std::chrono::steady_clock::now();
-      FILE *f = std::fopen(kStoragePath, "rb");
-      if (!f)
+      FILE *f = nullptr;
+      if (_wfopen_s(&f, path.c_str(), L"rb"))
       {
         return;
       }
@@ -4202,14 +4200,18 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           {
             break;
           }
-          if (g.stored_shaders.insert(StoredShaderId(st.type, st.hash, st.modification)).second)
+          const uint64_t id = StoredShaderId(st.type, st.hash, st.modification);
+          if (learned)
           {
-            const CompiledShader *cs = shaders.Get(xenos::ShaderType(st.type), st.dwords.data(),
-                                                   uint32_t(st.dwords.size()), st.hash, st.modification);
-            g.prewarm_compiled.emplace(StoredShaderId(st.type, st.hash, st.modification), cs);
+            g.stored_shaders.insert(id);
+          }
+          if (!g.prewarm_compiled.contains(id))
+          {
+            g.prewarm_compiled.emplace(id, shaders.Get(xenos::ShaderType(st.type), st.dwords.data(),
+                                                      count, st.hash, st.modification));
           }
         }
-        else if (tag == 'P')
+        else if (tag == 'P' && learned)
         {
           State::StoredPipeline sp;
           if (std::fread(&sp, sizeof(sp), 1, f) != 1)
@@ -4227,14 +4229,12 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         }
       }
       std::fclose(f);
-      if (!valid)
+      if (!valid && learned)
       {
         // Another layout: start over.
         std::error_code ec;
-        std::filesystem::remove(kStoragePath, ec);
+        std::filesystem::remove(path, ec);
       }
-      NativeLog("pipeline storage: %zu shaders, %zu pipelines to prepare\n", g.prewarm_compiled.size(),
-                g.prewarm_pipelines.size());
     }
 
     void PsoThreadMain()
@@ -8552,9 +8552,18 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
 
   // ------------------------------------------------------------ Draw
 
-  void RendererStartShaderPrewarm(ShaderCache &shaders)
+  uint32_t RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog)
   {
-    LoadStorage(shaders);
+    g.prewarm_start = std::chrono::steady_clock::now();
+    LoadStorage(shaders, kStoragePath, true);
+    if (!catalog.empty())
+    {
+      LoadStorage(shaders, catalog, false);
+    }
+    g.storage_loaded = true;
+    NativeLog("pipeline storage: %zu shaders, %zu pipelines to prepare\n", g.prewarm_compiled.size(),
+              g.prewarm_pipelines.size());
+    return uint32_t(g.prewarm_compiled.size());
   }
 
   void RendererDraw(Pm4Consumer &pm4, const DrawPacket &d, ShaderCache &shaders)

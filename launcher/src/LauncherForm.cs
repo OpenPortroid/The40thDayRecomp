@@ -1907,7 +1907,22 @@ namespace AO40Launcher
             th.Start();
         }
 
-        async void StartGame(string host)
+        Confirm ShaderPrecompileQuestion(string host)
+        {
+            return new Confirm
+            {
+                Title = "Precompile shaders?",
+                Text = L.T("Preparing shaders before the game starts can reduce stutter."),
+                ShaderTiming = L.T("The first run may take a few minutes."),
+                Ok = "PRECOMPILE",
+                Secondary = "PLAY NOW",
+                DefaultOk = true,
+                OnOk = _ => LaunchGame(host, true),
+                OnSecondary = () => LaunchGame(host, false),
+            };
+        }
+
+        void StartGame(string host)
         {
             if (IsDisposed || Disposing)
             {
@@ -1915,12 +1930,26 @@ namespace AO40Launcher
             }
             searching = false;
             if (UpdateBusy) return;
+            if (Game.OfferShaderPrecompile(gameExe, S))
+                Ask(ShaderPrecompileQuestion(host));
+            else
+                LaunchGame(host, null);
+        }
+
+        async void LaunchGame(string host, bool? precompile)
+        {
+            if (UpdateBusy || startingGame || IsDisposed || Disposing) return;
+            if (Game.IsRunning())
+            {
+                ShowToast(L.T("The game is already running"), true);
+                return;
+            }
             S["tab"] = settingsTab.ToString(CultureInfo.InvariantCulture);
             S.Save();
             startingGame = true;
             try
             {
-                await Game.Start(gameExe, S, host, Handle);
+                await Game.Start(gameExe, S, host, Handle, precompile);
             }
             catch (Exception ex)
             {

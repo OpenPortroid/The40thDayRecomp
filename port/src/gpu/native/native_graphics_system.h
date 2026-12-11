@@ -12,7 +12,7 @@
 
 namespace ao2::gpu
 {
-  std::unique_ptr<rex::system::IGraphicsSystem> CreateNativeGraphicsSystem();
+  std::unique_ptr<rex::system::IGraphicsSystem> CreateNativeGraphicsSystem(bool multiplayer = false);
 
   // The window to present to (HWND); set once the app window exists.
   void SetPresentWindow(void *native_window_handle);
