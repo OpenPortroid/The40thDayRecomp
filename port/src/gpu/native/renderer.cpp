@@ -8812,10 +8812,9 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     timer.Mark(6);
 
     Viewport vp = ComputeViewport(r, rt_width, rt_height, ps && ps->shader->writes_depth());
-    // The game's depth-of-field composite builds its quad in the 1280x720
-    // scene texture's coordinates. With the shorter or narrower viewport it
-    // gets scaled a second time, leaving part of the previous image exposed.
-    // Restore the quad's coordinate space and keep the local frame's scissor.
+    // The depth-of-field quad can be authored against either the local view
+    // or the 1280x720 scene buffer. Both forms use the same local viewport
+    // and UVs. Only expand axes whose positions are relative to the buffer.
     constexpr uint64_t kDofCompositeVs = 0x57FEAC21170137E1ull;
     constexpr uint64_t kDofCompositePs = 0x299705FF31C07111ull;
     if (ps && vs->shader->ucode_data_hash() == kDofCompositeVs &&
@@ -8823,14 +8822,47 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         vp.viewport.TopLeftX == 0.0f && vp.viewport.TopLeftY == 0.0f)
     {
       const auto width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
-      if ((width < 1280 || height < 720) && vp.viewport.Width == float(width) &&
+      if ((width < 1280 || height < 720) && d.indexed && d.index_count == 6 &&
+          vp.viewport.Width == float(width) &&
           vp.viewport.Height == float(height) && vp.scissor.left == 0 && vp.scissor.top == 0 &&
           vp.scissor.right == LONG(width) && vp.scissor.bottom == LONG(height))
       {
-        vp.ndc_offset[0] *= float(width) / 1280.0f;
-        vp.ndc_offset[1] *= float(height) / 720.0f;
-        vp.viewport.Width = 1280.0f;
-        vp.viewport.Height = 720.0f;
+        const auto &bindings = vs->shader->vertex_bindings();
+        if (bindings.size() == 1 && r.v[XE_GPU_REG_VGT_INDX_OFFSET] == 0)
+        {
+          const auto fetch = r.Get<xenos::xe_gpu_vertex_fetch_t>(
+              XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0 + bindings[0].fetch_constant * 2);
+          constexpr uint32_t kVertexSize = 32, kVertexCount = 4;
+          const uint32_t address = (fetch.address << 2) & 0x1FFFFFFF;
+          if (fetch.type == xenos::FetchConstantType::kVertex && fetch.size * 4 == kVertexSize * kVertexCount &&
+              IsGuestPhysicalReadable(address, kVertexSize * kVertexCount))
+          {
+            std::array<float, kVertexCount> x, y;
+            const uint8_t *vertices = Mem()->TranslatePhysical(address);
+            for (uint32_t i = 0; i < kVertexCount; ++i)
+            {
+              uint32_t raw[2];
+              std::memcpy(raw, vertices + i * kVertexSize, sizeof(raw));
+              x[i] = std::bit_cast<float>(SwapEndian(raw[0], fetch.endian));
+              y[i] = std::bit_cast<float>(SwapEndian(raw[1], fetch.endian));
+            }
+            const auto buffer_relative = [](const auto &positions, uint32_t local, float buffer)
+            {
+              const auto [low, high] = std::minmax_element(positions.begin(), positions.end());
+              return local < buffer && std::abs((*high - *low) * buffer * 0.5f - local) < 0.5f;
+            };
+            if (buffer_relative(x, width, 1280.0f))
+            {
+              vp.ndc_offset[0] *= float(width) / 1280.0f;
+              vp.viewport.Width = 1280.0f;
+            }
+            if (buffer_relative(y, height, 720.0f))
+            {
+              vp.ndc_offset[1] *= float(height) / 720.0f;
+              vp.viewport.Height = 720.0f;
+            }
+          }
+        }
       }
     }
     Trace("    viewport %.0f,%.0f %.0fx%.0f z %g..%g (guest z scale %g offset %g%s) scissor %d,%d-%d,%d\n",
