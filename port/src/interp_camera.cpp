@@ -89,7 +89,9 @@ namespace
   constexpr float kMaxTurn = 65536.0f / 6.0f; // rotator units (60 degrees)
   constexpr float kMaxFovChange = 40.0f;      // degrees
   constexpr float kMaxOrbitRadius = 1500.0f;  // world units
-  constexpr double kShoulderAimFov = 40.0;    // before the scope lens engages
+  // The 1x aim sits at 40 degrees and shot shake can move it to either
+  // side of that value. Leave room between it and the magnified lens.
+  constexpr double kMagnifiedScopeFov = 35.0;
 
   constexpr uint32_t kControllerPawn = 528;
   constexpr uint32_t kActorLocation = 240;
@@ -589,9 +591,11 @@ extern "C" REX_FUNC(sub_82902FC0)
   // With one world update per slow frame, interleaving old camera samples
   // and predicted mouse turns can kick the image back as the input lands.
   const bool native_view = ao2::decouple::DrawingPausedWorld() || ao2::decouple::SlowCameraCadence();
+  const bool cinematic = controller && (LoadU32(base, controller + kCinematicFlags) & kCinematicMode);
   // IsUsingScope stays true after releasing aim. The native FOV tells us
-  // when the magnified lens is actually drawn, as opposed to being selected.
-  const bool scoped = ctx.f1.f64 > 1.0 && ctx.f1.f64 < kShoulderAimFov && UsingWeaponScope(ctx, base, controller);
+  // when the magnified lens is actually drawn during gameplay.
+  const bool scoped = !cinematic && ctx.f1.f64 > 1.0 && ctx.f1.f64 < kMagnifiedScopeFov &&
+                      UsingWeaponScope(ctx, base, controller);
   const bool main_view = t_view_caller == kMainSceneView;
   const uint32_t width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
   const bool online_scope = main_view && scoped && ao2::coop::InNetworkGame(base);
@@ -600,8 +604,7 @@ extern "C" REX_FUNC(sub_82902FC0)
   const bool full_frame_scope = full_frame && online_scope;
   // The constrained camera path letterboxes using the console camera aspect.
   // Draw full-screen cinematics through the local viewport projection.
-  t_full_frame_cinematic = full_frame && controller &&
-                           (LoadU32(base, controller + kCinematicFlags) & kCinematicMode);
+  t_full_frame_cinematic = full_frame && cinematic;
   t_unconstrained_scope = full_frame_scope;
   if (full_frame_scope || t_full_frame_cinematic)
   {
@@ -670,7 +673,7 @@ extern "C" REX_FUNC(sub_82902FC0)
   uint32_t step = ao2::decouple::WorldStep();
   double alpha = ao2::decouple::Alpha();
   float predict_pitch = 0.0f, predict_yaw = 0.0f, orbit = -1.0f;
-  if (!scoped && ao2::mouse::PredictedTurn(base, controller, step, fraction, predict_pitch, predict_yaw))
+  if (!cinematic && !scoped && ao2::mouse::PredictedTurn(base, controller, step, fraction, predict_pitch, predict_yaw))
   {
     orbit = Predict(base, controller, location, rotation, interpolated ? fraction : -1.0f, predict_pitch,
                     predict_yaw, fov);

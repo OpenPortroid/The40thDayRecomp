@@ -746,8 +746,8 @@ extern "C" REX_FUNC(sub_82ABC4C8)
   ReadSkin(base, s);
   s.count = count;
   s.has_prev = continues && s.prev.size() == s.cur.size();
-  // A bone that jumped or flipped (a ragdoll taking over, a pose snapped):
-  // the whole pose is drawn as the step's.
+  // A root jump cuts the whole pose. An accessory bone that jumps or flips
+  // takes its current matrix while the other bones continue interpolating.
   if (s.has_prev)
   {
     float max_move = std::min(kMaxMove, kMaxStepMove * float(s.gap));
@@ -764,7 +764,6 @@ extern "C" REX_FUNC(sub_82ABC4C8)
       // in a fast animation); only a flip or a jump is not drawn between.
       if (int change = SmallChange(s.prev.data() + b, s.cur.data() + b, max_move, kMinBoneAxisCos))
       {
-        s.has_prev = false;
         g_stats.skin_jumps++;
         g_stats.skin_why[change]++;
         static int dumped = 0;
@@ -780,7 +779,12 @@ extern "C" REX_FUNC(sub_82ABC4C8)
                 m[12], m[13], m[14], m[15]);
           }
         }
-        break;
+        if (b == 0)
+        {
+          s.has_prev = false;
+          break;
+        }
+        std::copy_n(s.cur.data() + b, 16, s.prev.data() + b);
       }
     }
   }

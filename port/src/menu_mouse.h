@@ -61,6 +61,7 @@ namespace ao2::menumouse
   // Game thread: the GFxMovieViews of the movies playing (menus, HUD).
   std::vector<MovieView> MovieViews(const uint8_t *base);
   bool MovieNamed(const uint8_t *base, uint32_t movie, std::string_view name);
+  bool IsMenuMovie(const uint8_t *base, uint32_t movie);
 
   // The pad button a wheel notch taps on the screen up now instead of the
   // menus' (the shop's parts: left / right), 0 for the menus'. Game thread.

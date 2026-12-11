@@ -53,6 +53,8 @@ REXCVAR_DEFINE_BOOL(ao2_native_gpu_async_pipelines, true, "GPU",
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_occlusion_queries, true, "GPU",
                     "Native renderer: count occlusion query samples on the GPU (false = always report "
                     "ao2_native_gpu_occlusion_samples)");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_conservative_box_visibility, true, "GPU",
+                    "Keep scene objects eligible to draw when their visibility box counts zero samples");
 REXCVAR_DEFINE_INT32(ao2_native_gpu_submit_draws, 48, "GPU",
                      "Native renderer: submit the frame's commands early, after at least this many draws, when "
                      "the GPU is idle or occlusion queries were ended (0 = only at idle/swap)");

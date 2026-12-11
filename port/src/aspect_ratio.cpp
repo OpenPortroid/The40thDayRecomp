@@ -574,17 +574,26 @@ extern "C" REX_FUNC(sub_8320ED58)
     __imp__sub_8320ED58(ctx, base);
     return;
   }
+  const bool menu_stage = stage < width && (local_buffer || console_buffer) &&
+                          ((left == 0 && top == 0 && rw == w && rh == h) || full_screen) &&
+                          ao2::menumouse::IsMenuMovie(base, ctx.r31.u32);
   // Fit the ammo movie into the centered stage so it stays in view.
   const bool ammo = stage < width && (local_buffer || console_buffer) &&
                     rw >= w * 3 / 4 && rh >= h * 3 / 4 &&
                     ao2::menumouse::MovieNamed(base, ctx.r31.u32, kAmmoMovie);
-  if (ammo || (title_safe && (local_buffer || console_buffer)) || full_screen)
+  if (menu_stage || ammo || (title_safe && (local_buffer || console_buffer)) || full_screen)
   {
     const uint32_t copy = ctx.r1.u32 - 64;
     std::memcpy(base + copy, base + desc, 52);
     StoreU32(base, copy + 0, width);
     StoreU32(base, copy + 4, height);
-    if (ammo)
+    if (menu_stage)
+    {
+      StoreU32(base, copy + 8, (width - stage) / 2);
+      StoreU32(base, copy + 16, stage);
+      StoreU32(base, copy + 20, height);
+    }
+    else if (ammo)
     {
       StoreU32(base, copy + 8, (width - stage) / 2);
       StoreU32(base, copy + 12, 0);

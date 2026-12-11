@@ -90,8 +90,6 @@ namespace
   constexpr uint32_t kMoviePlayer = 68;      // GFxMovie.pMovie: FGFxMovie
   constexpr uint32_t kScreenName = 120;      // GFxMovie.ScreenName (FString)
   constexpr uint32_t kMovieType = 146;       // GFxMovie.AO3MovieType (byte)
-  constexpr uint32_t kPlayerWidth = 0x14;    // FGFxMovie: viewport size
-  constexpr uint32_t kPlayerHeight = 0x18;
   constexpr uint32_t kPlayerView = 0x34;     // FGFxMovie: GFxMovieView
   constexpr uint32_t kRootVtable = 0x8220F8A0; // GFxMovieRoot
   constexpr uint32_t kHandleEvent = 140;     // GFxMovieView vtable: HandleEvent(const GFxEvent &)
@@ -210,17 +208,10 @@ namespace
       Movie m;
       m.object = o;
       m.view = view;
-      m.width = float(LoadU32(base, player + kPlayerWidth));
-      m.height = float(LoadU32(base, player + kPlayerHeight));
-      // FGFxMovie keeps 1280 x 720 at every aspect ratio, but the screens'
-      // cursor is normalized to the actual frame (1152 x 720 at 16:10).
-      // Convert to frame pixels here; SendMouse accounts for the viewport's
-      // origin, which is inset on ultrawide displays.
-      if (m.width == 1280.0f && m.height == 720.0f)
-      {
-        m.width = float(ao2::aspect::GuestWidth());
-        m.height = float(ao2::aspect::GuestHeight());
-      }
+      // Cursor coordinates are normalized to the presented frame.
+      // SendMouse subtracts the GFx viewport's origin from those pixels.
+      m.width = float(ao2::aspect::GuestWidth());
+      m.height = float(ao2::aspect::GuestHeight());
       m.name = ScreenName(base, o);
       m.type = base[o + kMovieType];
       out.push_back(m);
@@ -232,11 +223,26 @@ namespace
   // F01_MainMenu, F03_Options...); 2 is the transitions between them, the
   // HUD is another.
   constexpr uint8_t kMovieTypeScreen = 1;
+  constexpr std::string_view kStandardPopup = "GFxResources.P01_StdPopup";
+  constexpr std::string_view kMoralityChoice = "AO3InGameScreens.G15_MoralityChoice";
 
   // A menu is up: a movie that takes the mouse.
   bool IsMenu(const Movie &m)
   {
-    return m.type == kMovieTypeScreen;
+    return m.type == kMovieTypeScreen || m.name == kStandardPopup || m.name == kMoralityChoice;
+  }
+
+  const Movie *TopMenu(const std::vector<Movie> &movies)
+  {
+    const Movie *top = nullptr;
+    for (const Movie &m : movies)
+    {
+      if (m.name == kStandardPopup)
+        return &m;
+      if (IsMenu(m))
+        top = &m;
+    }
+    return top;
   }
 
   void SendMouse(PPCContext &ctx, uint8_t *base, const Movie &m, uint32_t type, float x, float y)
@@ -409,15 +415,12 @@ namespace
       // Shape hits; where two items' shapes overlap the later one (lower on
       // the screen) wins.
       const std::string clip = Control(group, i) + ".mView.mClip";
-      if (HitTest(ctx, base, view, clip, x, y))
+      if (HitTest(ctx, base, view, clip, x, y) &&
+          IsTrue(Invoke(ctx, base, view, Control(group, i) + ".isEnabled", {})) &&
+          IsTrue(Invoke(ctx, base, view, Control(group, i) + ".isVisible", {})))
       {
         hit = i;
       }
-    }
-    if (hit >= 0 && (!IsTrue(Invoke(ctx, base, view, Control(group, hit) + ".isEnabled", {})) ||
-                     !IsTrue(Invoke(ctx, base, view, Control(group, hit) + ".isVisible", {}))))
-    {
-      return -1;
     }
     return hit;
   }
@@ -1260,13 +1263,34 @@ namespace
   }
 
   // Most screens.
-  Target DefaultTarget(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y)
+  Target DefaultTarget(PPCContext &ctx, uint8_t *base, const Movie &movie, int32_t x, int32_t y)
   {
+    const uint32_t view = movie.view;
+    std::string_view group = ".mHighlightGroup";
+    if (movie.name == "AO3Screens.F14_ChapterSelection")
+      group = ".mScrollHighlightGroup";
+    else if (movie.name == "AO3Screens.F16_MoralityMoments")
+      group = ".mTVHighlightGroup";
+    else if (movie.name == "AO3Screens.F18_OnlineCampaignLobby")
+      group = ".mSettingsHighlightGroup";
+    else if (movie.name == "AO3InGameScreens.G05_CivilianIDCards")
+      group = ".mCardsHighlightGroup";
+    else if (movie.name == "AO3InGameScreens.G06_Collectables")
+      group = ".mCollectablesHighlightGroup";
+    else if (movie.name == "AO3InGameScreens.G12_Objectives")
+      group = ".mObjectivesHighlightGroup";
+    else if (movie.name == "AO3InGameScreens.G14_ReportOnlinePlayer")
+      group = Number(ctx, base, view, kScreen + ".mCurrentMode") == 0 ? ".mMenuHighlightGroup"
+                                                                     : ".mComplaintHighlightGroup";
+
     Target t;
-    t.group = kScreen + ".mHighlightGroup";
+    t.group = kScreen + std::string(group);
     t.index = GroupItemAt(ctx, base, view, t.group, x, y);
     t.id = t.index;
-    t.click = kButtonA;
+    if (group == ".mSettingsHighlightGroup")
+      t.click = kButtonRight; // difficulty and gear are cycled with Right in the lobby
+    else if (group != ".mCardsHighlightGroup" && group != ".mObjectivesHighlightGroup")
+      t.click = kButtonA;
     return t;
   }
 
@@ -1277,9 +1301,25 @@ namespace
   {
     ExitHighlight(ctx, base, view, false);
     HighlightControl(ctx, base, view, t.group, t.index);
-    if (GetVariable(ctx, base, view, kScreen + ".mCurrentSelection").type == kTypeNumber)
+    if (t.group == kScreen + ".mTVHighlightGroup")
     {
-      SetNumber(ctx, base, view, kScreen + ".mCurrentSelection", t.index);
+      // The four reusable rows are indexed modulo four by the scroll list.
+      constexpr int kRows = 4, kColumns = 4;
+      const int row = int(Number(ctx, base, view, kScreen + ".mRowIndex"));
+      const int visible = int(Number(ctx, base, view, kScreen + ".mCurrentVisibleRow"));
+      const int first = std::max(0, row - visible);
+      const int offset = (t.index / kColumns + kRows - first % kRows) % kRows;
+      SetNumber(ctx, base, view, kScreen + ".mRowIndex", first + offset);
+      SetNumber(ctx, base, view, kScreen + ".mCurrentVisibleRow", offset);
+      SetNumber(ctx, base, view, kScreen + ".mColumnIndex", t.index % kColumns);
+      return;
+    }
+    const std::string selection = kScreen + (t.group == kScreen + ".mMenuHighlightGroup" ? ".mCurrentMenuSelection"
+                                          : t.group == kScreen + ".mComplaintHighlightGroup" ? ".mCurrentComplaintSelection"
+                                                                                              : ".mCurrentSelection");
+    if (GetVariable(ctx, base, view, selection).type == kTypeNumber)
+    {
+      SetNumber(ctx, base, view, selection, t.index);
     }
   }
 
@@ -1355,6 +1395,16 @@ namespace
   constexpr int kHelpbarId = 300;
   constexpr uint32_t kLeftTriggerButton = 1u << 16, kRightTriggerButton = 1u << 17; // Target.click beyond the buttons
 
+  bool HelpbarTextAt(PPCContext &ctx, uint8_t *base, uint32_t view, const std::string &field)
+  {
+    if (!IsTrue(GetVariable(ctx, base, view, field + "._visible")))
+      return false;
+    const double x = Number(ctx, base, view, field + "._xmouse", -1);
+    const double y = Number(ctx, base, view, field + "._ymouse", -1);
+    return x >= 0 && y >= 0 && x <= Number(ctx, base, view, field + "._width", -1) &&
+           y <= Number(ctx, base, view, field + "._height", -1);
+  }
+
   Target HelpbarTarget(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y,
                        const std::vector<uint32_t> &buttons)
   {
@@ -1365,21 +1415,52 @@ namespace
     {
       return t;
     }
-    std::vector<bool> shown(buttons.size());
+    std::vector<bool> fallback(buttons.size());
+    // Test every glyph before testing text boxes that may extend over it.
     for (size_t n = 0; n < buttons.size(); ++n)
     {
-      shown[n] = buttons[n] &&
-                 IsTrue(GetVariable(ctx, base, view, helpbar + ".helpbarbutton" + std::to_string(n) + "._visible"));
+      if (!buttons[n])
+        continue;
+      const std::string icon = helpbar + ".helpbarbutton" + std::to_string(n);
+      if (IsTrue(GetVariable(ctx, base, view, icon + "._visible")))
+      {
+        if (IsTrue(Invoke(ctx, base, view, icon + ".hitTest", {x, y, 0})))
+          return Target{kHelpbarId + int(n), buttons[n]};
+        fallback[n] = buttons[n] != kLeftTriggerButton && buttons[n] != kRightTriggerButton && buttons[n] != 0x0080;
+      }
     }
-    // The nearest icon at or to the left of the cursor (its label is to the
-    // right). The shop's LT / RT icons have no label, they flank the tabs:
-    // only the icon itself (a click on a tab next to LT was LT).
-    for (int32_t dx = 0; dx <= 300; dx += 15)
+    for (size_t n = 0; n < buttons.size(); ++n)
+    {
+      if (!buttons[n])
+        continue;
+      const std::string index = std::to_string(n);
+      const std::string numbered[] = {helpbar + ".helpbartext" + index, helpbar + ".helpbarbutton" + index + "text"};
+      for (const std::string &field : numbered)
+      {
+        if (HelpbarTextAt(ctx, base, view, field))
+          return Target{kHelpbarId + int(n), buttons[n]};
+        if (GetVariable(ctx, base, view, field + "._visible").type != kTypeUndefined)
+          fallback[n] = false;
+      }
+      if (buttons[n] == kButtonA || buttons[n] == kButtonB)
+      {
+        const char letter = buttons[n] == kButtonA ? 'A' : 'B';
+        const std::string named[] = {helpbar + "." + letter + "Text", helpbar + ".button" + letter + "_txt"};
+        for (const std::string &field : named)
+        {
+          if (HelpbarTextAt(ctx, base, view, field))
+            return Target{kHelpbarId + int(n), buttons[n]};
+          if (GetVariable(ctx, base, view, field + "._visible").type != kTypeUndefined)
+            fallback[n] = false;
+        }
+      }
+    }
+    // Unnamed labels in the original art follow their icon.
+    for (int32_t dx = 15; dx <= 300; dx += 15)
     {
       for (size_t n = 0; n < buttons.size(); ++n)
       {
-        bool bare = buttons[n] == kLeftTriggerButton || buttons[n] == kRightTriggerButton || buttons[n] == 0x0080;
-        if (shown[n] && (dx == 0 || !bare) &&
+        if (fallback[n] &&
             HitTest(ctx, base, view, helpbar + ".helpbarbutton" + std::to_string(n), x - dx, y))
         {
           t.id = kHelpbarId + int(n);
@@ -1415,9 +1496,41 @@ namespace
   constexpr uint32_t kLeftTrigger = kLeftTriggerButton, kRightTrigger = kRightTriggerButton;
   constexpr uint16_t kButtonBack = 0x0020, kButtonR3 = 0x0080;
   const std::vector<uint32_t> kHelpbarButtons = {kButtonA, kButtonB, kButtonX, kButtonY};
+  const std::vector<uint32_t> kMainHelpbar = {kButtonA, kButtonX};
+  const std::vector<uint32_t> kLobbyHelpbar = {kButtonB, kButtonA, kButtonY, kButtonX};
   const std::vector<uint32_t> kShopHelpbar = {0,         kButtonA,     kButtonB,      kButtonY, kButtonX,
                                               kLeftTrigger, kRightTrigger, kButtonR3, kButtonBack};
   const std::vector<uint32_t> kShopFreeCamHelpbar = {0, 0, kButtonB};
+
+  Target PopupTarget(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y)
+  {
+    // P01 puts each glyph and label in a separate mcButton clip instead
+    // of placing the buttons together in the screen's standard helpbar.
+    const int count = int(std::clamp(Number(ctx, base, view, kScreen + ".mNumButtons", 0), 0.0, 4.0));
+    for (int i = 0; i < count; ++i)
+    {
+      const std::string index = std::to_string(i);
+      const std::string button = kScreen + ".mScreen.helpbar.mcButton" + index;
+      if (IsTrue(GetVariable(ctx, base, view, button + "._visible")) &&
+          IsTrue(Invoke(ctx, base, view, button + ".hitTest", {x, y, 0})))
+      {
+        // P01 looks up its own button IDs (0=A, 1=B, 2=X, 3=Y) in
+        // mButtons after translating the game's keyboard/controller key code.
+        const Value button_id = GetVariable(ctx, base, view, kScreen + ".mButtons." + index);
+        for (size_t j = 0; button_id.type == kTypeNumber && j < kHelpbarButtons.size(); ++j)
+        {
+          if (button_id.n == double(j))
+          {
+            Target t;
+            t.id = kHelpbarId + i;
+            t.click = kHelpbarButtons[j];
+            return t;
+          }
+        }
+      }
+    }
+    return {};
+  }
 
   constexpr int kShopTabId = 400, kShopGunId = 500, kShopArrowUpId = 600, kShopArrowDownId = 601,
                 kShopCategoryId = 700, kShopPartId = 800, kShopArrowLeftId = 900, kShopArrowRightId = 901,
@@ -1769,6 +1882,10 @@ namespace
   // turns the gun.
   Target FindTarget(PPCContext &ctx, uint8_t *base, const Movie &m, int32_t x, int32_t y)
   {
+    if (m.name == kStandardPopup)
+    {
+      return PopupTarget(ctx, base, m.view, x, y);
+    }
     bool shop = IsShop(m);
     if (shop && !IsTrue(GetVariable(ctx, base, m.view, kScreen + ".mInFreeCamMode")))
     {
@@ -1795,13 +1912,24 @@ namespace
         return own;
       }
     }
-    Target t = HelpbarTarget(ctx, base, m.view, x, y,
-                             !shop ? kHelpbarButtons
-                             : IsTrue(GetVariable(ctx, base, m.view, kScreen + ".mInFreeCamMode")) ? kShopFreeCamHelpbar
-                                                                                                    : kShopHelpbar);
+    const auto &helpbar_buttons =
+        shop ? (IsTrue(GetVariable(ctx, base, m.view, kScreen + ".mInFreeCamMode")) ? kShopFreeCamHelpbar : kShopHelpbar)
+        : m.name == kMainMenu ? kMainHelpbar
+        : m.name == "AO3Screens.F18_OnlineCampaignLobby" ? kLobbyHelpbar : kHelpbarButtons;
+    Target t = HelpbarTarget(ctx, base, m.view, x, y, helpbar_buttons);
     if (t.id >= 0)
     {
       return t;
+    }
+    if (m.name == "AO3Screens.F06_VideoSettings" || m.name == "AO3InGameScreens.G10_VideoSettings")
+    {
+      const std::string meter = kScreen + ".mScreen.mMenuItem0_mc.optionsMeter_mc";
+      if (IsTrue(Invoke(ctx, base, m.view, meter + ".hitTest", {x, y, 0})))
+      {
+        const auto local_x = Number(ctx, base, m.view, meter + "._xmouse");
+        const auto width = Number(ctx, base, m.view, meter + "._width");
+        return Target{kHelpbarId + 4, local_x < width * 0.5 ? uint32_t(kButtonLeft) : uint32_t(kButtonRight)};
+      }
     }
     if (ExitActive(m) && HitTest(ctx, base, m.view, g_exit.clip + ".moveable", x, y))
     {
@@ -1826,7 +1954,7 @@ namespace
     {
       return CharacterTarget(ctx, base, m.view, x, y);
     }
-    return DefaultTarget(ctx, base, m.view, x, y);
+    return DefaultTarget(ctx, base, m, x, y);
   }
 
   // The cursor came onto the item, or clicks it: the pad buttons to press
@@ -2038,8 +2166,10 @@ namespace
   bool g_esc = false, g_esc_menu = false; // Esc as last seen, and whether a menu was up when it was pressed
   float g_last_u = -1.0f, g_last_v = -1.0f;
   std::string g_last_movies;
-  int g_back_polls = 0;
-  int g_click_polls = 0;       // polls the pad buttons of a click are still held for
+  constexpr uint32_t kClickHoldMs = 50;
+  uint32_t g_back_until = 0;
+  uint32_t g_click_until = 0;
+  uint32_t g_click_owner = 0;
   uint32_t g_click_buttons = 0; // and kLeftTrigger / kRightTrigger
   int g_hover = -1;           // the item under the cursor (Target.id)
   uint32_t g_hover_movie = 0; // in this GFxMovie
@@ -2086,6 +2216,12 @@ namespace ao2::menumouse
            std::string_view(reinterpret_cast<const char *>(base + data), name.size()) == name;
   }
 
+  bool IsMenuMovie(const uint8_t *base, uint32_t movie)
+  {
+    return base[movie + kMovieType] == kMovieTypeScreen || MovieNamed(base, movie, kStandardPopup) ||
+           MovieNamed(base, movie, kMoralityChoice);
+  }
+
   std::vector<MovieView> MovieViews(const uint8_t *base)
   {
     std::vector<MovieView> views;
@@ -2114,12 +2250,8 @@ namespace ao2::menumouse
     {
       return;
     }
-    const Movie *top = nullptr;
     std::vector<Movie> movies = Movies(base);
-    for (const Movie &m : movies)
-    {
-      top = IsMenu(m) ? &m : top;
-    }
+    const Movie *top = TopMenu(movies);
     bool campaign = top && top->name == kCampaignMenu;
     g_campaign_top.store(campaign, std::memory_order_relaxed);
     g_screen_up.store(top != nullptr, std::memory_order_relaxed);
@@ -2232,16 +2364,11 @@ namespace ao2::menumouse
 
     std::vector<Movie> movies = Movies(base);
     TrackPopup(movies);
-    bool menu = false, shop = false;
-    for (const Movie &m : movies)
-    {
-      menu = menu || IsMenu(m);
-      shop = shop || (IsMenu(m) && IsShop(m));
-    }
-    // While the game turns the player's camera they are playing, whatever
-    // movies are up (the HUD, prompts): the mouse aims. In split-screen the
-    // game goes on turning the cameras under the shop: the shop is a menu
-    // there all the same.
+    const Movie *top_menu = TopMenu(movies);
+    bool menu = top_menu != nullptr;
+    const bool shop = top_menu && IsShop(*top_menu);
+    // HUD movies leave the mouse in aim mode. A real screen takes the cursor
+    // even if the game continues to update the camera under it.
     if (!shop) pending_tab = -1;
     bool split_shop = shop && ao2::split::Playing();
     {
@@ -2261,7 +2388,7 @@ namespace ao2::menumouse
         REXLOG_INFO("split_join: the shop is player {}'s", owner + 1);
       }
     }
-    bool playing = ao2::mouse::PlayerInControl() && !split_shop;
+    bool playing = ao2::mouse::PlayerInControl() && !menu;
     if (ao2::split::Playing())
     {
       static bool logged_menu = false, logged_playing = false;
@@ -2325,11 +2452,6 @@ namespace ao2::menumouse
     SetMenuMode(menu);
     // The main menu's exit item (see "The exit item"): on top, made and fed
     // the pad's presses.
-    const Movie *top_menu = nullptr;
-    for (const Movie &m : movies)
-    {
-      top_menu = IsMenu(m) ? &m : top_menu;
-    }
     if (menu && top_menu && top_menu->name == kTitleScreen)
     {
       UpdateTitlePrompt(ctx, base, *top_menu);
@@ -2384,7 +2506,13 @@ namespace ao2::menumouse
           TakeWheel(test_wheel < 0);
         }
       }
-      bool moved = on && (std::fabs(cursor.u - g_last_u) + std::fabs(cursor.v - g_last_v) > 0.0005f);
+      static uint32_t last_width = 0, last_height = 0;
+      const uint32_t width = ao2::aspect::GuestWidth(), height = ao2::aspect::GuestHeight();
+      const bool changed_frame = width != last_width || height != last_height;
+      last_width = width;
+      last_height = height;
+      bool moved = on && (changed_frame || (top_menu && top_menu->object != g_seen_movie) ||
+                          std::fabs(cursor.u - g_last_u) + std::fabs(cursor.v - g_last_v) > 0.0005f);
       float drag_u = on && g_last_u >= 0.0f ? cursor.u - g_last_u : 0.0f;
       float drag_v = on && g_last_u >= 0.0f ? cursor.v - g_last_v : 0.0f;
       if (on)
@@ -2392,25 +2520,25 @@ namespace ao2::menumouse
         g_last_u = cursor.u;
         g_last_v = cursor.v;
       }
-      const Movie *screen = nullptr;
-      for (const Movie &m : movies)
+      else
       {
-        if (!IsMenu(m) || g_last_u < 0.0f)
-        {
-          continue;
-        }
-        screen = &m;
-        float x = g_last_u * m.width, y = g_last_v * m.height;
+        g_move_pending = g_click_deferred = false;
+        g_last_u = g_last_v = -1.0f;
+      }
+      const Movie *screen = on ? top_menu : nullptr;
+      if (screen)
+      {
+        float x = g_last_u * screen->width, y = g_last_v * screen->height;
         if (moved)
         {
-          SendMouse(ctx, base, m, kEventMouseMove, x, y);
+          SendMouse(ctx, base, *screen, kEventMouseMove, x, y);
         }
         // The left button is not sent: the movies have no mouse handlers
         // (clicks are made here), and Scaleform itself took a held button
         // over a text field as a text selection.
         if (left != g_left)
         {
-          Logf("%s at %.0f %.0f in %s\n", left ? "down" : "up", x, y, m.name.c_str());
+          Logf("%s at %.0f %.0f in %s\n", left ? "down" : "up", x, y, screen->name.c_str());
         }
       }
       if (moved)
@@ -2420,8 +2548,7 @@ namespace ao2::menumouse
       bool settling = int32_t(g_settle_until - GetTickCount()) > 0;
       // A move is seen by the movie (its _xmouse / _ymouse) only once it
       // advances - the pad is polled more often than that. Until then a click
-      // waits (at most kClickWaitMs): taken at once it went to the item the
-      // cursor had left.
+      // waits for the new position so it cannot activate the item just left.
       if (moved)
       {
         g_move_pending = true;
@@ -2445,7 +2572,7 @@ namespace ao2::menumouse
           g_seen_y = my.n;
         }
         else if (g_move_pending && mx.type == kTypeNumber && my.type == kTypeNumber &&
-            (mx.n != g_seen_x || my.n != g_seen_y || GetTickCount() - g_move_time >= kClickWaitMs))
+                 (mx.n != g_seen_x || my.n != g_seen_y))
         {
           g_move_pending = false;
         }
@@ -2456,7 +2583,7 @@ namespace ao2::menumouse
         }
         else if (fresh_click)
         {
-          g_click_deferred = true; // the next poll's look
+          g_click_deferred = GetTickCount() - g_move_time < kClickWaitMs;
           fresh_click = false;
         }
         int32_t x = mx.type == kTypeNumber ? int32_t(mx.n) : int32_t(g_last_u * screen->width);
@@ -2529,7 +2656,8 @@ namespace ao2::menumouse
         if (press)
         {
           g_click_buttons = press;
-          g_click_polls = 2;
+          g_click_owner = screen->object;
+          g_click_until = GetTickCount() + kClickHoldMs;
         }
       }
       if (!screen)
@@ -2603,7 +2731,7 @@ namespace ao2::menumouse
       }
       if (right && !g_right)
       {
-        g_back_polls = 2;
+        g_back_until = GetTickCount() + kClickHoldMs;
       }
       // The mouse buttons are bound to the triggers (fire, aim): not here.
       if (left || right)
@@ -2614,8 +2742,8 @@ namespace ao2::menumouse
     else
     {
       g_last_u = g_last_v = -1.0f;
-      g_back_polls = 0;
-      g_click_polls = 0;
+      g_back_until = g_click_until = 0;
+      g_click_owner = 0;
       g_hover = -1;
       g_hover_movie = 0;
       g_shop_parts_wheel = false;
@@ -2632,16 +2760,15 @@ namespace ao2::menumouse
     changed = changed || dragging || g_zooming;
     g_left = left;
     g_right = right;
-    if (g_back_polls > 0)
+    const uint32_t now = GetTickCount();
+    if (g_back_until && int32_t(g_back_until - now) > 0)
     {
-      --g_back_polls;
       buttons |= kButtonB;
       changed = true;
     }
     uint32_t click = 0;
-    if (g_click_polls > 0)
+    if (top_menu && top_menu->object == g_click_owner && g_click_until && int32_t(g_click_until - now) > 0)
     {
-      --g_click_polls;
       click = g_click_buttons;
       buttons |= uint16_t(click);
       changed = true;

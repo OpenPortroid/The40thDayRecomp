@@ -244,8 +244,8 @@ const std::string* const kControllerBinds[] = {
 // Resolves binds against one snapshot of the keyboard.
 class BindMatcher {
  public:
-  explicit BindMatcher(const bool (&key_down)[256])
-      : key_down_(key_down), live_mods_(LiveModifiers(key_down)) {
+  explicit BindMatcher(const bool (&key_down)[256], bool mouse_look)
+      : key_down_(key_down), live_mods_(LiveModifiers(key_down)), mouse_look_(mouse_look) {
     // Keys taken by a held modifier combination silence their bare binds.
     for (const std::string* bind : kControllerBinds) {
       ForEachToken(*bind, [this](BindToken t) {
@@ -267,10 +267,19 @@ class BindMatcher {
   }
 
  private:
-  bool Held(BindToken t) const { return key_down_[t.key] && (t.mods & live_mods_) == t.mods; }
+  bool Held(BindToken t) const {
+    // The menu owns LMB/RMB while the cursor is free. Read this mode with
+    // the same input snapshot that produces the pad state.
+    if (!mouse_look_ && (t.key == static_cast<uint16_t>(VirtualKey::kLButton) ||
+                         t.key == static_cast<uint16_t>(VirtualKey::kRButton))) {
+      return false;
+    }
+    return key_down_[t.key] && (t.mods & live_mods_) == t.mods;
+  }
 
   const bool (&key_down_)[256];
   uint8_t live_mods_;
+  bool mouse_look_;
   bool claimed_[256] = {};
 };
 
@@ -327,7 +336,8 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
   }
 
   std::lock_guard lock(state_mutex_);
-  const BindMatcher binds(key_down_);
+  const bool mouse_look = IsMouseLookActive();
+  const BindMatcher binds(key_down_, mouse_look);
 
   uint16_t buttons = 0;
   if (binds.Pressed(REXCVAR_GET(keybind_a)))
@@ -386,7 +396,7 @@ X_RESULT MnkInputDriver::GetDeviceState(DeviceId id, X_INPUT_STATE* out_state) {
   if (binds.Pressed(REXCVAR_GET(keybind_rstick_down)))
     ry -= INT16_MAX;
 
-  if (REXCVAR_GET(mnk_mouse) && REXCVAR_GET(mnk_mouse_to_stick) && IsMouseLookActive()) {
+  if (REXCVAR_GET(mnk_mouse) && REXCVAR_GET(mnk_mouse_to_stick) && mouse_look) {
     double sensitivity = REXCVAR_GET(mnk_sensitivity);
     constexpr double kBaseScale = 200.0;
     rx += static_cast<int32_t>(double(mouse_dx_) * sensitivity * kBaseScale);

@@ -68,6 +68,7 @@ REXCVAR_DECLARE(int32_t, ao2_native_gpu_capture_frame);
 REXCVAR_DECLARE(int32_t, ao2_scope_trace_frames);
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_trace_ring);
 REXCVAR_DECLARE(bool, ao2_native_gpu_occlusion_depth_snap);
+REXCVAR_DECLARE(bool, ao2_native_gpu_conservative_box_visibility);
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_writeback_texels);
 REXCVAR_DECLARE(bool, ao2_native_gpu_debug_layer);
 REXCVAR_DECLARE(bool, ao2_native_gpu_async_pipelines);
@@ -250,6 +251,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       // with the stencil byte zero), 1: the stencil byte (depth only).
       std::bitset<2048> uniform_tiles[2];
       uint32_t uniform_value[2] = {};
+      D3D12_RECT exact_depth_clear = {};
+      uint32_t exact_depth24 = 0;
       // Depth: some draw had the stencil test enabled (otherwise its stencil
       // is never transferred in).
       bool stencil_used = false;
@@ -387,6 +390,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       uint64_t first_fence = 0;          // g.fence_value at the first segment
       uint64_t flushes_first = 0, flushes_end = 0;
       const void *depth_first = nullptr;
+      bool box_visibility = true;       // all counted draws are scene visibility boxes
       // The first draw's vertices (fetch constant of the first binding) and
       // indices as the GPU read them (hash of up to 4 KB each): the game may
       // write them after the kick, counting on the real GPU's lag.
@@ -3253,6 +3257,14 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           samples = (samples * 16 + host_per_guest16 - 1) / host_per_guest16;
           NoteOcclusionResult(q, samples, results, completed);
         }
+        // An occlusion box only decides whether to submit its scene object.
+        // On this path a false zero can discard a light or its shadow for
+        // the whole frame. Keep the object eligible and let its real draws
+        // test depth. Histogram and other sample counts still use the GPU result.
+        if (!samples && q.box_visibility && REXCVAR_GET(ao2_native_gpu_conservative_box_visibility))
+        {
+          samples = 1;
+        }
         WriteOcclusionResult(q.address, uint32_t(std::min<uint64_t>(samples, 0xFFFFFFFFu)), q.expect);
         if (trace)
         {
@@ -5545,6 +5557,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     constexpr uint64_t kMissionFailureShader = 0x84D12D45047CB921ull;
     constexpr uint64_t kSceneBloomBrightPassShader = 0x1D7DD77AD7376D02ull;
     constexpr uint64_t kSceneToneMapShader = 0xB7489F2F7490DD64ull;
+    constexpr uint64_t kSceneToneMapWithoutLutShader = 0x70A83DB156739367ull;
+    constexpr uint64_t kCinematicBlurCompositeShader = 0x6669C7E4F8323F5Dull;
 
     // `lowres`: the draw renders into a small target (see SmallTarget).
     void PrepareTextures(const CompiledShader *s, const RegisterFile &r, TextureTable &table,
@@ -5554,6 +5568,13 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       {
         return;
       }
+      // The cinematic blur composite generates full-width UVs from the
+      // local viewport, but its three inputs are still pitched for 1280.
+      // On a narrow full-width view only the left part contains this frame.
+      const uint32_t width = ao2::aspect::GuestWidth();
+      const bool narrow_cinematic = s->shader->ucode_data_hash() == kCinematicBlurCompositeShader && width < 1280 &&
+                                    r.F(XE_GPU_REG_PA_CL_VPORT_XSCALE) == float(width) * 0.5f &&
+                                    r.F(XE_GPU_REG_PA_CL_VPORT_XOFFSET) == float(width) * 0.5f;
       uint32_t &seen = table.used;
       for (const auto &b : s->shader->texture_bindings())
       {
@@ -5603,6 +5624,10 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
             uint32_t texel4 = guest_res ? 4u : resolved->scale4;
             uint32_t sample_width = fetch.size_2d.width + 1;
             uint32_t sample_height = fetch.size_2d.height + 1;
+            if (narrow_cinematic && (sample_width == 1280 || sample_width == 640))
+            {
+              sample_width = sample_width * width / 1280;
+            }
             if (b.fetch_constant == 0 && s->shader->ucode_data_hash() == kMissionFailureShader &&
                 ao2::coop::NetworkStatsActive())
             {
@@ -6209,7 +6234,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       uint32_t bloom_component = 0;
       float bloom_scale = 1.0f;
       const bool bloom_bright_pass = pixel && shader_hash == kSceneBloomBrightPassShader;
-      const bool tone_map = pixel && shader_hash == kSceneToneMapShader;
+      const bool tone_map =
+          pixel && (shader_hash == kSceneToneMapShader || shader_hash == kSceneToneMapWithoutLutShader);
       if (bloom_bright_pass)
       {
         // The bright pass subtracts c8.z from tone-mapped luminance.
@@ -6593,6 +6619,7 @@ cbuffer c : register(b0) {
   uint owner_id; uint swap_halves; uint stencil_bit;
   uint scales; // host pixels per guest pixel in quarters: destination | source << 8
   uint tile_w; // samples per tile row: 80, or 40 for 64bpp surfaces (copied as is)
+  uint exact_depth24; uint clear_left; uint clear_top; uint clear_right; uint clear_bottom;
 };
 ByteAddressBuffer owners : register(t0, space1);
 #if SRC_DEPTH
@@ -6717,6 +6744,11 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
 #if SRC_DEPTH
   float d = LOAD_DEPTH(sp, si);
   uint d24 = src_format == 1u ? Encode20e4(d) : uint(round(saturate(d) * 16777215.0));
+  // Fast clears can alias color memory. Keep the guest's exact bits at
+  // partial tiles too, where the normal uniform-tile shortcut cannot help.
+  if (sp.x >= clear_left && sp.x < clear_right && sp.y >= clear_top && sp.y < clear_bottom) {
+    d24 = exact_depth24;
+  }
   uint raw = (d24 << 8) | (LOAD_STENCIL(sp, si) & 0xFFu);
 #else
   float4 color = LOAD_COLOR(sp, si);
@@ -6749,7 +6781,7 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
       p[0].DescriptorTable.pDescriptorRanges = &range;
       p[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
       p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-      p[1].Constants.Num32BitValues = 13;
+      p[1].Constants.Num32BitValues = 18;
       p[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
       p[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
       p[2].Descriptor.RegisterSpace = 1;
@@ -6893,10 +6925,12 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
         g.device->CopyDescriptorsSimple(1, cpu1, g.null_srv_2d, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
       }
       EdramLayout dl = GetEdramLayout(dst), sl = GetEdramLayout(src);
-      uint32_t constants[13] = {dl.base,      dl.pitch_tiles, dst.samples,                 dst.edram_format,
+      const D3D12_RECT clear = ScaleRect(src.exact_depth_clear, src.scale4);
+      uint32_t constants[] = {dl.base,      dl.pitch_tiles, dst.samples,                 dst.edram_format,
                                 sl.base,      sl.pitch_tiles, src.samples,                 src.edram_format,
                                 src.edram_id, uint32_t(src.depth != dst.depth), 0, dst.scale4 | (src.scale4 << 8),
-                                dl.tile_w};
+                                dl.tile_w, src.exact_depth24, uint32_t(clear.left), uint32_t(clear.top),
+                                uint32_t(clear.right), uint32_t(clear.bottom)};
       Transition(src.resource.Get(), src.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
       Transition(dst.resource.Get(), dst.state,
                  dst.depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -6919,7 +6953,7 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
       list->SetGraphicsRootSignature(g.transfer_root.Get());
       list->SetPipelineState(pso);
       list->SetGraphicsRootDescriptorTable(0, gpu);
-      list->SetGraphicsRoot32BitConstants(1, 13, constants, 0);
+      list->SetGraphicsRoot32BitConstants(1, UINT(std::size(constants)), constants, 0);
       list->SetGraphicsRootShaderResourceView(2, owners);
       list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       GpuMark(kGpuTransfer);
@@ -6952,7 +6986,7 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
           }
           constants[10] = 1u << bit;
           list->SetPipelineState(stencil_pso);
-          list->SetGraphicsRoot32BitConstants(1, 13, constants, 0);
+          list->SetGraphicsRoot32BitConstants(1, UINT(std::size(constants)), constants, 0);
           list->DrawInstanced(3, 1, 0, 0);
         }
       }
@@ -7135,6 +7169,7 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
       {
         return;
       }
+      rt.exact_depth_clear = {};
       // Fast path: nothing changed hands since this render target claimed a
       // rectangle containing this one.
       if (rt.claim_generation == g.edram_generation && rect.left >= rt.claimed.left &&
@@ -8862,8 +8897,14 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         ForgetUniform(*ds, 0, covered);
         if (depth_overwrite && clear_values.depth_ok)
         {
+          const uint32_t depth24 = EncodeDepth24(clear_values.Depth(vp), ds->edram_format);
+          if (!ps && depth_offset == 0.0f)
+          {
+            ds->exact_depth_clear = covered;
+            ds->exact_depth24 = depth24;
+          }
           TilesInside(*ds, covered, covered_tiles);
-          SetUniform(*ds, 0, covered_tiles, EncodeDepth24(clear_values.Depth(vp), ds->edram_format) << 8);
+          SetUniform(*ds, 0, covered_tiles, depth24 << 8);
         }
       }
       if (depth_control.stencil_enable && sref.stencilwritemask)
@@ -9004,6 +9045,12 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     // Only the draw itself is counted, not the EDRAM transfers recorded for it.
     uint32_t occlusion_index =
         g.occlusion_active ? BeginOcclusionSegment(ds ? ds->resource.Get() : nullptr) : UINT32_MAX;
+    if (occlusion_index != UINT32_MAX)
+    {
+      constexpr uint64_t kVisibilityBoxVertexShader = 0x4C399BB420A0E4DBull;
+      g.occlusion.box_visibility &= ds && depth_control.z_enable && !depth_control.z_write_enable && !color_mask &&
+                                   !ps && vs->shader->ucode_data_hash() == kVisibilityBoxVertexShader;
+    }
     if (!indices.empty())
     {
       D3D12_INDEX_BUFFER_VIEW ibv = {ib, UINT(indices.size() * 4), DXGI_FORMAT_R32_UINT};

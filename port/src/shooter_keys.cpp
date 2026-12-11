@@ -496,7 +496,8 @@ namespace ao2::shooterkeys
       g_scroll = 0;
       return;
     }
-    bool in_game = ao2::mouse::PlayerInControl();
+    // In split-screen the other camera can keep turning under the shop.
+    bool in_game = ao2::mouse::PlayerInControl() && !ao2::menumouse::MenuUp();
     Move(state, in_game);
     Aim(state, in_game);
     ApplyMenuKeys(state);
