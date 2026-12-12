@@ -141,16 +141,26 @@ namespace
     uint8_t type;
   };
 
+  bool Readable(const uint8_t *base, uint32_t addr, uint32_t size)
+  {
+    const uint8_t *start = base + addr;
+    MEMORY_BASIC_INFORMATION info;
+    return VirtualQuery(start, &info, sizeof(info)) && info.State == MEM_COMMIT &&
+           !(info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+           start + size <= static_cast<const uint8_t *>(info.BaseAddress) + info.RegionSize;
+  }
+
   std::string ScreenName(const uint8_t *base, uint32_t movie)
   {
     uint32_t data = LoadU32(base, movie + kScreenName);
     uint32_t count = LoadU32(base, movie + kScreenName + 4);
-    std::string s;
-    for (uint32_t i = 0; data && i + 1 < count && i < 128; ++i)
+    if (!data || count <= 1)
     {
-      s += char(base[data + i]);
+      return {};
     }
-    return s;
+    uint32_t length = std::min(count - 1, 128u);
+    return Readable(base, data, length)
+               ? std::string(reinterpret_cast<const char *>(base + data), length) : std::string{};
   }
 
   // The GFxMovie objects, found again every half second (screens come and go).
@@ -188,20 +198,21 @@ namespace
     std::vector<Movie> out;
     for (uint32_t o : MovieObjects(base))
     {
-      if (!ao2::ue3::IsLive(base, o))
+      if (!ao2::ue3::IsLive(base, o) || !Readable(base, o, kMovieType + 1))
       {
         continue;
       }
       // A movie being torn down (leaving the weapon customization) can be
-      // live with a stale player pointer (5 was seen): reading through it
-      // crashed.
+      // still be live when its player and view have already been released.
       uint32_t player = LoadU32(base, o + kMoviePlayer);
-      if (player < 0x10000 || player >= 0x90000000 || (player & 3))
+      if (player < 0x10000 || player >= 0x90000000 || (player & 3) ||
+          !Readable(base, player + kPlayerView, 4))
       {
         continue;
       }
       uint32_t view = LoadU32(base, player + kPlayerView);
-      if (!view || (view & 3) || LoadU32(base, view) != kRootVtable)
+      if (!view || (view & 3) || !Readable(base, view, kMouseCount + 4) ||
+          LoadU32(base, view) != kRootVtable)
       {
         continue;
       }
