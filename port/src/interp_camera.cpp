@@ -66,7 +66,7 @@ REXCVAR_DEFINE_BOOL(ao2_predict_camera_orbit, true, "Input",
 REXCVAR_DEFINE_INT32(ao2_interp_debug, 0, "Debug",
                      "Log this many interpolated views (step, alpha, yaw in and out) to interp.log");
 REXCVAR_DEFINE_INT32(ao2_scope_trace_frames, 2400, "Debug",
-                     "Log up to this many online scope frames to scope_view.log and scope_present.log (0 = off)");
+                     "Log up to this many scope frames to scope_view.log and scope_present.log (0 = off)");
 
 REXCVAR_DEFINE_DOUBLE(ao2_fov, 70.0, "Gameplay",
                       "Field of view of the on-foot camera in degrees (horizontal; 70 = the game's). Aiming and "
@@ -515,6 +515,13 @@ namespace
 
 namespace ao2::camera
 {
+  // MP CalcSceneView has already selected the camera FOV. Never read an
+  // SP controller or SP cinematic flags from the other guest image.
+  double VersusFov(double fov)
+  {
+    return WidenFov(nullptr, 0, fov);
+  }
+
   float SceneFov()
   {
     return g_scene_fov.load(std::memory_order_relaxed);
@@ -627,7 +634,7 @@ extern "C" REX_FUNC(sub_82902FC0)
   if (main_view)
   {
     static int samples = 0;
-    if (!native_view && online_scope && samples < REXCVAR_GET(ao2_scope_trace_frames))
+    if (scoped && samples < REXCVAR_GET(ao2_scope_trace_frames))
     {
       static FILE *log = ao2::OpenLogFile("scope_view.log");
       scope_log = log;
@@ -654,6 +661,12 @@ extern "C" REX_FUNC(sub_82902FC0)
     else
     {
       ctx.f1.f64 = WidenFov(base, controller, ctx.f1.f64);
+    }
+    if (scope_log)
+    {
+      const auto sample = ReadScopeSample(base, location, rotation);
+      TraceScope(base, ao2::decouple::WorldStep(), -1.0, 0.0f, ctx.f1.f64, sample, sample,
+                 LoadU32(base, stack + kViewWidth), LoadU32(base, stack + kViewHeight), scope_log);
     }
     if (trace_view)
     {

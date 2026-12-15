@@ -10,7 +10,7 @@ game_root = "../assets"
 [entrypoint]
 file_path = "../assets/AO3MPGame-XeReleaseLTCG.xex"
 out_directory_path = "generated/default"
-includes = ["mp_functions.toml"]
+includes = ["mp_functions.toml", "mp_hooks.toml"]
 # Same register options as the campaign executable (same engine and XDK).
 skip_msr = true
 ctr_as_local = true

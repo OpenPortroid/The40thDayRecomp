@@ -48,6 +48,25 @@ if(EXISTS "${AO2_PGO_PROFILE}" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT
     message(STATUS "PGO profile: ${AO2_PGO_PROFILE}")
 endif()
 
+set(AO40_RENDERER_SOURCES
+    src/game_language_code.cpp
+    src/gpu/native/native_graphics_system.cpp
+    src/gpu/native/pm4.cpp
+    src/gpu/native/hlsl_translator.cpp
+    src/gpu/native/shader_cache.cpp
+    src/gpu/native/shader_prewarm_window.cpp
+    src/gpu/native/renderer.cpp
+    src/gpu/native/overlay.cpp
+    src/gpu/native/texture_loader.cpp
+    src/gpu/xenos/register_file.cpp
+    src/gpu/xenos/registers.cpp
+    src/gpu/xenos/shader.cpp
+    src/gpu/xenos/translator.cpp
+    src/gpu/xenos/translator_disasm.cpp
+    src/gpu/xenos/ucode.cpp
+)
+list(TRANSFORM AO40_RENDERER_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+
 set(AO40RECOMP_SOURCES
     src/main.cpp
     src/aspect_ratio.cpp
@@ -86,13 +105,13 @@ set(AO40RECOMP_SOURCES
     src/menu_mouse.cpp
     src/menu_settings.cpp
     src/mp_launch.cpp
+    src/relaunch_wait.cpp
     src/split_join.cpp
     src/port_dialog.cpp
     src/perf_overlay.cpp
     src/perf_host.cpp
     src/subtitles.cpp
     src/game_language.cpp
-    src/game_language_code.cpp
     src/cyrillic_fonts.cpp
     src/ue3_fonts.cpp
     src/text_probe.cpp
@@ -118,20 +137,7 @@ set(AO40RECOMP_SOURCES
     src/ue3_reflect.cpp
     src/movie_codec_guard.cpp
     src/pgo.cpp
-    src/gpu/native/native_graphics_system.cpp
-    src/gpu/native/pm4.cpp
-    src/gpu/native/hlsl_translator.cpp
-    src/gpu/native/shader_cache.cpp
-    src/gpu/native/shader_prewarm_window.cpp
-    src/gpu/native/renderer.cpp
-    src/gpu/native/overlay.cpp
-    src/gpu/native/texture_loader.cpp
-    src/gpu/xenos/register_file.cpp
-    src/gpu/xenos/registers.cpp
-    src/gpu/xenos/shader.cpp
-    src/gpu/xenos/translator.cpp
-    src/gpu/xenos/translator_disasm.cpp
-    src/gpu/xenos/ucode.cpp
+    ${AO40_RENDERER_SOURCES}
 )
 
 if(WIN32)
@@ -258,9 +264,24 @@ if(WIN32)
     target_link_libraries(cyrillic_fonts_test PRIVATE rex::runtime gdi32)
 endif()
 
-# Versus: the multiplayer executable recompiled as ao40mp.exe (port/mp), once
-# its code is generated (build.cmd codegen-mp).
-set(AO40_BUILD_MP ON CACHE BOOL "Build ao40mp.exe (Versus) when port/mp/generated is there")
+# Link both guest images into ao40recomp when MP codegen is available.
+set(AO40_BUILD_MP ON CACHE BOOL "Include Versus in ao40recomp when generated")
+set(AO40_HAS_MP 0)
 if(AO40_BUILD_MP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/mp/generated/default/sources.cmake")
     add_subdirectory(mp)
+    set(AO40_HAS_MP 1)
+endif()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mp_config.h"
+    CONTENT "#pragma once\n#define AO40_HAS_MP ${AO40_HAS_MP}\n")
+
+# Give lld one COMDAT per guest function so it can fold identical machine
+# code across translation units and the two titles. Keep separate PPC maps
+# and explicitly enable folding even when /DEBUG is used for the PDB.
+if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    foreach(guest IN ITEMS ao40recomp_recomp ao40mp_recomp)
+        if(TARGET ${guest})
+            target_compile_options(${guest} PRIVATE "$<$<CONFIG:Release>:-ffunction-sections>")
+        endif()
+    endforeach()
+    target_link_options(ao40recomp PRIVATE "$<$<CONFIG:Release>:LINKER:/OPT:REF,/OPT:ICF>")
 endif()

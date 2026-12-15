@@ -88,6 +88,8 @@ class MnkInputDriver final : public InputDriver,
   bool mouse_captured_ = false;
   // Whether the window has the pointer locked and is reporting relative motion.
   bool relative_mouse_mode_ = false;
+  bool use_warp_mouse_ = false;
+  uint64_t missed_button_since_ = 0;
   // Cursor visibility to restore on capture release - the window owner may run
   // an auto-hide policy that capture must not permanently override.
   rex::ui::Window::CursorVisibility precapture_cursor_visibility_ =

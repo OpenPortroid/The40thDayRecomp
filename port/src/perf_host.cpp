@@ -25,6 +25,7 @@
 // In the first game's port this lives in debug_menu.cpp, next to the debug
 // menu; here the menu (debug_menu.cpp) is one of the port windows.
 #include "perf_host.h"
+#include "mp_mode.h"
 
 #include <algorithm>
 #include <array>
@@ -305,6 +306,11 @@ namespace
       {
         ao2::perf::Draw();
       }
+      if (ao2::mp::IsVersus())
+      {
+        mp_ui::DrawMenu();
+        return;
+      }
       DrawNetworkStats();
       ao2::subs::Draw();
       const auto skip_progress = ao2::skip::PromptProgress();
@@ -369,10 +375,16 @@ namespace
   };
 
   // UI thread: the overlay's dialog exists while the overlay or a notice is on.
+  bool ExtraLayerActive()
+  {
+    if (ao2::mp::IsVersus()) return mp_ui::MenuVisible();
+    return ao2::subs::Active() || ao2::coop::NetworkStatsActive() || ao2::skip::PromptProgress().enter >= 0.0f;
+  }
+
   void SyncPerfDialog()
   {
     bool on = ao2::perf::GetMode() != ao2::perf::kOff || g_notice_on.load(std::memory_order_relaxed) ||
-              ao2::subs::Active() || ao2::coop::NetworkStatsActive() || ao2::skip::PromptProgress().enter >= 0.0f;
+              ExtraLayerActive();
     if (on && !g_dialog)
     {
       g_dialog = std::make_unique<PerfDialog>(g_drawer.get());
@@ -411,7 +423,7 @@ namespace
     read(&start, &chord);
     ao2::menu::ReadPadsHere(false);
     if (was_focused && (chord & ~previous_chord))
-      ao2::debug::Toggle();
+      ao2::mp::IsVersus() ? mp_ui::Toggle() : ao2::debug::Toggle();
     previous_chord = chord;
     was_focused = true;
   }
@@ -419,8 +431,7 @@ namespace
   bool FrameWanted()
   {
     return g_frames_wanted.load(std::memory_order_relaxed) || ao2::perf::GetMode() != ao2::perf::kOff ||
-           g_notice_on.load(std::memory_order_relaxed) || ao2::subs::Active() || ao2::coop::NetworkStatsActive() ||
-           ao2::skip::PromptProgress().enter >= 0.0f;
+           g_notice_on.load(std::memory_order_relaxed) || ExtraLayerActive();
   }
 
   // UI thread: poll the pads and draw the layers that are active.
@@ -487,7 +498,7 @@ namespace
         e.set_handled(true);
         if (!e.prev_state())
         {
-          ao2::debug::Toggle();
+          ao2::mp::IsVersus() ? mp_ui::Toggle() : ao2::debug::Toggle();
         }
       }
       else if (IsKey(e, REXCVAR_GET(ao2_fps_overlay_key)))
@@ -498,7 +509,7 @@ namespace
           ao2::perf::CycleMode();
         }
       }
-      else if (IsKey(e, REXCVAR_GET(ao2_players_key)))
+      else if (!ao2::mp::IsVersus() && IsKey(e, REXCVAR_GET(ao2_players_key)))
       {
         e.set_handled(true);
         if (!e.prev_state())
@@ -506,7 +517,7 @@ namespace
           ao2::invite::TogglePlayers();
         }
       }
-      else if (IsKey(e, REXCVAR_GET(ao2_invite_accept_key)) && ao2::invite::HasPendingInvite())
+      else if (!ao2::mp::IsVersus() && IsKey(e, REXCVAR_GET(ao2_invite_accept_key)) && ao2::invite::HasPendingInvite())
       {
         e.set_handled(true);
         if (!e.prev_state())

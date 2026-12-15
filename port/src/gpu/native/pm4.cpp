@@ -24,6 +24,8 @@ namespace ao2::gpu
 
   namespace
   {
+    constexpr uint32_t kOcclusionMarker = 0xFFFFFEEDu;
+
     enum : uint32_t
     {
       kMeInit = 0x48,
@@ -495,7 +497,15 @@ namespace ao2::gpu
       uint32_t address = LoadBE32(p);
       for (uint32_t m = 1; m < n; ++m)
       {
-        StoreGuest(address, LoadBE32(p + m));
+        uint32_t value = LoadBE32(p + m);
+        // D3D re-arms a sample-count slot with two marker writes followed
+        // by WAIT_REG_MEM == marker for each word. A late host result for
+        // the previous use must not overwrite those writes.
+        if (value == kOcclusionMarker && (address & 31u) == (16u | uint32_t(xenos::Endian::k8in32)))
+        {
+          RendererInvalidateOcclusionResult(address & ~31u);
+        }
+        StoreGuest(address, value);
         address += 4;
       }
       break;
@@ -565,7 +575,7 @@ namespace ao2::gpu
       uint32_t counts[8];
       uint8_t *mem = Physical(address);
       std::memcpy(counts, mem, sizeof(counts));
-      const uint32_t finished = __builtin_bswap32(0xFFFFFEEDu);
+      const uint32_t finished = __builtin_bswap32(kOcclusionMarker);
       bool is_end = counts[4] == finished || counts[5] == finished || counts[2] == finished ||
                     counts[3] == finished;
       if (on_occlusion && on_occlusion(address, is_end))

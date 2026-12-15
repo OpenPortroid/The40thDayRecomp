@@ -1,9 +1,4 @@
-// ao40mp - Versus: the recompiled multiplayer executable
-// (AO3MPGame-XeReleaseLTCG.xex with its title update).
-//
-// A second program next to ao40recomp.exe, sharing its rexruntime.dll, game
-// data, settings and profile. None of the campaign port's hooks apply here:
-// they hold the campaign executable's guest addresses.
+// Versus guest image, sharing the host executable and SDK with the campaign.
 #pragma once
 
 #include <memory>
@@ -12,11 +7,24 @@
 #include <rex/logging.h>
 #include <rex/rex_app.h>
 #include <rex/runtime.h>
+#include <rex/input/input_system.h>
 #include <rex/system/gpu_plugin.h>
 
 #include "log_files.h"
+#include "ea_server.h"
+#include "mp_launch.h"
+#include "gpu/native/native_graphics_system.h"
+#include "gpu/native/renderer.h"
+#include "mp_mouse.h"
+#include "aspect_ratio.h"
+#include "action_keys.h"
+#include "shooter_keys.h"
+#include "perf_host.h"
+#include "mp_ui.h"
 #include "log_retention.h"
 #include "utils.h"
+
+REXCVAR_DECLARE(bool, ao2_audio_mute);
 
 class Ao40mpApp : public rex::ReXApp
 {
@@ -25,11 +33,16 @@ public:
 
   static std::unique_ptr<rex::ui::WindowedApp> Create(rex::ui::WindowedAppContext &ctx)
   {
-    return std::unique_ptr<Ao40mpApp>(new Ao40mpApp(ctx, "ao40mp", PPCImageConfig));
+    return std::unique_ptr<Ao40mpApp>(new Ao40mpApp(ctx, "ao40mp", MpImageConfig));
   }
 
-  // The GPU: the SDK's Xenos emulation plugin (rexgpu-xenos.dll), picked by
-  // the runtime; the campaign port's native renderer is not wired here yet.
+  void OnGuestThreadExit(rex::system::XThread *) override { ao2::mp::FinishSwitch(); }
+
+  void OnPreSetup(rex::RuntimeConfig &config) override
+  {
+    if (rex::cvar::GetFlagByName("ao2_native_gpu") == "on")
+      config.graphics = ao2::gpu::CreateNativeGraphicsSystem(true);
+  }
 
   // The SDK loads game:\default.xex (the campaign executable); this program's
   // code is the multiplayer one's.
@@ -38,6 +51,29 @@ public:
   void OnPostSetup() override
   {
     utils::LoadSettingsFiles();
+    auto settings = utils::SettingsDir() / "versus.toml";
+    if (std::filesystem::exists(settings)) rex::cvar::LoadConfig(settings);
+    if (REXCVAR_GET(ao2_audio_mute)) rex::cvar::SetFlagByName("audio_mute", "true");
+    ao2::mp::SetGameRoot(game_data_root());
+    ao2::ea::Start();
+    if (window())
+    {
+      ao2::gpu::SetPresentWindow(window()->GetNativeWindowHandle());
+      ao2::aspect::SetWindow(window()->GetNativeWindowHandle());
+      if (!window()->IsFullscreen())
+        ao2::gpu::FitWindowToMonitor(window()->GetNativeWindowHandle());
+      if (rex::cvar::GetFlagByName("ao2_native_gpu") == "on")
+      {
+        ao2::perf::Attach(window(), static_cast<rex::input::InputSystem *>(runtime()->input_system()));
+        mp_ui::Attach(window());
+      }
+      if (rex::cvar::Query<bool>("mnk_mode"))
+      {
+        ao2::actionkeys::Attach(window());
+        ao2::shooterkeys::Attach(window());
+        if (rex::cvar::Query<bool>("mnk_mouse")) mp_mouse::Attach(window());
+      }
+    }
     rex::cvar::SetFlagByName("log_to_files", "true");
   }
 
@@ -57,6 +93,8 @@ public:
     }
     paths.config_path = utils::SettingsDir() / "hardware.toml";
     utils::LoadSettingsFiles();
+    auto settings = utils::SettingsDir() / "versus.toml";
+    if (std::filesystem::exists(settings)) rex::cvar::LoadConfig(settings);
     // Saves under the same host name as the campaign game's (ao40recomp_app.h).
     if (rex::cvar::GetFlagByName("save_file_name").empty())
     {

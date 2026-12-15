@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <fstream>
+#include <thread>
 #include <string>
 #include <string_view>
 
@@ -21,18 +22,17 @@ namespace ao2::gpu
     {
       std::string_view code;
       const wchar_t *title;
-      const wchar_t *count_suffix;
     };
 
     const ProgressText &GetProgressText(std::string_view code)
     {
       static constexpr ProgressText texts[] = {
-          {"en", L"Compiling shaders", L" shaders"},
-          {"ru", L"Компиляция шейдеров", L" шейдеров"},
-          {"fr", L"Compilation des shaders", L" shaders"},
-          {"de", L"Shader werden kompiliert", L" Shader"},
-          {"es", L"Compilando sombreadores", L" sombreadores"},
-          {"it", L"Compilazione degli shader", L" shader"},
+          {"en", L"Compiling shaders"},
+          {"ru", L"Компиляция шейдеров"},
+          {"fr", L"Compilation des shaders"},
+          {"de", L"Shader werden kompiliert"},
+          {"es", L"Compilando sombreadores"},
+          {"it", L"Compilazione degli shader"},
       };
       for (const auto &text : texts)
         if (text.code == code)
@@ -85,8 +85,7 @@ namespace ao2::gpu
       const int filled = int(uint64_t(progress.done) * (right - left) / progress.total);
       fill(left, 61, left + filled, 69, red);
 
-      const auto count = std::to_wstring(progress.done) + L" / " + std::to_wstring(progress.total) +
-                         progress.text.count_suffix;
+      const auto count = std::to_wstring(progress.done) + L" / " + std::to_wstring(progress.total);
       const auto percent = std::to_wstring(uint64_t(progress.done) * 100 / progress.total) + L"%";
       text(count.c_str(), left, 81, right - 64, 109, 18, body, light);
       text(percent.c_str(), right - 64, 81, right, 109, 18, heading, paper, DT_RIGHT);
@@ -161,18 +160,22 @@ namespace ao2::gpu
       return;
 
     const auto start = std::chrono::steady_clock::now();
-    Progress progress{0, total, GetProgressText(lang::Code())};
+    Progress progress{0, total + RendererPendingPipelines(false), GetProgressText(lang::Code())};
     HWND panel = nullptr;
     bool tried_panel = false;
-    while (const uint32_t pending = shaders.pending_count())
+    for (;;)
     {
-      if (progress.done != total - pending)
+      const uint32_t compiling = shaders.pending_count();
+      const uint32_t pending = compiling + RendererPendingPipelines(!compiling);
+      if (!pending)
+        break;
+      if (progress.done != progress.total - pending)
       {
-        progress.done = total - pending;
+        progress.done = progress.total - pending;
         if (panel)
           InvalidateRect(panel, nullptr, FALSE);
       }
-      if (!tried_panel && owner && shaders.compiler_started() &&
+      if (!tried_panel && owner &&
           std::chrono::steady_clock::now() - start > std::chrono::milliseconds(350))
       {
         tried_panel = true;
@@ -192,7 +195,10 @@ namespace ao2::gpu
           DispatchMessageW(&message);
         }
       }
-      shaders.WaitIdleFor(std::chrono::milliseconds(50));
+      if (compiling)
+        shaders.WaitIdleFor(std::chrono::milliseconds(50));
+      else
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
     if (panel)
       DestroyWindow(panel);

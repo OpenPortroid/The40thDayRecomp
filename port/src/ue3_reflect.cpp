@@ -1,5 +1,6 @@
 // ue3_reflect.cpp - Reading UE3 objects by class and property name (see the header).
 #include "ue3_reflect.h"
+#include "mp_mode.h"
 
 #include <windows.h>
 
@@ -12,7 +13,8 @@
 
 namespace
 {
-  constexpr uint32_t kGObjects = 0x83780308;
+  // TU3 MP UObject destructor 83338AD8 clears Objects[InternalIndex].
+  uint32_t ObjectsAddress() { return ao2::mp::IsVersus() ? 0x83A921C4 : 0x83780308; }
   constexpr uint32_t kOuter = 40, kName = 44, kNameNumber = 48, kClass = 52, kSuperField = 60;
   constexpr uint32_t kPropertyOffset = 0x64;
   constexpr uint32_t kBoolMask = 0x80; // UBoolProperty::BitMask
@@ -138,7 +140,10 @@ namespace
     {
       return {};
     }
-    uint32_t entry = LoadU32(base, ao2::ue3::GNames(base) + index * 4);
+    const uint32_t names = ao2::ue3::GNames(base);
+    if (ao2::mp::IsVersus() && (!Plausible(names) || !Readable(base, names + index * 4, 4)))
+      return {};
+    uint32_t entry = LoadU32(base, names + index * 4);
     if (!Plausible(entry) || !Readable(base, entry + 16, 64))
     {
       return {};
@@ -168,14 +173,20 @@ namespace
 
 namespace ao2::ue3
 {
+  uint32_t GNames(const uint8_t *base)
+  {
+    // MP FName string lookup uses lis -31831, lwz 8100, then entry +16.
+    return LoadU32(base, ao2::mp::IsVersus() ? 0x83A91FA4 : kGNamesArray);
+  }
+
   uint32_t ObjectCount(const uint8_t *base)
   {
-    return LoadU32(base, kGObjects + 4);
+    return LoadU32(base, ObjectsAddress() + 4);
   }
 
   uint32_t ObjectAt(const uint8_t *base, uint32_t index)
   {
-    uint32_t data = LoadU32(base, kGObjects);
+    uint32_t data = LoadU32(base, ObjectsAddress());
     return data ? LoadU32(base, data + index * 4) : 0;
   }
 

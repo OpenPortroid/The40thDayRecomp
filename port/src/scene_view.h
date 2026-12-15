@@ -6,6 +6,7 @@ namespace ao2::camera
   // The horizontal field of view (degrees) of the last scene view made, as
   // drawn (after ao2_fov; interp_camera.cpp).
   float SceneFov();
+  double VersusFov(double fov);
 
   // Whether the game thread is collecting a scoped online view trace.
   bool ScopeTraceActive();

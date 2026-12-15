@@ -28,6 +28,10 @@ namespace ao2::actionkeys
   // weapon-wheel navigation.
   uint16_t PadExtra(const uint8_t *base, uint16_t buttons);
 
+  // Versus maps the three actions to A. Its D-pad includes push-to-talk,
+  // so never run the campaign's weapon wheel sequence there.
+  uint16_t CombinedActionButtons();
+
   // The action key (E) is held in the game's window: a key event of its own,
   // no pad button (a route recording notes it as A).
   bool UseKeyHeld();

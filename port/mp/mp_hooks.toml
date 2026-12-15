@@ -1,0 +1,26 @@
+# TU3 MP frame wait is max(K / rate - elapsed, 0).
+[[midasm_hook]]
+address = 0x8332924C
+name = "AO2FrameLimiterHook"
+registers = ["f13", "f1", "f31"]
+after_instruction = true
+
+# VdSwap interval TWO, before packing the presentation flags.
+[[midasm_hook]]
+address = 0x825D71DC
+name = "AO2PresentIntervalHook"
+registers = ["r11"]
+after_instruction = true
+
+# CalcSceneView inlines the camera FOV selection. All paths join here.
+[[midasm_hook]]
+address = 0x830984AC
+name = "VersusViewFov"
+registers = ["f30"]
+
+# TU3 MP view setup, immediately after lwz r10,1128(r11).
+[[midasm_hook]]
+address = 0x832C3928
+name = "VersusHdrRange"
+registers = ["r10"]
+after_instruction = true

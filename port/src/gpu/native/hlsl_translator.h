@@ -111,6 +111,7 @@ namespace ao2::gpu
     void EmitScalarOp(const rex::graphics::ParsedAluInstruction &instr, bool &predicate_written);
 
     std::string body_;
+    uint32_t texture_samples_ = 0;
     int indent_ = 0;
     bool exec_open_ = false;
     bool predicate_open_ = false;

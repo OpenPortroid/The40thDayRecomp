@@ -22,7 +22,7 @@ SHADER_COMPILER = 'ao40_d3dcompiler_47.dll'
 REQUIRED_FILES = {'ao40recomp.exe', 'rexruntime.dll', 'rexgpu-xenos.dll', 'gamecontrollerdb.txt',
                   'subtitles/en.tsv', 'subtitles/ru.tsv'}
 SETTINGS = {'settings/' + name + '.toml' for name in ('audio', 'graphics', 'hardware', 'mapping', 'online')}
-OPTIONAL_FILES = {'steam_api64.dll', 'ao40mp.exe', 'ao2_install.exe'}
+OPTIONAL_FILES = {'steam_api64.dll', 'ao2_install.exe'}
 
 
 def version(tag):
@@ -174,9 +174,7 @@ def check_packages(tag, products, scratch, allowed, *, require_bundled_compiler=
                 raise ValueError(f'{name} has missing, duplicate or disallowed entries')
             if archive.testzip() is not None or archive.read(MARKER) != marker(tag, isa):
                 raise ValueError(f'{name} is damaged or has incorrect installation information')
-            for exe in ('ao40recomp.exe', 'ao40mp.exe'):
-                if exe in entries:
-                    check_exe(Path(archive.extract(exe, scratch)), tag)
+            check_exe(Path(archive.extract('ao40recomp.exe', scratch)), tag)
 
 
 def check_assets(release, products):

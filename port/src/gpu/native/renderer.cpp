@@ -10,6 +10,7 @@
 //   the guest memory file mapping (no copies, no tracking).
 // - Index data is copied (with endian swap / primitive conversion) per draw.
 #include "renderer.h"
+#include "mp_mode.h"
 
 #include <windows.h>
 
@@ -85,10 +86,13 @@ REXCVAR_DECLARE(int32_t, ao2_native_gpu_pacing_margin_us);
 REXCVAR_DECLARE(bool, ao2_fps_unlock);
 REXCVAR_DECLARE(bool, ao2_vsync);
 REXCVAR_DECLARE(int32_t, ao2_anisotropy);
+REXCVAR_DECLARE(bool, ao2_depth_of_field);
 REXCVAR_DECLARE(double, ao2_brightness);
 REXCVAR_DECLARE(double, ao2_bloom_threshold_scale);
 REXCVAR_DECLARE(double, ao2_bloom_strength);
 REXCVAR_DECLARE(double, ao2_scene_exposure);
+REXCVAR_DEFINE_BOOL(ao2_mp_auto_exposure, false, "GPU",
+                    "Allow multiplayer tone mapping and bloom to adapt to scene luminance");
 REXCVAR_DECLARE(double, ao2_contrast);
 REXCVAR_DECLARE(double, ao2_saturation);
 REXCVAR_DECLARE(double, ao2_sharpen);
@@ -362,12 +366,15 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       kGpuUpload,
       kGpuCopy,
       kGpuPresent,
+      kGpuAo,
+      kGpuFxaa,
+      kGpuDownsample,
       kGpuCategoryCount,
       kGpuEnd = 0xFE, // last timestamp of a command list
       kGpuNone = 0xFF,
     };
     const char *const kGpuCategoryNames[kGpuCategoryCount] = {"draw", "transfer", "resolve", "clear",
-                                                              "upload", "copy", "present"};
+                                                              "upload", "copy", "present", "ao", "fxaa", "downsample"};
     constexpr uint32_t kTimestampsPerFrame = 16384;
     constexpr uint32_t kOcclusionPerFrame = 4096; // host occlusion queries per frame slot
 
@@ -647,7 +654,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       uint64_t edram_generation = 0;
       uint32_t next_rt_id = 1;
       ComPtr<ID3D12RootSignature> transfer_root;
-      std::vector<uint8_t> transfer_vs, transfer_ps[8];
+      std::vector<uint8_t> transfer_vs, transfer_ps[12];
       std::unordered_map<uint32_t, ComPtr<ID3D12PipelineState>> transfer_pipelines;
       uint64_t transfers = 0;
       uint64_t writebacks = 0;
@@ -768,6 +775,10 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     // passes reduce the picture down to the 1x1 luminance the CPU reads).
     uint32_t SurfaceScale4(uint32_t pitch, uint32_t samples)
     {
+      // MP resolves 800x800 depth cascades into a 3200x800 atlas. Keep
+      // point-sampled silhouette edges independent of scene resolution.
+      if (pitch == 800 && samples == 1 && ao2::mp::IsVersus())
+        return std::max(g.scale4, 12u);
       return SmallTarget(pitch, samples) ? g.small_scale4 : g.scale4;
     }
 
@@ -888,8 +899,22 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           next_slot_ += std::chrono::duration_cast<clock::duration>(ms_d(period));
         }
         auto now = clock::now();
-        // How even the presents are: every 600, to the log.
+        // Include stalls in the tail statistics even if the pacing
+        // diagnostics below exclude them as level transitions.
         double ms = std::chrono::duration<double, std::milli>(now - last_present_).count();
+        if (last_present_ != clock::time_point{} && ao2::mp::IsVersus())
+        {
+          intervals_[interval_count_++] = ms;
+          if (interval_count_ == intervals_.size())
+          {
+            std::sort(intervals_.begin(), intervals_.end());
+            const auto on_time = std::upper_bound(intervals_.begin(), intervals_.end(), 1000.0 / 150.0);
+            NativeLog("MP present ms (600): p50 %.2f p95 %.2f p99 %.2f max %.2f | within 150 FPS budget %u/600\n",
+                      intervals_[299], intervals_[569], intervals_[593], intervals_.back(),
+                      unsigned(on_time - intervals_.begin()));
+            interval_count_ = 0;
+          }
+        }
         if (ms < 100.0)
         {
           ++paced_;
@@ -912,6 +937,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       }
 
       uint32_t paced_ = 0;
+      std::array<double, 600> intervals_{};
+      size_t interval_count_ = 0;
       double interval_sum_ = 0.0, interval_sq_ = 0.0, interval_max_ = 0.0, step_sum_ = 0.0, last_interval_ = 0.0;
 
       // The timer wakes up to ~0.5 ms late: the rest is spun.
@@ -1605,7 +1632,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
       // Whole padded rows (the copyable size leaves the last row unpadded; the
       // read back maps RowPitch x Height).
-      bd.Width = std::max<UINT64>(total, UINT64(c.footprint.Footprint.RowPitch) * c.footprint.Footprint.Height);
+      bd.Width = std::max<UINT64>(total, UINT64(c.footprint.Footprint.RowPitch) * c.footprint.Footprint.Height *
+                                            c.footprint.Footprint.Depth);
       bd.Height = 1;
       bd.DepthOrArraySize = 1;
       bd.MipLevels = 1;
@@ -1723,7 +1751,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       for (auto &c : g.captures)
       {
         void *data = nullptr;
-        D3D12_RANGE range = {0, SIZE_T(c.footprint.Footprint.RowPitch) * c.footprint.Footprint.Height};
+        const UINT rows = c.footprint.Footprint.Height * c.footprint.Footprint.Depth;
+        D3D12_RANGE range = {0, SIZE_T(c.footprint.Footprint.RowPitch) * rows};
         HRESULT hr = c.buffer->Map(0, &range, &data);
         if (FAILED(hr))
         {
@@ -1739,8 +1768,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         c.buffer->Unmap(0, nullptr);
         if (index)
         {
+          // Volume captures store the slices consecutively in the raw image.
           std::fprintf(index, "%s %u %u %u %u %u\n", c.name.c_str(), c.footprint.Footprint.Width,
-                       c.footprint.Footprint.Height, c.footprint.Footprint.RowPitch, unsigned(c.format),
+                       rows, c.footprint.Footprint.RowPitch, unsigned(c.format),
                        unsigned(c.red_blue_swapped));
         }
       }
@@ -4211,7 +4241,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
                                                       count, st.hash, st.modification));
           }
         }
-        else if (tag == 'P' && learned)
+        else if (tag == 'P')
         {
           State::StoredPipeline sp;
           if (std::fread(&sp, sizeof(sp), 1, f) != 1)
@@ -4259,9 +4289,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     }
 
     // Once per frame, hand off PSOs whose shaders are ready and collect results.
-    void PrewarmStep()
+    void PrewarmStep(bool startup = false)
     {
-      if (g.prewarm_frame == g.frame_number)
+      if (!startup && g.prewarm_frame == g.frame_number)
       {
         return;
       }
@@ -4377,7 +4407,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     // scaling, top-left origin, no reverse Z). `ps_writes_depth`: the host
     // clamps SV_Depth to the viewport's depth range (the guest does not clamp
     // oDepth to it), so the range is applied in the vertex shader instead.
-    Viewport ComputeViewport(const RegisterFile &r, uint32_t width, uint32_t height, bool ps_writes_depth)
+    Viewport ComputeViewport(const RegisterFile &r, uint32_t width, uint32_t height, bool ps_writes_depth,
+                             uint32_t depth_pass_height)
     {
       Viewport out = {};
       auto clip = r.Get<reg::PA_CL_CLIP_CNTL>();
@@ -4392,17 +4423,25 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       float offset_z = vte.vport_z_offset_ena ? r.F(XE_GPU_REG_PA_CL_VPORT_ZOFFSET) : 0.0f;
       float offset_add_xy[2] = {};
       auto window_offset = r.Get<reg::PA_SC_WINDOW_OFFSET>();
+      // Versus draws a full-height depth prepass, then replays geometry into
+      // two MSAA color strips. Clipping the projection to each strip changes
+      // vertex rounding and can reject the same triangle against its own Z.
+      // Keep the depth pass transform, translate the D3D viewport in pixels
+      // and leave the scissor in the actual render target's coordinates.
+      const bool strip = depth_pass_height > height && !clip.clip_disable && mode.vtx_window_offset_enable &&
+                         window_offset.window_y_offset <= 0 && std::abs(scale_xy[1]) * 2.0f > float(height);
+      const float strip_y = strip ? float(window_offset.window_y_offset) : 0.0f;
       if (mode.vtx_window_offset_enable)
       {
         offset_add_xy[0] += float(window_offset.window_x_offset);
-        offset_add_xy[1] += float(window_offset.window_y_offset);
+        offset_add_xy[1] += float(window_offset.window_y_offset) - strip_y;
       }
       if (vtx.pix_center == xenos::PixelCenter::kD3DZero)
       {
         offset_add_xy[0] += 0.5f;
         offset_add_xy[1] += 0.5f;
       }
-      uint32_t xy_max[2] = {width, height};
+      uint32_t xy_max[2] = {width, strip ? depth_pass_height : height};
       float z_min = 0.0f, z_max = 1.0f;
       uint32_t vp_offset[2] = {}, vp_extent[2] = {};
       if (clip.clip_disable)
@@ -4479,7 +4518,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       // (origin_bottom_left in the SDK's GetHostViewportInfo).
       out.ndc_scale[1] = -out.ndc_scale[1];
       out.ndc_offset[1] = -out.ndc_offset[1];
-      out.viewport = {float(vp_offset[0]), float(vp_offset[1]), float(vp_extent[0]),
+      out.viewport = {float(vp_offset[0]), float(vp_offset[1]) + strip_y, float(vp_extent[0]),
                       float(vp_extent[1]), z_min, z_max};
 
       auto tl = r.Get<reg::PA_SC_WINDOW_SCISSOR_TL>();
@@ -5537,7 +5576,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     struct TextureTable
     {
       ID3D12Resource *resources[kMaxTextureBindings] = {};
-      D3D12_SHADER_RESOURCE_VIEW_DESC views[kMaxTextureBindings] = {};
+      // Only slots in used are read. Depth-only draws often have none.
+      D3D12_SHADER_RESOURCE_VIEW_DESC views[kMaxTextureBindings];
       D3D12_CPU_DESCRIPTOR_HANDLE nulls[kMaxTextureBindings] = {};
       bool any = false;
       // Bindings the shader declares: the only slots it reads (and the only
@@ -5547,7 +5587,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       // picture for them (the gamepad player's part of the screen).
       uint32_t dual = 0;
       ID3D12Resource *guest_resources[kMaxTextureBindings] = {};
-      D3D12_SHADER_RESOURCE_VIEW_DESC guest_views[kMaxTextureBindings] = {};
+      D3D12_SHADER_RESOURCE_VIEW_DESC guest_views[kMaxTextureBindings];
     };
 
     bool EnsureLowres(HostTexture &t);
@@ -5601,6 +5641,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         // Guest texture size / host resource size (resolved textures are pitch x height).
         float uv_scale[2] = {1.0f, 1.0f};
         D3D12_SHADER_RESOURCE_VIEW_DESC &sd = table.views[index];
+        sd = {};
         if (fetch.type == xenos::FetchConstantType::kTexture)
         {
           HostTexture *resolved = (dimension == xenos::FetchOpDimension::k2D)
@@ -5661,7 +5702,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           else if (DimensionMatches(dimension, fetch.dimension, fetch.stacked))
           {
             CachedTexture *t = GetTexture(fetch);
-            if (t && g_trace && t->loaded && t->desc.height <= 4 && g.traced_textures.insert(t).second)
+            const bool tone_map_lut = dimension == xenos::FetchOpDimension::k3DOrStacked && b.fetch_constant == 0 &&
+                                      s->shader->ucode_data_hash() == kSceneToneMapShader;
+            if (t && g_trace && t->loaded && (t->desc.height <= 4 || tone_map_lut) && g.traced_textures.insert(t).second)
             {
               // Lookup tables: capture what the loader made of them.
               const auto &gd = t->desc;
@@ -5675,8 +5718,18 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
                     r.v[XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0 + b.fetch_constant * 6 + 4],
                     r.v[XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0 + b.fetch_constant * 6 + 5]);
               char name[64];
-              std::snprintf(name, sizeof(name), "%03llu_tex_%08X", (unsigned long long)g.capture_index++,
-                            gd.base_address);
+              if (tone_map_lut)
+              {
+                const auto desc = t->resource->GetDesc();
+                Trace("    tone-map LUT %llux%ux%u host format %u\n", (unsigned long long)desc.Width,
+                      desc.Height, desc.DepthOrArraySize, unsigned(t->host->unorm));
+                std::snprintf(name, sizeof(name), "%03llu_tone_map_lut", (unsigned long long)g.capture_index++);
+              }
+              else
+              {
+                std::snprintf(name, sizeof(name), "%03llu_tex_%08X", (unsigned long long)g.capture_index++,
+                              gd.base_address);
+              }
               CaptureTexture(t->resource.Get(), t->state, t->host->unorm, name);
               Transition(t->resource.Get(), t->state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
             }
@@ -5876,7 +5929,17 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           g_frame_tables.emplace(key, written);
         }
       }
-      last.table = table;
+      last.table.used = table.used;
+      last.table.any = table.any;
+      for (uint32_t used = table.used; used; used &= used - 1)
+      {
+        uint32_t i = std::countr_zero(used);
+        last.table.resources[i] = table.resources[i];
+        if (table.resources[i])
+          last.table.views[i] = table.views[i];
+        else
+          last.table.nulls[i] = table.nulls[i];
+      }
       last.gpu = written;
       last.generation = g.view_ring_generation;
       return written;
@@ -6160,6 +6223,12 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
 
     std::array<float, 2> SmoothSceneExposure(const uint32_t *values, bool bright_pass)
     {
+      // MP still varies the tone curve even with a fixed HDR encoding range.
+      // Keep both passes at unity before applying the user's exposure scale.
+      if (ao2::mp::IsVersus() && !REXCVAR_GET(ao2_mp_auto_exposure))
+      {
+        return {1.0f, 1.0f};
+      }
       constexpr uint32_t kExposure = 7 * 4 + 2;
       std::array<float, 2> raw = {std::bit_cast<float>(values[kExposure]),
                                   std::bit_cast<float>(values[kExposure + 1])};
@@ -6236,6 +6305,14 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       const bool bloom_bright_pass = pixel && shader_hash == kSceneBloomBrightPassShader;
       const bool tone_map =
           pixel && (shader_hash == kSceneToneMapShader || shader_hash == kSceneToneMapWithoutLutShader);
+      // The partner inset (208x156, pitch 240) runs a standalone tone
+      // map on intermittent frames, before the main view's bloom. Counting
+      // it as a player shifts the main tone map to another exposure history.
+      // Keep its guest constants and reserve both histories for player views.
+      if (tone_map && r.Get<reg::RB_SURFACE_INFO>().surface_pitch == 240)
+      {
+        return Upload(values, 256 * 4 * sizeof(uint32_t));
+      }
       if (bloom_bright_pass)
       {
         // The bright pass subtracts c8.z from tone-mapped luminance.
@@ -6259,6 +6336,25 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
             std::bit_cast<uint32_t>(exposure[0] * float(REXCVAR_GET(ao2_scene_exposure)));
         constants[kExposureComponent + 1] = std::bit_cast<uint32_t>(exposure[1]);
         Trace("    filtered exposure c7.zw = %g %g\n", std::bit_cast<float>(constants[kExposureComponent]), exposure[1]);
+        if (tone_map)
+        {
+          // Keep the range between reports: a single sample can miss a short blackout.
+          static uint64_t next_report = 0;
+          static float low = INFINITY, high = -INFINITY;
+          const float raw = std::bit_cast<float>(values[kExposureComponent]);
+          low = std::min(low, raw);
+          high = std::max(high, raw);
+          if (g.frame_number >= next_report)
+          {
+            NativeLog("tone map frame %llu ps=%016llX raw=%g..%g c7.zw=%g,%g output brightness=%g contrast=%g AO=%d\n",
+                      (unsigned long long)g.frame_number, (unsigned long long)shader_hash, low, high,
+                      std::bit_cast<float>(constants[kExposureComponent]), exposure[1],
+                      REXCVAR_GET(ao2_brightness), REXCVAR_GET(ao2_contrast), int(REXCVAR_GET(ao2_ambient_occlusion)));
+            next_report = g.frame_number + 120;
+            low = INFINITY;
+            high = -INFINITY;
+          }
+        }
         if (bloom_scale != 1.0f)
         {
           constants[bloom_component] =
@@ -6267,8 +6363,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         return Upload(constants.data(), sizeof(constants));
       }
       State::ConstantUpload &c = g.constant_uploads[pixel ? 1 : 0];
-      if (c.generation == g.upload_generation && c.base == base && c.version0 == r.float_version[0] &&
-          c.version1 == r.float_version[1] && c.address)
+      // A 256-register window touches both banks only when unaligned.
+      if (c.generation == g.upload_generation && c.base == base && (base == 256 || c.version0 == r.float_version[0]) &&
+          (base == 0 || c.version1 == r.float_version[1]) && c.address)
       {
         return c.address;
       }
@@ -6716,7 +6813,12 @@ float Decode20e4(uint v) {
 }
 
 #if DST_DEPTH
-struct PsOut { float depth : SV_Depth; };
+struct PsOut {
+  float depth : SV_Depth;
+#if EXPORT_STENCIL
+  uint stencil : SV_StencilRef;
+#endif
+};
 PsOut ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) {
 #else
 float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
@@ -6762,6 +6864,9 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
   // Depth pass (stencil_bit == 0), then one pass per stencil bit.
   if (stencil_bit != 0u && (raw & stencil_bit) == 0u) { discard; }
   PsOut o;
+#if EXPORT_STENCIL
+  o.stencil = raw & 255u;
+#endif
   o.depth = dst_format == 1u ? Decode20e4(raw >> 8) : float(raw >> 8) / 16777215.0;
   return o;
 #else
@@ -6797,11 +6902,15 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
         return false;
       }
       g.transfer_vs = Compile(kTransferShader.c_str(), "vs", "vs_5_1");
-      for (uint32_t variant = 0; variant < 8; ++variant)
+      D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+      const bool export_stencil = SUCCEEDED(g.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,
+          &options, sizeof(options))) && options.PSSpecifiedStencilRefSupported;
+      for (uint32_t variant = 0; variant < (export_stencil ? 12u : 8u); ++variant)
       {
         D3D_SHADER_MACRO macros[] = {{"SRC_DEPTH", (variant & 2) ? "1" : "0"},
                                      {"SRC_MS", (variant & 1) ? "1" : "0"},
-                                     {"DST_DEPTH", (variant & 4) ? "1" : "0"},
+                                     {"DST_DEPTH", variant >= 4 ? "1" : "0"},
+                                     {"EXPORT_STENCIL", variant >= 8 ? "1" : "0"},
                                      {nullptr, nullptr}};
         ComPtr<ID3DBlob> code, errors;
         if (FAILED(ShaderCompiler()(kTransferShader.data(), kTransferShader.size(), nullptr, macros, nullptr, "ps", "ps_5_1",
@@ -6809,6 +6918,8 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
         {
           NativeLog("transfer shader %u failed: %s\n", variant,
                     errors ? static_cast<const char *>(errors->GetBufferPointer()) : "?");
+          if (variant >= 8)
+            continue;
           return false;
         }
         auto *b = static_cast<const uint8_t *>(code->GetBufferPointer());
@@ -6817,7 +6928,7 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
       return !g.transfer_vs.empty();
     }
 
-    // stencil_bit_index: 0 = color or depth pass, 1..8 = pass writing stencil bit (index - 1).
+    // 0 = color/depth, 1..8 = individual bits, 9 = depth + stencil, 10 = stencil only.
     ID3D12PipelineState *GetTransferPipeline(uint32_t variant, DXGI_FORMAT format, uint32_t samples,
                                              uint32_t stencil_bit_index)
     {
@@ -6830,7 +6941,8 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
       D3D12_GRAPHICS_PIPELINE_STATE_DESC d = {};
       d.pRootSignature = g.transfer_root.Get();
       d.VS = {g.transfer_vs.data(), g.transfer_vs.size()};
-      d.PS = {g.transfer_ps[variant].data(), g.transfer_ps[variant].size()};
+      const auto &ps = g.transfer_ps[stencil_bit_index >= 9 ? variant + 4 : variant];
+      d.PS = {ps.data(), ps.size()};
       d.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
       d.SampleMask = UINT_MAX;
       d.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
@@ -6841,17 +6953,17 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
       {
         d.DSVFormat = format;
         auto &dss = d.DepthStencilState;
-        if (!stencil_bit_index)
+        if (!stencil_bit_index || stencil_bit_index == 9)
         {
           dss.DepthEnable = TRUE;
           dss.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
           dss.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
         }
-        else
+        if (stencil_bit_index)
         {
           dss.StencilEnable = TRUE;
           dss.StencilReadMask = 0xFF;
-          dss.StencilWriteMask = uint8_t(1u << (stencil_bit_index - 1));
+          dss.StencilWriteMask = stencil_bit_index >= 9 ? 0xFF : uint8_t(1u << (stencil_bit_index - 1));
           dss.FrontFace = {D3D12_STENCIL_OP_REPLACE, D3D12_STENCIL_OP_REPLACE, D3D12_STENCIL_OP_REPLACE,
                            D3D12_COMPARISON_FUNC_ALWAYS};
           dss.BackFace = dss.FrontFace;
@@ -6886,7 +6998,11 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
         return;
       }
       uint32_t variant = (dst.depth ? 4u : 0u) | (src.depth ? 2u : 0u) | (src.samples > 1 ? 1u : 0u);
-      ID3D12PipelineState *pso = GetTransferPipeline(variant, dst.format, dst.samples, 0);
+      // On capable devices write all eight stencil bits in one pass. The
+      // tile-owner discard preserves neighbouring tiles without a preclear.
+      ID3D12PipelineState *single = dst.depth && do_stencil && !g.transfer_ps[variant + 4].empty()
+          ? GetTransferPipeline(variant, dst.format, dst.samples, do_depth ? 9 : 10) : nullptr;
+      ID3D12PipelineState *pso = single ? single : GetTransferPipeline(variant, dst.format, dst.samples, 0);
       if (!pso)
       {
         return;
@@ -6960,11 +7076,11 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
       uint32_t stamp_begin = g_trace ? GpuStamp(kGpuTransfer) : UINT32_MAX;
       Crumb("transfer", uint64_t(src.resource.Get()), uint64_t(dst.resource.Get()), variant,
             (uint64_t(rect.right) << 32) | uint64_t(rect.bottom));
-      if (!dst.depth || do_depth)
+      if (!dst.depth || do_depth || single)
       {
         list->DrawInstanced(3, 1, 0, 0);
       }
-      if (dst.depth && do_stencil)
+      if (dst.depth && do_stencil && !single)
       {
         // Stencil: cleared, then one pass per bit (no shader stencil export).
         Crumb("transfer stencil clear", uint64_t(dst.resource.Get()), uint64_t(rect.right), uint64_t(rect.bottom));
@@ -7534,9 +7650,9 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
 
     // Resolve pass: one fullscreen triangle per destination, the scissor
     // limits it to the resolved rectangle; source texel = destination pixel.
-    const std::string kResolveShader = std::string(kFloat7e3Hlsl) + R"(
+    const std::string kResolveShader = R"(
 cbuffer c : register(b0) {
-  float scale; uint sample_mask; uint sample_count; uint swap_red_blue; int dest_x; uint quantize_7e3;
+  float scale; uint sample_mask; uint sample_count; uint swap_red_blue; int2 dest_offset; uint quantize_7e3;
 };
 float4 vs(uint id : SV_VertexID) : SV_Position {
   float2 uv = float2((id << 1) & 2, id & 2);
@@ -7546,7 +7662,12 @@ float4 vs(uint id : SV_VertexID) : SV_Position {
 // and 2-bit UNORM alpha before averaging or applying the copy exponent.
 float4 EdramSample(float4 c) {
   [branch] if (quantize_7e3 != 0u) {
-    c.rgb = float3(Decode7e3(Encode7e3(c.r)), Decode7e3(Encode7e3(c.g)), Decode7e3(Encode7e3(c.b)));
+    // FP16 source. Round normals directly to seven fraction bits (ties
+    // to even). Below 0.25 the guest's subnormal spacing is 1/512.
+    float3 rgb = clamp(c.rgb, 0.0, 31.875);
+    uint3 bits = asuint(rgb);
+    float3 normal = asfloat((bits + 0x7FFFu + ((bits >> 16) & 1u)) & 0xFFFF0000u);
+    c.rgb = rgb < 0.25 ? round(rgb * 512.0) / 512.0 : normal;
     c.a = round(saturate(c.a) * 3.0) / 3.0;
   }
   return c;
@@ -7554,7 +7675,7 @@ float4 EdramSample(float4 c) {
 #if VARIANT == 0
 Texture2D<float4> src : register(t0);
 float4 ps(float4 p : SV_Position) : SV_Target {
-  float4 c = EdramSample(src.Load(int3(int2(p.xy) - int2(dest_x, 0), 0))) * scale;
+  float4 c = EdramSample(src.Load(int3(int2(p.xy) - dest_offset, 0))) * scale;
   return swap_red_blue != 0u ? c.bgra : c;
 }
 #elif VARIANT == 1
@@ -7563,7 +7684,7 @@ float4 ps(float4 p : SV_Position) : SV_Target {
   float4 sum = 0.0; uint n = 0u;
   [unroll] for (uint i = 0u; i < 4u; ++i) {
     if (i < sample_count && ((sample_mask >> i) & 1u) != 0u) {
-      sum += EdramSample(src.Load(int2(p.xy) - int2(dest_x, 0), i));
+      sum += EdramSample(src.Load(int2(p.xy) - dest_offset, i));
       ++n;
     }
   }
@@ -7572,10 +7693,10 @@ float4 ps(float4 p : SV_Position) : SV_Target {
 }
 #elif VARIANT == 2
 Texture2D<float> src : register(t0);
-float ps(float4 p : SV_Position) : SV_Target { return src.Load(int3(int2(p.xy) - int2(dest_x, 0), 0)); }
+float ps(float4 p : SV_Position) : SV_Target { return src.Load(int3(int2(p.xy) - dest_offset, 0)); }
 #elif VARIANT == 3
 Texture2DMS<float> src : register(t0);
-float ps(float4 p : SV_Position) : SV_Target { return src.Load(int2(p.xy) - int2(dest_x, 0), 0); }
+float ps(float4 p : SV_Position) : SV_Target { return src.Load(int2(p.xy) - dest_offset, 0); }
 #else
 // Box downscale by the resolution scale (sample_count = scale in quarters):
 // guest-sized copy of a scaled resolve destination. Each guest pixel is the
@@ -7583,8 +7704,21 @@ float ps(float4 p : SV_Position) : SV_Target { return src.Load(int2(p.xy) - int2
 // (in quarters: at 1.5x a whole pixel and half of the one shared with the
 // neighbour).
 Texture2D<float4> src : register(t0);
+// Whole scales cover exactly n*n texels with identical box weights.
+// Keep the accumulation order of the fractional path.
+float4 WholeBox(int2 p, int n) {
+  float4 sum = 0.0;
+  [unroll] for (int y = 0; y < n; ++y) {
+    [unroll] for (int x = 0; x < n; ++x)
+      sum += src.Load(int3(p * n + int2(x, y), 0)) * 16.0;
+  }
+  return sum / float(16 * n * n);
+}
 float4 ps(float4 p : SV_Position) : SV_Target {
   int s = int(sample_count);
+  [branch] if (s == 8) return WholeBox(int2(p.xy), 2);
+  [branch] if (s == 12) return WholeBox(int2(p.xy), 3);
+  [branch] if (s == 16) return WholeBox(int2(p.xy), 4);
   int2 lo = int2(p.xy) * s, hi = lo + s;
   float4 sum = 0.0;
   for (int y = lo.y >> 2; y * 4 < hi.y; ++y) {
@@ -7609,7 +7743,7 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       p[0].DescriptorTable.pDescriptorRanges = &range;
       p[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
       p[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-      p[1].Constants.Num32BitValues = 6;
+      p[1].Constants.Num32BitValues = 7;
       p[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
       D3D12_ROOT_SIGNATURE_DESC desc = {};
       desc.NumParameters = 2;
@@ -7673,10 +7807,10 @@ float4 ps(float4 p : SV_Position) : SV_Target {
     // Draws `rect` of the render target into the destination with the
     // exponent bias / sample averaging / format conversion applied.
     // `rect`: the destination rectangle; the source rectangle is it moved
-    // back by `dest_x_offset` (guest texels).
+    // back by the destination offset (guest texels).
     bool ResolveWithShader(RenderTarget &src, HostTexture &dest, const ResolveFormat &rf, const D3D12_RECT &rect,
                            float scale, xenos::CopySampleSelect sample_select, bool swap_red_blue,
-                           uint32_t dest_x_offset, bool quantize_7e3)
+                           uint32_t dest_x_offset, uint32_t dest_y_offset, bool quantize_7e3)
     {
       Frame &f = CurrentFrame();
       if (f.views_used >= kViewsPerFrame)
@@ -7711,13 +7845,14 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       g.device->CreateRenderTargetView(dest.resource.Get(), &rd, rtv);
 
       static const uint32_t kSampleMasks[] = {1, 2, 4, 8, 3, 12, 15, 15};
-      uint32_t constants[6];
+      uint32_t constants[7];
       std::memcpy(&constants[0], &scale, 4);
       constants[1] = kSampleMasks[uint32_t(sample_select) & 7];
       constants[2] = src.samples;
       constants[3] = swap_red_blue ? 1u : 0u;
       constants[4] = ScaleSize(dest_x_offset, dest.scale4);
-      constants[5] = quantize_7e3 ? 1u : 0u;
+      constants[5] = ScaleSize(dest_y_offset, dest.scale4);
+      constants[6] = quantize_7e3 ? 1u : 0u;
 
       Transition(src.resource.Get(), src.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
       Transition(dest.resource.Get(), dest.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -7809,7 +7944,7 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       list->SetGraphicsRootDescriptorTable(0, srv_gpu);
       list->SetGraphicsRoot32BitConstants(1, 4, constants, 0);
       list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-      GpuMark(kGpuResolve);
+      GpuMark(kGpuDownsample);
       Crumb("guest-resolution copy", uint64_t(t.resource.Get()), uint64_t(t.lowres.Get()), t.width, t.height);
       list->DrawInstanced(3, 1, 0, 0);
       t.lowres_generation = t.generation;
@@ -7982,12 +8117,16 @@ static const float2 kDisc[12] = {
   float2(-0.984714, -0.174182), float2(0.843755, -0.536728), float2(-0.259604, 0.965715),
   float2(-0.460907, -0.887448), float2(0.939321, 0.343038), float2(-0.924345, 0.381557),
   float2(0.423846, -0.905734), float2(0.299284, 0.954164)};
-float ao_half(float4 pos : SV_Position) : SV_Target {
+// Carry view depth alongside AO so filtering does not resample the
+// full-size depth texture for every tap. Beyond the AO fade, clamp to
+// finite half precision (including the sky).
+float2 ao_half(float4 pos : SV_Position) : SV_Target {
   int2 h = int2(pos.xy);
   int2 c = FullOf(h);
   float2 px = float2(c) + 0.5;
   float d = DepthAt(c);
-  if (d <= 1e-7) return 1.0;
+  float z = min(ViewZ(d), 65504.0);
+  if (z >= 6000.0) return float2(1.0, z);
   float3 p = ViewPos(px, d);
   float3 pr = ViewPos(px + float2(1, 0), DepthAt(c + int2(1, 0)));
   float3 pl = ViewPos(px - float2(1, 0), DepthAt(c - int2(1, 0)));
@@ -7999,7 +8138,7 @@ float ao_half(float4 pos : SV_Position) : SV_Target {
   if (dot(n, p) > 0.0) n = -n;
   float px_per_unit = rect.w * 0.5 / tan_half.y / p.z;
   float r_px = min(radius * px_per_unit, rect.w * 0.12);
-  if (r_px < 2.0) return 1.0;
+  if (r_px < 2.0) return float2(1.0, z);
   static const float kBayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
   float noise = (kBayer[(h.y & 3) * 4 + (h.x & 3)] + 0.5) / 16.0;
   float2 turn;
@@ -8017,44 +8156,51 @@ float ao_half(float4 pos : SV_Position) : SV_Target {
     occ += max(0.0, dot(v, n) * rsqrt(max(vv, 1e-4)) - 0.15) * falloff;
   }
   float result = saturate(1.0 - occ * (2.0 / float(kSamples)));
-  return lerp(result, 1.0, saturate((p.z - 4000.0) / 2000.0));
+  return float2(lerp(result, 1.0, saturate((p.z - 4000.0) / 2000.0)), z);
+}
+
+// Read the same 2x2 quad of AO and depth in two fetches. The backing
+// texture may extend past the viewport (also for a split-screen view).
+// The sampler clamps at zero, replicate the viewport's high edges here.
+void AoQuad(int2 q, int2 last, out float4 ao, out float4 z) {
+  float2 uv = float2(q + 1) * rcp_size;
+  ao = t0.GatherRed(lin, uv).wzxy;
+  z = t0.GatherGreen(lin, uv).wzxy;
+  if (q.x >= last.x) { ao = ao.xxzz; z = z.xxzz; }
+  if (q.y >= last.y) { ao = ao.xyxy; z = z.xyxy; }
 }
 
 // 4x4 half texels of about the same depth averaged (the pattern's period).
-float ao_blur(float4 pos : SV_Position) : SV_Target {
+float2 ao_blur(float4 pos : SV_Position) : SV_Target {
   int2 h = int2(pos.xy), last = HalfSize() - 1;
-  float z0 = ViewZ(DepthAt(FullOf(h)));
+  float z0 = t0.Load(int3(h, 0)).g;
   float sum = 0.0, wsum = 0.0;
-  [unroll] for (int y = -2; y < 2; ++y) {
-    [unroll] for (int x = -2; x < 2; ++x) {
-      int2 q = clamp(h + int2(x, y), 0, last);
-      float w = saturate(1.0 - abs(ViewZ(DepthAt(FullOf(q))) - z0) / (0.05 * z0)) + 1e-3;
-      sum += t0.Load(int3(q, 0)).r * w;
-      wsum += w;
+  [unroll] for (int y = -2; y < 2; y += 2) {
+    [unroll] for (int x = -2; x < 2; x += 2) {
+      float4 ao, z;
+      AoQuad(h + int2(x, y), last, ao, z);
+      float4 w = saturate(1.0 - abs(z - z0) / (0.05 * z0)) + 1e-3;
+      sum += dot(ao, w);
+      wsum += dot(w, 1.0);
     }
   }
-  return sum / wsum;
+  return float2(sum / wsum, z0);
 }
 
 // The blurred half texels around the pixel, bilinear and of about its depth;
 // raised to the strength's power, multiplies the scene (debug: is it).
 float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
   int2 c = int2(pos.xy), last = HalfSize() - 1;
-  float z0 = ViewZ(DepthAt(c));
+  float z0 = min(ViewZ(DepthAt(c)), 65504.0);
   float2 u = float2(c - int2(rect.xy)) * 0.5;
   int2 h0 = int2(floor(u));
   float2 f = u - float2(h0);
-  float sum = 0.0, wsum = 0.0;
-  [unroll] for (int y = 0; y < 2; ++y) {
-    [unroll] for (int x = 0; x < 2; ++x) {
-      int2 q = clamp(h0 + int2(x, y), 0, last);
-      float bil = (x ? f.x : 1.0 - f.x) * (y ? f.y : 1.0 - f.y);
-      float w = bil * (saturate(1.0 - abs(ViewZ(DepthAt(FullOf(q))) - z0) / (0.05 * z0)) + 1e-3);
-      sum += t0.Load(int3(q, 0)).r * w;
-      wsum += w;
-    }
-  }
-  float o = pow(saturate(sum / max(wsum, 1e-6)), intensity);
+  float4 ao, z;
+  AoQuad(h0, last, ao, z);
+  float4 bil = float2(1.0 - f.x, f.x).xyxy * float2(1.0 - f.y, f.y).xxyy;
+  float4 w = bil * (saturate(1.0 - abs(z - z0) / (0.05 * z0)) + 1e-3);
+  float o = saturate(dot(ao, w) / max(dot(w, 1.0), 1e-6));
+  if (intensity > 1.5) o *= o;
   return float4(o, o, o, 1.0);
 }
 )";
@@ -8278,7 +8424,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       list->SetGraphicsRootDescriptorTable(0, table);
       list->SetGraphicsRoot32BitConstants(1, 12, constants, 0);
       list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-      GpuMark(kGpuResolve);
+      GpuMark(pass == PostPass::kFxaa ? kGpuFxaa : kGpuAo);
       Crumb("post effect", uint32_t(pass), uint64_t(pso), uint64_t(host_rect.right), uint64_t(host_rect.bottom));
       list->DrawInstanced(3, 1, 0, 0);
     }
@@ -8382,37 +8528,39 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       D3D12_RESOURCE_DESC cd = color.resource->GetDesc();
       uint64_t half_w = (cd.Width + 1) / 2;
       uint32_t half_h = (cd.Height + 1) / 2;
-      if (!EnsurePostTexture(g_post.occlusion, g_post.occlusion_desc, g_post.occlusion_state, DXGI_FORMAT_R8_UNORM,
+      if (!EnsurePostTexture(g_post.occlusion, g_post.occlusion_desc, g_post.occlusion_state, DXGI_FORMAT_R16G16_FLOAT,
                              half_w, half_h, true) ||
-          !EnsurePostTexture(g_post.blurred, g_post.blurred_desc, g_post.blurred_state, DXGI_FORMAT_R8_UNORM, half_w,
+          !EnsurePostTexture(g_post.blurred, g_post.blurred_desc, g_post.blurred_state, DXGI_FORMAT_R16G16_FLOAT, half_w,
                              half_h, true))
       {
         return false;
       }
-      ID3D12PipelineState *ao_pso = GetPostPipeline(PostPass::kOcclusionHalf, DXGI_FORMAT_R8_UNORM);
-      ID3D12PipelineState *blur_pso = GetPostPipeline(PostPass::kBlurHalf, DXGI_FORMAT_R8_UNORM);
+      ID3D12PipelineState *ao_pso = GetPostPipeline(PostPass::kOcclusionHalf, DXGI_FORMAT_R16G16_FLOAT);
+      ID3D12PipelineState *blur_pso = GetPostPipeline(PostPass::kBlurHalf, DXGI_FORMAT_R16G16_FLOAT);
       ID3D12PipelineState *up_pso = GetPostPipeline(debug ? PostPass::kUpsampleDebug : PostPass::kUpsample, color.format);
       D3D12_GPU_DESCRIPTOR_HANDLE ao_table, blur_table, up_table;
       DXGI_FORMAT depth_srv = DepthSrvFormat(depth.format);
       if (!ao_pso || !blur_pso || !up_pso ||
-          !PostViews(nullptr, DXGI_FORMAT_R8_UNORM, depth.resource.Get(), depth_srv, ao_table) ||
-          !PostViews(g_post.occlusion.Get(), DXGI_FORMAT_R8_UNORM, depth.resource.Get(), depth_srv, blur_table) ||
-          !PostViews(g_post.blurred.Get(), DXGI_FORMAT_R8_UNORM, depth.resource.Get(), depth_srv, up_table))
+          !PostViews(nullptr, DXGI_FORMAT_R16G16_FLOAT, depth.resource.Get(), depth_srv, ao_table) ||
+          !PostViews(g_post.occlusion.Get(), DXGI_FORMAT_R16G16_FLOAT, depth.resource.Get(), depth_srv, blur_table) ||
+          !PostViews(g_post.blurred.Get(), DXGI_FORMAT_R16G16_FLOAT, depth.resource.Get(), depth_srv, up_table))
       {
         return false;
       }
       float c[12];
       OcclusionConstants(rect, host_rect, level, debug, c);
+      c[0] = 1.0f / float(half_w);
+      c[1] = 1.0f / float(half_h);
       LONG hw = (host_rect.right - host_rect.left + 1) / 2, hh = (host_rect.bottom - host_rect.top + 1) / 2;
       const D3D12_RECT half_rect = {0, 0, hw, hh};
       Transition(depth.resource.Get(), depth.state,
                  D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_DEPTH_READ);
       Transition(g_post.occlusion.Get(), g_post.occlusion_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-      DrawPost(PostPass::kOcclusionHalf, ao_pso, TransientRtv(g_post.occlusion.Get(), DXGI_FORMAT_R8_UNORM),
+      DrawPost(PostPass::kOcclusionHalf, ao_pso, TransientRtv(g_post.occlusion.Get(), DXGI_FORMAT_R16G16_FLOAT),
                g_post.occlusion_desc.Width, g_post.occlusion_desc.Height, half_rect, ao_table, c);
       Transition(g_post.occlusion.Get(), g_post.occlusion_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
       Transition(g_post.blurred.Get(), g_post.blurred_state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-      DrawPost(PostPass::kBlurHalf, blur_pso, TransientRtv(g_post.blurred.Get(), DXGI_FORMAT_R8_UNORM),
+      DrawPost(PostPass::kBlurHalf, blur_pso, TransientRtv(g_post.blurred.Get(), DXGI_FORMAT_R16G16_FLOAT),
                g_post.blurred_desc.Width, g_post.blurred_desc.Height, half_rect, blur_table, c);
       Transition(g_post.blurred.Get(), g_post.blurred_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
       Transition(color.resource.Get(), color.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
@@ -8564,6 +8712,19 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     NativeLog("pipeline storage: %zu shaders, %zu pipelines to prepare\n", g.prewarm_compiled.size(),
               g.prewarm_pipelines.size());
     return uint32_t(g.prewarm_compiled.size());
+  }
+
+  // During startup the command thread has not started yet. Drain the same
+  // completion queue as RendererDraw, without advancing the frame counter.
+  uint32_t RendererPendingPipelines(bool advance)
+  {
+    if (advance && (!g.prewarm_pipelines.empty() || !g.pso_queued.empty()))
+    {
+      if (!Ready())
+        return 0;
+      PrewarmStep(true);
+    }
+    return uint32_t(g.prewarm_pipelines.size() + g.pso_queued.size());
   }
 
   void RendererDraw(Pm4Consumer &pm4, const DrawPacket &d, ShaderCache &shaders)
@@ -8781,6 +8942,20 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     }
 
     timer.Mark(2);
+    // Scaleform text runs. c8 is the label origin in clip space, c0.a the highlight.
+    if (ao2::mp::IsVersus() && vs->shader->ucode_data_hash() == 0x7A6181495DF9A85Cull && ps &&
+        ps->shader->ucode_data_hash() == 0x25091952FFCED3DAull)
+    {
+      auto f = r.Get<xenos::xe_gpu_texture_fetch_t>(XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0);
+      if (f.size_2d.width == 1023 && f.size_2d.height == 511)
+      {
+        unsigned v = (r.v[XE_GPU_REG_SQ_VS_CONST] & 511) + 8;
+        unsigned p = r.v[XE_GPU_REG_SQ_PS_CONST] & 511;
+        if (v < 512)
+          mp_ui::Label(std::bit_cast<float>(r.v[0x4000 + v * 4]), std::bit_cast<float>(r.v[0x4001 + v * 4]),
+                       std::bit_cast<float>(r.v[0x4003 + p * 4]), draw_count);
+      }
+    }
     TraceDraw(r, d, vs, ps);
     UploadVertexRanges(vs, r, index_fetch ? (d.index_base & 0x1FFFFFFF) : 0,
                        index_fetch ? draw_count * (d.index_format == xenos::IndexFormat::kInt32 ? 4u : 2u) : 0);
@@ -8820,7 +8995,11 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     }
     timer.Mark(6);
 
-    Viewport vp = ComputeViewport(r, rt_width, rt_height, ps && ps->shader->writes_depth());
+    const bool tiled_scene = key.samples == 2 && ds && color_rts[0] && ds->height > rt_height &&
+                             depth_control.z_enable && !rect && ao2::mp::IsVersus();
+    Viewport vp = ComputeViewport(r, rt_width, rt_height, ps && ps->shader->writes_depth(),
+                                  tiled_scene ? ds->height : rt_height);
+    const auto original_viewport = vp.viewport;
     // The depth-of-field quad can be authored against either the local view
     // or the 1280x720 scene buffer. Both forms use the same local viewport
     // and UVs. Only expand axes whose positions are relative to the buffer.
@@ -8872,6 +9051,21 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
             }
           }
         }
+      }
+    }
+
+    if (ps && ps->shader->ucode_data_hash() == kDofCompositePs && ao2::camera::ScopeTraceActive())
+    {
+      static uint64_t next_scope_report = 0;
+      if (g.frame_number >= next_scope_report)
+      {
+        NativeLog("scope DoF frame %llu vs=%016llX guest=%ux%u rt=%ux%u viewport=%g,%g %gx%g -> %gx%g scissor=%ld,%ld,%ld,%ld\n",
+                  (unsigned long long)g.frame_number, (unsigned long long)vs->shader->ucode_data_hash(),
+                  ao2::aspect::GuestWidth(), ao2::aspect::GuestHeight(), rt_width, rt_height,
+                  original_viewport.TopLeftX, original_viewport.TopLeftY, original_viewport.Width,
+                  original_viewport.Height, vp.viewport.Width, vp.viewport.Height, vp.scissor.left,
+                  vp.scissor.top, vp.scissor.right, vp.scissor.bottom);
+        next_scope_report = g.frame_number + 30;
       }
     }
     Trace("    viewport %.0f,%.0f %.0fx%.0f z %g..%g (guest z scale %g offset %g%s) scissor %d,%d-%d,%d\n",
@@ -8991,7 +9185,8 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       }
     }
     D3D12_GPU_VIRTUAL_ADDRESS vs_constants = UploadFloatConstants(r, false);
-    D3D12_GPU_VIRTUAL_ADDRESS ps_constants = UploadFloatConstants(r, true, ps ? ps->shader->ucode_data_hash() : 0);
+    D3D12_GPU_VIRTUAL_ADDRESS ps_constants = ps ? UploadFloatConstants(r, true, ps->shader->ucode_data_hash())
+                                               : vs_constants;
     D3D12_GPU_VIRTUAL_ADDRESS sys_constants = Upload(&sys, sizeof(sys));
     D3D12_GPU_VIRTUAL_ADDRESS ib = indices.empty() ? 0 : Upload(indices.data(), indices.size() * 4, 4);
     if (!vs_constants || !ps_constants || !sys_constants || (!indices.empty() && !ib))
@@ -9373,8 +9568,36 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       // that texture) goes into that texture at its column instead of a
       // texture of its own that only the first 800 columns of hold anything.
       std::unique_ptr<HostTexture> *merged = nullptr;
-      uint32_t dest_x_offset = 0, merged_base = dest_base;
-      if (is_depth)
+      uint32_t dest_x_offset = 0, dest_y_offset = 0, merged_base = dest_base;
+      // Tiled MSAA reuses the same EDRAM for successive horizontal strips.
+      // Versus resolves rows 512..719 from local rows 0..207 with window Y
+      // -512 and a destination advanced by 512 rows (8 B/px HDR, 4 B/px Z).
+      // Match the exact earlier resolve, not another texture in the same range.
+      const int32_t row = -int32_t(window_offset.window_y_offset);
+      if (src->samples > 1 && row > 0 && row % 32 == 0 && window_offset.window_x_offset == 0 &&
+          x0 == 0 && y0 == 0 && uint32_t(y1 + row) <= h)
+      {
+        const uint32_t stride = ((w + 31) & ~31u) * BytesPerTexel(rf.unorm);
+        const uint32_t delta = uint32_t(row) * stride;
+        if (delta <= dest_base)
+        {
+          auto it = g.resolved.find(dest_base - delta);
+          if (it != g.resolved.end() && it->second)
+          {
+            auto &top = *it->second;
+            if (top.resource && top.last_frame == g.frame_number && top.from_depth == is_depth &&
+                top.format == rf.unorm && top.width == w && top.height >= h && top.scale4 == src->scale4)
+            {
+              merged = &it->second;
+              merged_base = it->first;
+              dest_y_offset = uint32_t(row);
+              if (g_trace)
+                Trace("    MSAA strip %08X -> %08X rows %d..%d\n", dest_base, merged_base, row, row + y1);
+            }
+          }
+        }
+      }
+      if (is_depth && !merged)
       {
         const uint32_t tile_bytes = 32 * 32 * BytesPerPixel(rf.unorm);
         const uint32_t band_bytes = ((w + 31) & ~31u) * 32 * BytesPerPixel(rf.unorm);
@@ -9522,9 +9745,9 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         ++g.resolves_copied;
       }
       else if (ResolveWithShader(*src, *tex, rf,
-                                 D3D12_RECT{rect.left + LONG(dest_x_offset), rect.top, rect.right + LONG(dest_x_offset),
-                                            rect.bottom},
-                                 scale, copy.copy_sample_select, swap_red_blue, dest_x_offset, quantize_7e3))
+                                 D3D12_RECT{rect.left + LONG(dest_x_offset), rect.top + LONG(dest_y_offset),
+                                            rect.right + LONG(dest_x_offset), rect.bottom + LONG(dest_y_offset)},
+                                 scale, copy.copy_sample_select, swap_red_blue, dest_x_offset, dest_y_offset, quantize_7e3))
       {
         ++g.resolves_drawn;
       }
@@ -9541,7 +9764,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       }
       if (!is_depth && w >= 640 && h >= 360)
       {
-        g.present_address = dest_base;
+        g.present_address = merged_base;
       }
       // Small results (luminance reductions...) may be read by the CPU.
       uint32_t guest_bpp = FormatInfo::Get(uint32_t(dest_info.copy_dest_format))->bits_per_pixel / 8;
@@ -9732,6 +9955,17 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     }
     g.occlusion_ended.push_back(q);
     return true;
+  }
+
+  void RendererInvalidateOcclusionResult(uint32_t address)
+  {
+    const auto reused = [address](const OcclusionQuery &q) { return q.address == address; };
+    std::erase_if(g.occlusion_ended, reused);
+    // Wait for any in-progress write before the command processor sets the
+    // markers, then remove the old result even if the new markers match its
+    // saved bytes exactly.
+    std::lock_guard lock(g.occlusion_mutex);
+    std::erase_if(g.occlusion_pending, reused);
   }
 
   volatile uint32_t &OcclusionResultGeneration()
@@ -10114,6 +10348,13 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
             0.0f,
             1.0f / src_w,
             1.0f / src_h};
+        if (ao2::camera::ScopeTraceActive() && scope_samples % 30 == 1)
+        {
+          NativeLog("scope present frame %llu source=%gx%g uv=%g,%g window=%ux%u viewport=%g,%g %gx%g DoF=%d AA=%d\n",
+                    (unsigned long long)g.frame_number, src_w, src_h, blit_constants[0], blit_constants[1],
+                    g.swapchain_width, g.swapchain_height, vp.TopLeftX, vp.TopLeftY, vw, vh,
+                    int(REXCVAR_GET(ao2_depth_of_field)), int(REXCVAR_GET(ao2_antialiasing)));
+        }
         uint32_t swap_flag = source->red_blue_swapped ? 1u : 0u;
         std::memcpy(&blit_constants[2], &swap_flag, 4);
         g.bound.valid = false;
@@ -10143,6 +10384,8 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         StampFrameNumber(g.backbuffer_rtv[bb_index]);
       }
       DrawOverlay(bb_index);
+      if (ao2::mp::IsVersus() && g_trace)
+        CaptureTexture(bb, bb_state, DXGI_FORMAT_R8G8B8A8_UNORM, "mp_overlay");
       Transition(bb, bb_state, D3D12_RESOURCE_STATE_PRESENT);
     }
     if (CloseList())
@@ -10192,6 +10435,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     CurrentFrame().fence_value = ++g.fence_value;
     g.queue->Signal(g.fence.Get(), g.fence_value);
     g.frame_index = (g.frame_index + 1) % kFrameCount;
+    if (ao2::mp::IsVersus()) mp_ui::EndFrame();
     ++g.frame_number;
     g_running.store(true, std::memory_order_relaxed);
     ApplyRequestedScale();

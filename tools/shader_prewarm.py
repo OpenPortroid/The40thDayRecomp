@@ -13,7 +13,7 @@ VERSION = 1
 PIPELINE_KEY_SIZE = 64
 
 
-def read_shaders(path):
+def read_shaders(path, pipelines):
     with path.open("rb") as source:
         if source.read(HEADER.size) != HEADER.pack(MAGIC, VERSION, PIPELINE_KEY_SIZE):
             raise ValueError(f"{path}: unsupported pipeline storage format")
@@ -22,7 +22,11 @@ def read_shaders(path):
             offset = source.tell() - 1
             if tag == b"P":
                 size = PIPELINE_KEY_SIZE + 32  # Four uint64_t shader IDs, then PipelineKey.
-                if len(source.read(size)) == size:
+                record = source.read(size)
+                if len(record) == size:
+                    if any(record[32:48]):
+                        raise ValueError(f"{path}: non-null shader pointers at offset {offset}")
+                    pipelines.add(record)
                     continue
             elif tag == b"S":
                 header = source.read(SHADER.size)
@@ -42,11 +46,12 @@ def main():
     parser.add_argument("captures", nargs="+", type=Path, help="pipelines.bin files from the same game mode")
     args = parser.parse_args()
     shaders = {}
+    pipelines = set()
     try:
         for path in args.captures:
             if path.resolve() == args.output.resolve():
                 raise ValueError("the catalog must be separate from the source captures")
-            for key, record in read_shaders(path):
+            for key, record in read_shaders(path, pipelines):
                 if shaders.setdefault(key, record) != record:
                     raise ValueError(f"{path}: conflicting microcode for {key}")
         if not shaders:
@@ -58,12 +63,14 @@ def main():
                 target.write(HEADER.pack(MAGIC, VERSION, PIPELINE_KEY_SIZE))
                 for key in sorted(shaders):
                     target.write(b"S" + shaders[key])
+                for record in sorted(pipelines):
+                    target.write(b"P" + record)
             temporary.replace(args.output)
         finally:
             temporary.unlink(missing_ok=True)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
-    print(f"{len(shaders)} shader variants -> {args.output}")
+    print(f"{len(shaders)} shader variants, {len(pipelines)} pipelines -> {args.output}")
 
 
 if __name__ == "__main__":

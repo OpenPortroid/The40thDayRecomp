@@ -547,6 +547,7 @@ namespace ao2::ea
       uint32_t pid = 0;
       uint64_t uid = 0;
       std::string name;
+      std::weak_ptr<TheaterConn> connection;
     };
 
     struct Game
@@ -554,7 +555,15 @@ namespace ao2::ea
       uint32_t gid = 0;
       std::shared_ptr<TheaterConn> host;
       Fields fields; // CGAM, updated by UGAM
-      int joined = 1;
+      std::map<uint32_t, std::weak_ptr<TheaterConn>> pending;
+      // CGAM reserves the host slot even before its own EGRS.
+      int Joined() const
+      {
+        int count = 1;
+        for (const auto &player : players)
+          if (player.connection.lock() != host) ++count;
+        return count;
+      }
       std::string xnaddr;          // host's R-XNADDR
       std::vector<Player> players; // entered (EGEG sent), the host first
     };
@@ -565,7 +574,6 @@ namespace ao2::ea
       std::map<uint32_t, Game> games;
       uint32_t next_gid = 1;
       uint32_t next_pid = 1;
-      std::map<uint32_t, std::weak_ptr<TheaterConn>> pending; // pid -> entering player
       std::map<uint64_t, std::string> names;                  // userId -> gamertag
       std::map<uint64_t, std::string> xuids;                  // userId -> XUID (decimal)
       // What the game keeps on EA's servers (ea_server_data.txt, see LoadData).
@@ -787,29 +795,37 @@ namespace ao2::ea
           {
             std::lock_guard lock(state().mutex);
             auto it = state().entitlements.find(uid_);
-            if (it != state().entitlements.end())
+            std::vector<State::Entitlement> available;
+            if (it != state().entitlements.end()) available = it->second;
+            // Extraction became available to every player a month after release.
+            if (product == "OFB-AO3X:18553" &&
+                std::none_of(available.begin(), available.end(), [](const auto &e) {
+                  return e.product == "OFB-AO3X:18553" && e.tag == "Survival_Mode_360";
+                }))
             {
-              for (size_t i = 0; i < it->second.size(); ++i)
+              available.push_back({"Ao2TFD360_survival", "Survival_Mode_360", product, "127880",
+                                   "2010-02-15T00:00:00Z"});
+            }
+            for (size_t i = 0; i < available.size(); ++i)
+            {
+              const auto &e = available[i];
+              if ((!group.empty() && e.group != group) || (!tag.empty() && e.tag != tag) ||
+                  (!product.empty() && e.product != product) || (!project.empty() && e.project != project))
               {
-                const auto &e = it->second[i];
-                if ((!group.empty() && e.group != group) || (!tag.empty() && e.tag != tag) ||
-                    (!product.empty() && e.product != product) || (!project.empty() && e.project != project))
-                {
-                  continue;
-                }
-                std::string pre = "entitlements." + std::to_string(n++) + ".";
-                out.emplace_back(pre + "entitlementId", std::to_string(i + 1));
-                out.emplace_back(pre + "entitlementTag", e.tag);
-                out.emplace_back(pre + "groupName", e.group);
-                out.emplace_back(pre + "productId", e.product);
-                out.emplace_back(pre + "projectId", e.project);
-                out.emplace_back(pre + "userId", std::to_string(uid_));
-                out.emplace_back(pre + "grantDate", e.granted);
-                out.emplace_back(pre + "terminationDate", "");
-                out.emplace_back(pre + "status", "ACTIVE");
-                out.emplace_back(pre + "statusReasonCode", "");
-                out.emplace_back(pre + "version", "0");
+                continue;
               }
+              std::string pre = "entitlements." + std::to_string(n++) + ".";
+              out.emplace_back(pre + "entitlementId", std::to_string(i + 1));
+              out.emplace_back(pre + "entitlementTag", e.tag);
+              out.emplace_back(pre + "groupName", e.group);
+              out.emplace_back(pre + "productId", e.product);
+              out.emplace_back(pre + "projectId", e.project);
+              out.emplace_back(pre + "userId", std::to_string(uid_));
+              out.emplace_back(pre + "grantDate", e.granted);
+              out.emplace_back(pre + "terminationDate", "");
+              out.emplace_back(pre + "status", "ACTIVE");
+              out.emplace_back(pre + "statusReasonCode", "");
+              out.emplace_back(pre + "version", "0");
             }
           }
           out.insert(out.begin() + 1, {"entitlements.[]", std::to_string(n)});
@@ -942,7 +958,8 @@ namespace ao2::ea
           }
           else
           {
-            std::erase_if(it->second.players, [&](const Player &pl) { return pl.uid == uid_; });
+            std::erase_if(it->second.players, [&](const Player &pl) { return pl.connection.lock().get() == this; });
+            std::erase_if(it->second.pending, [&](const auto &entry) { return entry.second.lock().get() == this; });
             ++it;
           }
         }
@@ -984,9 +1001,9 @@ namespace ao2::ea
                     {"N", Get(game.fields, "NAME", game.host->name())},
                     {"I", IpString(host_ip)},
                     {"P", Get(game.fields, "PORT", "1000")},
-                    {"JP", std::to_string(game.joined)},
+                    {"JP", std::to_string(game.Joined())},
                     {"QP", "0"},
-                    {"AP", std::to_string(game.joined)},
+                    {"AP", std::to_string(game.Joined())},
                     {"MP", Get(game.fields, "MAX-PLAYERS", "2")},
                     {"PL", "XBOX360"},
                     {"TYPE", Get(game.fields, "TYPE", "G")},
@@ -1065,7 +1082,7 @@ namespace ao2::ea
             std::lock_guard lock(st.mutex);
             for (const auto &[gid, g] : st.games)
             {
-              players += g.joined;
+              players += g.Joined();
             }
           }
           Send("PCNT", 0, {{"TID", tid}, {"LID", Get(f, "LID", "1")}, {"COUNT", std::to_string(players)}});
@@ -1128,7 +1145,7 @@ namespace ao2::ea
             for (const auto &[gid, g] : st.games)
             {
               uint64_t max = ToU64(Get(g.fields, "MAX-PLAYERS", "2"), 2);
-              if (g.host.get() == this || g.host->closed() || uint64_t(g.joined) >= max ||
+              if (g.host.get() == this || g.host->closed() || uint64_t(g.Joined()) >= max ||
                   (not_private && PrivateGame(g.fields)))
               {
                 continue;
@@ -1214,10 +1231,6 @@ namespace ao2::ea
           {
             std::lock_guard lock(st.mutex);
             auto it = st.games.find(gid_);
-            if (it != st.games.end() && it->second.joined > 1)
-            {
-              it->second.joined--;
-            }
             if (it != st.games.end())
             {
               uint32_t pid = uint32_t(ToU64(Get(f, "PID")));
@@ -1284,7 +1297,7 @@ namespace ao2::ea
               it->second.xnaddr = Get(f, "R-XNADDR");
             }
             pid = st.next_pid++;
-            st.pending[pid] = self();
+            it->second.pending[pid] = self();
           }
           auto x = st.xuids.find(uid_);
           xuid = x != st.xuids.end() ? x->second : Get(f, "R-U-XUID", "0");
@@ -1333,26 +1346,27 @@ namespace ao2::ea
         uint32_t pid = uint32_t(ToU64(Get(f, "PID")));
         std::shared_ptr<TheaterConn> joiner;
         Game game;
-        bool have_game = false;
+        bool have_game = false, full = false;
         {
           std::lock_guard lock(st.mutex);
-          auto p = st.pending.find(pid);
-          if (p != st.pending.end())
-          {
-            joiner = p->second.lock();
-            st.pending.erase(p);
-          }
           auto it = st.games.find(gid_);
           if (it != st.games.end())
           {
-            if (joiner && joiner.get() != this && Get(f, "ALLOWED", "1") == "1")
-            {
-              it->second.joined++;
-            }
+            auto &g = it->second;
+            auto request = g.pending.extract(pid);
+            if (!request.empty()) joiner = request.mapped().lock();
+            if (joiner && joiner->closed()) joiner.reset();
             if (joiner && Get(f, "ALLOWED", "1") == "1")
             {
-              std::erase_if(it->second.players, [&](const Player &pl) { return pl.uid == joiner->uid(); });
-              it->second.players.push_back({pid, joiner->uid(), joiner->name()});
+              auto same = [&](const Player &pl) { return pl.uid == joiner->uid(); };
+              auto max_players = ToU64(Get(g.fields, "MAX-PLAYERS", "2"), 2);
+              full = joiner != g.host && uint64_t(g.Joined()) >= max_players &&
+                     std::none_of(g.players.begin(), g.players.end(), same);
+              if (!full)
+              {
+                std::erase_if(g.players, same);
+                g.players.push_back({pid, joiner->uid(), joiner->name(), joiner});
+              }
             }
             game = it->second;
             have_game = true;
@@ -1364,11 +1378,11 @@ namespace ao2::ea
           return;
         }
         std::string gid = std::to_string(game.gid);
-        if (Get(f, "ALLOWED", "1") != "1")
+        if (full || Get(f, "ALLOWED", "1") != "1")
         {
           joiner->SendT("EGEG", {{"TID", "0"}, {"LID", "1"}, {"GID", gid}, {"REASON", Get(f, "REASON", "0")}},
                         "jden");
-          Log("host %s refused %s (reason %s)", name_.c_str(), joiner->name().c_str(),
+          Log(full ? "host %s full, refused %s (reason %s)" : "host %s refused %s (reason %s)", name_.c_str(), joiner->name().c_str(),
               Get(f, "REASON", "0").c_str());
           return;
         }
@@ -1549,12 +1563,12 @@ namespace ao2::ea
       for (const auto &[gid, g] : st.games)
       {
         uint64_t max = ToU64(Get(g.fields, "MAX-PLAYERS", "2"), 2);
-        if (!g.host || g.host->closed() || g.host->name().empty() || g.xnaddr.empty() || uint64_t(g.joined) >= max ||
+        if (!g.host || g.host->closed() || g.host->name().empty() || g.xnaddr.empty() || uint64_t(g.Joined()) >= max ||
             PrivateGame(g.fields) || Get(g.fields, "B-U-Mode", "CAMPAIGN") != "CAMPAIGN")
         {
           continue;
         }
-        out += g.host->name() + "\t" + Get(g.fields, "B-U-Friendly") + "\t" + std::to_string(g.joined) + "\t" +
+        out += g.host->name() + "\t" + Get(g.fields, "B-U-Friendly") + "\t" + std::to_string(g.Joined()) + "\t" +
                std::to_string(max) + "\t" + Get(g.fields, "B-U-Difficulty") + "\t" + IpString(g.host->peer_ip()) + "\n";
       }
       return out;
@@ -2042,7 +2056,7 @@ namespace ao2::ea
       out->host_xuid = x != st.xuids.end() ? ToU64(x->second) : 0;
       out->is_private = PrivateGame(g.fields);
       out->chapter = Get(g.fields, "B-U-Friendly");
-      out->players = g.joined;
+      out->players = g.Joined();
       out->max_players = int(ToU64(Get(g.fields, "MAX-PLAYERS", "2"), 2));
       out->map = Get(g.fields, "B-U-Map");
       return out->session_id != 0 && out->xnaddr.size() == 36;

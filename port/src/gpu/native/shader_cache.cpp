@@ -417,7 +417,7 @@ namespace ao2::gpu
     compiler_started_ = true;
     HRESULT hr = ShaderCompiler()(hlsl.data(), hlsl.size(), nullptr, nullptr, nullptr, "main",
                                   type == xenos::ShaderType::kVertex ? "vs_5_1" : "ps_5_1",
-                                  D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+                                  D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &errors);
     if (SUCCEEDED(hr) && code)
     {
       auto *p = static_cast<const uint8_t *>(code->GetBufferPointer());

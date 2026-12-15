@@ -28,6 +28,7 @@
 //    (keyboard_prompts.cpp). Esc itself is menu_mouse.cpp's.
 // All of that is pad input, so online co-op's lockstep carries it as it is.
 #include "shooter_keys.h"
+#include "mp_mode.h"
 
 #include "menu_mouse.h"
 #include "mouse_aim.h"
@@ -109,7 +110,8 @@ namespace
   public:
     void OnMouseWheel(rex::ui::MouseEvent &e) override
     {
-      if (!g_hwnd || GetForegroundWindow() != g_hwnd || e.scroll_y() == 0)
+      if (!g_hwnd || GetForegroundWindow() != g_hwnd || e.scroll_y() == 0 ||
+          (ao2::mp::IsVersus() && (mp_ui::MenuVisible() || ao2::menu::IsOpen())))
       {
         return;
       }
@@ -497,10 +499,18 @@ namespace ao2::shooterkeys
       return;
     }
     // In split-screen the other camera can keep turning under the shop.
-    bool in_game = ao2::mouse::PlayerInControl() && !ao2::menumouse::MenuUp();
+    bool in_game = (ao2::mp::IsVersus() || ao2::mouse::PlayerInControl()) && !ao2::menumouse::MenuUp();
     Move(state, in_game);
     Aim(state, in_game);
     ApplyMenuKeys(state);
+    if (ao2::mp::IsVersus() && !in_game)
+    {
+      std::lock_guard lock(g_mutex);
+      g_notches.clear();
+      g_scroll = 0;
+      g_tap_active = false;
+      return;
+    }
     uint32_t tap = WheelTap(in_game);
     if (tap & 0xFFFF)
     {

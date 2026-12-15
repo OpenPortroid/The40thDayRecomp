@@ -18,6 +18,10 @@
 #include <rex/ui/virtual_key.h>
 #include <rex/ui/window.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -28,6 +32,8 @@ REXCVAR_DEFINE_BOOL(mnk_mode, false, "Input", "Enable keyboard/mouse controller 
 REXCVAR_DEFINE_BOOL(mnk_mouse, false, "Input",
                     "Use the mouse for the right stick. Off means the right stick comes "
                     "from the keybind_rstick_* keys only");
+REXCVAR_DEFINE_BOOL(mnk_mouse_warp, false, "Input",
+                    "Use cursor recentering instead of relative mouse input");
 REXCVAR_DEFINE_DOUBLE(mnk_sensitivity, 1.0, "Input", "Mouse sensitivity for right stick")
     .range(0.01, 10.0);
 REXCVAR_DEFINE_BOOL(mnk_mouse_to_stick, true, "Input",
@@ -487,6 +493,33 @@ void MnkInputDriver::ApplyMouseCaptureFromUIThread() {
   // state on the same thread that changes the SDL mouse capture.
   bool should_capture = has_focus_ && IsEnabled() && REXCVAR_GET(mnk_mouse) &&
                         IsMouseLookActive() && is_active();
+#ifdef _WIN32
+  // SDL ignores legacy motion and buttons while raw input is enabled.
+  // Some overlays redirect that stream. Require a sustained mismatch so
+  // normal event queue latency cannot switch a healthy device to warp mode.
+  if (should_capture && mouse_captured_ && relative_mouse_mode_) {
+    bool missed = false;
+    {
+      std::lock_guard lock(state_mutex_);
+      for (int vk : {VK_LBUTTON, VK_RBUTTON}) {
+        if ((GetAsyncKeyState(vk) & 0x8000) && !key_down_[vk])
+          missed = true;
+      }
+    }
+    const auto now = GetTickCount64();
+    if (!missed || !missed_button_since_)
+      missed_button_since_ = missed ? now : 0;
+    else if (now - missed_button_since_ >= 250) {
+      window->SetRelativeMouseMode(false);
+      relative_mouse_mode_ = false;
+      use_warp_mouse_ = true;
+      window->WarpMouseToCenter(prev_mouse_x_, prev_mouse_y_);
+      REXLOG_WARN("Missing SDL mouse buttons in relative mode, using cursor recentering");
+    }
+  } else {
+    missed_button_since_ = 0;
+  }
+#endif
   if (should_capture == mouse_captured_) {
     return;
   }
@@ -498,7 +531,8 @@ void MnkInputDriver::ApplyMouseCaptureFromUIThread() {
   precapture_cursor_visibility_ = window->GetCursorVisibility();
   window->SetCursorVisibility(rex::ui::Window::CursorVisibility::kHidden);
   window->CaptureMouse();
-  relative_mouse_mode_ = window->SetRelativeMouseMode(true);
+  relative_mouse_mode_ = !use_warp_mouse_ && !REXCVAR_GET(mnk_mouse_warp) &&
+                         window->SetRelativeMouseMode(true);
   if (!relative_mouse_mode_) {
     REXLOG_WARN("Pointer lock unavailable, mouse look falls back to recentering the cursor");
     window->WarpMouseToCenter(prev_mouse_x_, prev_mouse_y_);

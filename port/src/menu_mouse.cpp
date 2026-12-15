@@ -36,6 +36,7 @@
 #include "menu_settings.h"
 #include "mouse_aim.h"
 #include "mp_launch.h"
+#include "mp_mode.h"
 #include "port_dialog.h"
 #include "split_join.h"
 #include "subtitles.h"
@@ -1613,6 +1614,7 @@ namespace
 
   uint32_t pending_tab_view = 0;
   int pending_tab = -1;
+  bool pending_tab_rebuild = false;
 
   Target ShopTarget(PPCContext &ctx, uint8_t *base, uint32_t view, int32_t x, int32_t y)
   {
@@ -1778,6 +1780,7 @@ namespace
     {
       pending_tab = t.index;
       pending_tab_view = view;
+      pending_tab_rebuild = false;
       return 0;
     }
     if (t.id >= kShopCategoryId && t.id < kShopPartId)
@@ -1801,11 +1804,9 @@ namespace
     return 0;
   }
 
-  // Every poll with the shop up: a tab switches at once. The pad's handler
-  // builds the new tab's list kWeaponTypeTimeout (500 ms) after the tab is
-  // highlighted (mWeaponTypeTimeout, highlightWeapon) and takes no other
-  // LT / RT for kCategorySwapTimeout (mCategorySwapTimeout, OnEndTimeout):
-  // only the list rebuild is run now.
+  // Move the highlight to the clicked tab within one poll. The highlight
+  // callback schedules the list rebuild; finish it once the destination
+  // is selected. The native LT/RT handlers keep their own timing.
   void ShopTick(PPCContext &ctx, uint8_t *base, uint32_t view)
   {
     if (pending_tab < 0 || pending_tab_view != view) return;
@@ -1816,23 +1817,27 @@ namespace
       pending_tab = -1;
       return;
     }
-    // Let the movie finish rebuilding the current weapon list before another
-    // selection. A burst of clicks replaces the destination, not the timer.
-    Value timer = GetVariable(ctx, base, view, kScreen + ".mWeaponTypeTimeout");
-    if ((timer.type != kTypeUndefined && timer.type != kTypeNull) || ShopBusy(ctx, base, view)) return;
-    int current = int(Number(ctx, base, view, kScreen + ".mWeaponTypeSelection", -1));
-    if (current == pending_tab || current < 0)
+    const std::string selection = kScreen + ".mWeaponTypeSelection";
+    if (!pending_tab_rebuild)
     {
-      pending_tab = -1;
-      return;
+      if (ShopBusy(ctx, base, view))
+        return;
+      if (Number(ctx, base, view, selection) == pending_tab ||
+          !StepGroupTo(ctx, base, view, group, selection, pending_tab))
+      {
+        pending_tab = -1;
+        return;
+      }
+      pending_tab_rebuild = true;
+      Invoke(ctx, base, view, kScreen + ".playSound", {"Play_WC_Scroll_Weapon_Class"});
     }
-    static uint32_t last_step = 0;
-    if (GetTickCount() - last_step < 500) return;
-    last_step = GetTickCount();
-    Value selected = Invoke(ctx, base, view, group + (pending_tab < current ? ".highlightPreviousControl" : ".highlightNextControl"), {});
-    if (selected.type != kTypeNumber || selected.n < 0 || selected.n == pending_tab)
+    if (Number(ctx, base, view, selection) == pending_tab)
+    {
+      const Value timer = GetVariable(ctx, base, view, kScreen + ".mWeaponTypeTimeout");
+      if (timer.type != kTypeUndefined && timer.type != kTypeNull)
+        Invoke(ctx, base, view, kScreen + ".highlightWeapon", {});
       pending_tab = -1;
-
+    }
   }
 
   // The wheel on the parts (mode 1) scrolls them; on the categories, and
@@ -2202,7 +2207,7 @@ namespace ao2::menumouse
 {
   void Attach(rex::ui::Window *window) { g_window = window; }
 
-  bool MenuUp() { return g_menu_up.load(std::memory_order_relaxed); }
+  bool MenuUp() { return ao2::mp::IsVersus() ? mp_ui::MenuVisible() : g_menu_up.load(std::memory_order_relaxed); }
 
   int ShopOwner() { return g_shop_owner.load(std::memory_order_relaxed); }
 
@@ -2773,11 +2778,7 @@ namespace ao2::menumouse
       buttons |= uint16_t(click);
       changed = true;
     }
-    // Versus on the main menu (A from the pad, the keyboard or a click): the
-    // multiplayer is another executable, not in the port (mp_launch.cpp).
-    // Taken, the menu closes for good while the engine exits into it, so the
-    // press is kept from the game and a window says why. Its item is the
-    // second holder, resizableRight_4.
+    // Keep the menu open if the separate Versus installation is missing.
     {
       bool a = (buttons & kButtonA) != 0;
       if (a && !g_versus_a && !g_popup.open && top_menu && top_menu->name == kMainMenu && !g_exit.highlighted)
@@ -2786,7 +2787,7 @@ namespace ao2::menumouse
         Value holder = GetVariable(ctx, base, top_menu->view,
                                    Control(kScreen + ".mHighlightGroup", sel) + ".mView.mClip._parent._name",
                                    kTypeString);
-        if (sel >= 0 && holder.type == kTypeString && holder.s == "resizableRight_4")
+        if (sel >= 0 && holder.type == kTypeString && holder.s == "resizableRight_4" && !ao2::mp::Available())
         {
           g_a_held = true;
           if (REXCVAR_GET(ao2_game_popups))
@@ -2798,7 +2799,7 @@ namespace ao2::menumouse
           {
             ao2::mp::ShowVersusNotice();
           }
-          Logf("versus taken away: the multiplayer executable is not ported\n");
+          Logf("versus taken away: missing multiplayer files\n");
         }
       }
       // Campaign Mode's split-screen item: the port's window, where each

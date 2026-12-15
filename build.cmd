@@ -6,7 +6,7 @@ rem   build.cmd pdb       release with debug symbols
 rem   build.cmd codegen   regenerate the recompiled code from port\assets\default.xex + default.xexp (TU3)
 rem                       (after changing the manifest, default_functions.toml or midasm_hooks.toml)
 rem   build.cmd codegen-mp the same for Versus, port\assets\AO3MPGame-XeReleaseLTCG.xex + .xexp -> port\mp
-rem                       (ao40mp.exe, built next to ao40recomp.exe once port\mp\generated is there)
+rem                       (linked into ao40recomp.exe, start directly with --versus)
 rem   build.cmd pgo-gen   instrumented build for profile-guided optimization (out\build\pgo-gen)
 rem   build.cmd pgo-merge pgo\*.profraw -> pgo\ao40.profdata (every build uses it when it is there)
 rem PGO: build.cmd pgo-gen, python tools\pgo.py (training runs, pgo\*.profraw), build.cmd pgo-merge, build.cmd.

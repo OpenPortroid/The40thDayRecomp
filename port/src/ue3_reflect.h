@@ -18,12 +18,7 @@ namespace ao2::ue3
   // The GNames entry pointer array. Read from FName::Names each time: its data
   // is allocated at startup.
   constexpr uint32_t kGNamesArray = 0x8376CA34;
-  inline uint32_t GNames(const uint8_t *base)
-  {
-    uint32_t v;
-    std::memcpy(&v, base + kGNamesArray, 4);
-    return std::byteswap(v);
-  }
+  uint32_t GNames(const uint8_t *base);
 
   // The UClass named `name`, 0 if none (looked up once, then cached).
   uint32_t FindClass(const uint8_t *base, const char *name);

@@ -1,14 +1,11 @@
-// ao40mp - Versus (the multiplayer executable), recompiled.
-
-#include "generated/default/ao40mp_init.h"
-
+// This translation unit intentionally excludes the campaign's generated headers.
+#include <rex/ppc.h>
+#include <rex/image_info.h>
+#include <rex/rex_app.h>
+extern const rex::PPCImageInfo MpImageConfig;
 #include "ao40mp_app.h"
 
-REX_DEFINE_APP(ao40mp, Ao40mpApp::Create)
-
-#ifdef _WIN32
-extern "C" {
-__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
-__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+std::unique_ptr<rex::ui::WindowedApp> CreateVersus(rex::ui::WindowedAppContext &ctx)
+{
+  return Ao40mpApp::Create(ctx);
 }
-#endif

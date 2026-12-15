@@ -52,7 +52,7 @@ REXCVAR_DEFINE_BOOL(ao2_native_gpu_smoke_edges, true, "GPU",
                     "comes out as a dark stepped outline)");
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_edram_mirrors, true, "GPU",
                     "Native renderer: EDRAM tiles taken back unchanged from another surface need no transfer");
-REXCVAR_DEFINE_BOOL(ao2_native_gpu_async_pipelines, true, "GPU",
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_async_pipelines, false, "GPU",
                     "Native renderer: create pipelines never seen before on a background thread (the draw "
                     "is skipped meanwhile) instead of stalling the frame");
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_occlusion_queries, true, "GPU",

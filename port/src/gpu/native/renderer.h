@@ -13,6 +13,8 @@ namespace ao2::gpu
   // Queue cached shader variants before starting the command thread.
   uint32_t RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog);
 
+  uint32_t RendererPendingPipelines(bool advance);
+
   // All functions are called on the guest thread that kicks the ring, with the
   // ring mutex held. Initialization is lazy; on failure the renderer stays disabled.
   void RendererDraw(Pm4Consumer &pm4, const DrawPacket &draw, ShaderCache &shaders);
@@ -25,6 +27,8 @@ namespace ao2::gpu
   // when they complete. Returns false when the caller must report counts itself
   // (`fallback_samples` is also reported for queries that could not be counted).
   bool RendererOcclusionEvent(uint32_t address, bool end, uint32_t fallback_samples);
+  // The PM4 stream is resetting a sample-count struct for reuse.
+  void RendererInvalidateOcclusionResult(uint32_t address);
   // The command thread has nothing to do (or waits in WAIT_REG_MEM): submits
   // recorded work that ended occlusion queries and reports finished ones.
   // Returns true while results are still pending on the GPU.

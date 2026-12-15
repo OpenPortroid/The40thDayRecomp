@@ -978,7 +978,13 @@ namespace ao2::actionkeys
     {
       return extra;
     }
-    if (!SplitEnabled())
+    return extra | CombinedActionButtons();
+  }
+
+  uint16_t CombinedActionButtons()
+  {
+    uint16_t extra = 0;
+    if (Focused() && !SplitEnabled())
     {
       for (int i : {kUse, kRoll, kSprint})
       {

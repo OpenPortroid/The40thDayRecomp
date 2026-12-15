@@ -36,6 +36,7 @@
 #include "aspect_ratio.h"
 #include "guest_call.h"
 #include "post_effects.h"
+#include "mp_mode.h"
 #include "ue3_reflect.h"
 
 REXCVAR_DEFINE_INT32(ao2_antialiasing, 1, "GPU",
@@ -161,6 +162,8 @@ namespace
     {
       return;
     }
+    if (ao2::mp::IsVersus() && !ao2::ue3::IsA(base, chain, ao2::ue3::FindClass(base, "PostProcessChain")))
+      return;
     uint32_t data = LoadU32(base, chain + effects_at);
     int32_t count = int32_t(LoadU32(base, chain + effects_at + 4));
     for (int32_t i = 0; data && i < std::min(count, 64); ++i)
@@ -262,3 +265,61 @@ extern "C" REX_FUNC(sub_823B0F30)
   }
   __imp__sub_823B0F30(ctx, base);
 }
+
+#if AO40_HAS_MP
+#include "../mp/src/mp_mouse.h"
+#include <rex/logging.h>
+
+// MP lacks the campaign's global range switch. Select the stock fallback
+// at 0x832C3944 for each view without changing its histogram state.
+void VersusHdrRange(PPCRegister &adaptive)
+{
+  if (!REXCVAR_GET(ao2_hdr_adaptive_range))
+  {
+    adaptive.u64 = 0;
+  }
+}
+
+// MP CalcSceneView supplies the LocalPlayer directly. Only inspect the
+// active per-player chain. There is no dependency on the SP GEngine or HDR.
+extern "C" REX_FUNC(__imp__mp_sub_830981B0);
+extern "C" REX_FUNC(mp_sub_830981B0)
+{
+  using namespace ao2::ue3;
+  const auto player = ctx.r3.u32;
+  mp_mouse::SetLocalController(player ? LoadU32(base, player + 64) : 0);
+  static uint32_t lastPlayer = 0, frames = 0;
+  static Settings previous{};
+  Settings s{REXCVAR_GET(ao2_antialiasing), REXCVAR_GET(ao2_depth_of_field), REXCVAR_GET(ao2_motion_blur)};
+  if (player && (player != lastPlayer || s != previous || ++frames >= kEveryFrames))
+  {
+    frames = 0;
+    previous = s;
+    lastPlayer = player;
+    if (IsLive(base, player) && IsA(base, player, FindClass(base, "LocalPlayer")))
+    {
+      int32_t flags = 0;
+      uint32_t mask = 0;
+      const int32_t chain = PropertyOffset(base, "LocalPlayer", "PlayerPostProcess");
+      const int32_t effects = PropertyOffset(base, "PostProcessChain", "Effects");
+      if (chain > 0 && effects > 0 && BoolProperty(base, "PostProcessEffect", "bShowInGame", flags, mask) &&
+          flags == kShowFlags && mask == kShowInGame)
+      {
+        const uint32_t classes[kKinds] = {
+            FindClass(base, "TCEdgeAAEffect"), FindClass(base, "EALADepthOfFieldEffect"),
+            PropertyOffset(base, "TCMotionBlurEffect", "MotionBlurAmount") == kMotionBlurAmount
+                ? FindClass(base, "TCMotionBlurEffect") : 0u};
+        static bool logged = false;
+        if (!logged)
+        {
+          REXLOG_INFO("Versus post effects: chain +{}, effects +{}, AA {:08X}, DoF {:08X}, blur {:08X}",
+                      chain, effects, classes[0], classes[1], classes[2]);
+          logged = true;
+        }
+        ApplyChain(base, LoadU32(base, player + chain), effects, classes, s);
+      }
+    }
+  }
+  __imp__mp_sub_830981B0(ctx, base);
+}
+#endif

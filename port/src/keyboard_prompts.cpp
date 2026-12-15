@@ -39,6 +39,7 @@
 // while a gamepad is in use the renderer samples the guest's own textures
 // again; a key press or a mouse move brings the keys back.
 #include "keyboard_prompts.h"
+#include "mp_mode.h"
 #include "cyrillic_fonts.h"
 
 #ifndef NOMINMAX
@@ -511,6 +512,7 @@ namespace ao2::prompts
         {0x9B814DC187556815ull, kDxt45, 64, 64, 0x4000, "button_back_grey_2"},
         {0x1BE4BFF98C02A465ull, kDxt45, 64, 128, 0x4000, "button_lt_tall"},
         {0x4DF350AB354E13AEull, kDxt45, 64, 128, 0x4000, "button_rt_tall_2"},
+        {0xEAD918995DAFACB9ull, kDxt45, 64, 64, 0x4000, "button_b_mp", kButtonB},
         // The font page with the Cyrillic letters (cyrillic_fonts.cpp, the
         // Russian text): 1024x512, its first 256 rows the disc's page as
         // it was, the tutorials' and hints' buttons in them.
@@ -1748,7 +1750,7 @@ namespace ao2::prompts
 
   bool SplitRegions(float keys[4], float pad[4])
   {
-    if (!REXCVAR_GET(ao2_keyboard_prompts) || !ao2::split::Playing() || ao2::menumouse::MenuUp())
+    if (ao2::mp::IsVersus() || !REXCVAR_GET(ao2_keyboard_prompts) || !ao2::split::Playing() || ao2::menumouse::MenuUp())
     {
       return false;
     }
@@ -2006,27 +2008,90 @@ extern "C" REX_FUNC(sub_82401558)
 }
 
 
-// The vault tutorial embeds the controller A in its localized sentence.
-// The guest returns an owned ANSI FString; shorten just its button markup.
+namespace
+{
+  const char *LoadingBind(std::string_view hint, std::string_view glyph)
+  {
+    if (glyph == "A")
+    {
+      if (hint == "Hint1_Description")
+        return "ao2_key_roll";
+      if (hint == "Hint2_Description" || hint == "Hint3_Description")
+        return "ao2_key_sprint";
+      return "ao2_key_action";
+    }
+    if (glyph == "B") return "keybind_b";
+    if (glyph == "Y") return "keybind_y";
+    if (glyph == "LT") return "keybind_left_trigger";
+    if (glyph == "LeftClick") return "keybind_lstick_press";
+    if (glyph == "RightClick") return "keybind_rstick_press";
+    if (glyph == "Up") return "keybind_dpad_up";
+    if (glyph == "Right") return "keybind_dpad_right";
+    if (glyph == "Down") return "keybind_dpad_down";
+    if (glyph == "Left") return "keybind_dpad_left";
+    return nullptr;
+  }
+
+  std::string HintKeys(std::string_view hint, std::string_view glyphs)
+  {
+    std::string keys;
+    while (!glyphs.empty())
+    {
+      const size_t space = glyphs.find(' ');
+      const char *bind = LoadingBind(hint, glyphs.substr(0, space));
+      const std::string key = bind ? ao2::prompts::FirstToken(bind) : std::string{};
+      if (key.empty())
+        return {};
+      if (!keys.empty())
+        keys += " / ";
+      keys += key;
+      glyphs.remove_prefix(space == glyphs.npos ? glyphs.size() : space + 1);
+    }
+    return keys;
+  }
+}
+
+// Localize returns an owned ANSI FString. In loading tips an A glyph can
+// mean cover, sprint or interact, and its atlas can still have menu bindings.
 extern "C" REX_FUNC(__imp__sub_827072D0);
 extern "C" REX_FUNC(sub_827072D0)
 {
-  uint32_t key = ctx.r5.u32;
-  bool vault = key && std::strcmp(reinterpret_cast<const char *>(base + key), "Vault") == 0;
+  const uint32_t section = ctx.r4.u32, key = ctx.r5.u32;
+  const char *hint = key ? reinterpret_cast<const char *>(base + key) : "";
+  const bool vault = std::strcmp(hint, "Vault") == 0;
+  const bool loading = section && std::strcmp(reinterpret_cast<const char *>(base + section), "LoadingScreenHints") == 0;
   __imp__sub_827072D0(ctx, base);
-  if (!vault || !ctx.r3.u32 || !REXCVAR_GET(ao2_keyboard_prompts) || !ao2::prompts::KeyboardInputActive())
+  if ((!vault && !loading) || !ctx.r3.u32 || !REXCVAR_GET(ao2_keyboard_prompts) || !ao2::prompts::KeyboardInputActive())
     return;
   uint32_t result = ctx.r3.u32;
   uint32_t addr = ao2::guest::LoadU32(base, result);
   uint32_t length = ao2::guest::LoadU32(base, result + 4);
   if (!addr || length < 2 || length > 4096) return;
   char *data = reinterpret_cast<char *>(base + addr);
-  std::string_view line(data, length - 1);
-  constexpr std::string_view tag = "<Fonts:00_fonts.Xbox360_18pt>A<Fonts:/>";
-  size_t at = line.find(tag);
-  auto bind = ao2::prompts::FirstToken("ao2_key_roll");
-  if (at == line.npos || bind.empty() || bind.size() > tag.size()) return;
-  std::memcpy(data + at, bind.data(), bind.size());
-  std::memmove(data + at + bind.size(), data + at + tag.size(), length - at - tag.size());
-  ao2::guest::StoreU32(base, result + 4, uint32_t(length - tag.size() + bind.size()));
+  std::string line(data, length - 1);
+  constexpr std::string_view open = "<Fonts:00_fonts.Xbox360_18pt>", close = "<Fonts:/>";
+  for (size_t at = 0; (at = line.find(open, at)) != line.npos;)
+  {
+    size_t end = line.find(close, at + open.size());
+    if (end == line.npos)
+      break;
+    const std::string_view glyphs = std::string_view(line).substr(at + open.size(), end - at - open.size());
+    const std::string bind = loading ? HintKeys(hint, glyphs) :
+                             glyphs == "A" ? ao2::prompts::FirstToken("ao2_key_roll") : std::string{};
+    const size_t span = end + close.size() - at;
+    if (!bind.empty() && line.size() - span + bind.size() < length)
+    {
+      line.replace(at, span, bind);
+      at += bind.size();
+    }
+    else
+    {
+      at += span;
+    }
+  }
+  if (line.size() != length - 1)
+  {
+    std::memcpy(data, line.c_str(), line.size() + 1);
+    ao2::guest::StoreU32(base, result + 4, uint32_t(line.size() + 1));
+  }
 }

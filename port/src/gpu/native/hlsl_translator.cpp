@@ -86,7 +86,8 @@ uint2 xe_vfetch_constant(uint index) {
 }
 // Per-component texture post-processing: 2 = biased (x * 2 - 1), 3 = gamma.
 float4 xe_tex_post(float4 v, uint4 info) {
-  [unroll] for (uint i = 0; i < 4; ++i) {
+)";
+    const char kTextureConversion[] = R"(  [unroll] for (uint i = 0; i < 4; ++i) {
     uint mode = (info.x >> (i * 2u)) & 3u;
     if (mode == 2u) {
       v[i] = v[i] * 2.0 - 1.0;
@@ -121,6 +122,7 @@ float4 xe_tex_post(float4 v, uint4 info) {
   {
     ShaderTranslator::Reset();
     body_.clear();
+    texture_samples_ = 0;
     indent_ = 0;
     exec_open_ = false;
     predicate_open_ = false;
@@ -1314,6 +1316,7 @@ float4 xe_tex_post(float4 v, uint4 info) {
       }
       sample = fmt::format("{}.SampleLevel({}, {}, {})", tex, smp, coord, lod);
     }
+    ++texture_samples_;
     StoreResult(instr.result, fmt::format("xe_tex_post({}, xe_tex_info[{}])", sample, binding));
     Close();
   }
@@ -1334,6 +1337,15 @@ float4 xe_tex_post(float4 v, uint4 info) {
     HlslModification mod = modification();
     uint32_t regs = std::max(register_count(), 1u);
     std::string s = kHeader;
+    // Shadow kernels and post effects reuse the same binding for many
+    // samples. Test all four sign modes together before doing per-channel
+    // conversion. Unsigned and signed views already have the right range.
+    // Keep the short shaders (and their disk cache keys) unchanged.
+    if (is_pixel_shader() && texture_samples_ >= 6)
+    {
+      s += "  [branch] if ((info.x & 0xAAu) == 0u) return v * asfloat(info.y);\n";
+    }
+    s += kTextureConversion;
 
     // Texture/sampler declarations (one entry per tfetch, bindings shared).
     uint32_t declared = 0;
@@ -1439,7 +1451,14 @@ float4 xe_tex_post(float4 v, uint4 info) {
         // Render targets may be scaled: positions are in guest pixels (the
         // one the host pixel's centre is in; .z = the scale in quarters, in
         // whole numbers so that centres on a guest pixel edge do not round).
-        s += "  float2 xe_pixel = floor((floor(xe_in.position.xy) * 4.0 + 2.0) / xe_resolution_scale.z);\n";
+        // Local shadow projections use VPOS only to rotate the PCF kernel
+        // with a 64x64 noise map. Repeating that rotation across a guest
+        // pixel produces blocks in the penumbra at higher resolutions.
+        if (shader.ucode_data_hash() == 0xA2B04FAFB314512Cull ||
+            shader.ucode_data_hash() == 0x6D9C1CF3C0E36BA5ull)
+          s += "  float2 xe_pixel = floor(xe_in.position.xy);\n";
+        else
+          s += "  float2 xe_pixel = floor((floor(xe_in.position.xy) * 4.0 + 2.0) / xe_resolution_scale.z);\n";
         s += fmt::format("  xe_r[{}] = float4(xe_front_face ? xe_pixel.x : -xe_pixel.x, xe_pixel.y, 0.0, 0.0);\n",
                          uint32_t(mod.param_gen_register));
       }

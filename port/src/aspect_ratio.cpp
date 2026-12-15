@@ -6,6 +6,7 @@
 // temporarily exposes the local dimensions while the game builds the draw.
 // Loading movies and Scaleform follow the local frame, including in co-op.
 #include "aspect_ratio.h"
+#include "mp_mode.h"
 
 #include "coop.h"
 #include "guest_call.h"
@@ -724,3 +725,32 @@ extern "C" REX_FUNC(sub_82E38CB0)
     ctx.f1.f64 = float(ctx.f1.f64 * height / kOriginalHeight);
   }
 }
+
+#if AO40_HAS_MP
+// TU3 MP FXenonViewport takes width and height in r6/r7. Both the client
+// (82F950F8) and the loading movie (8304F1A4) use this constructor.
+// Choose once so already-open Scaleform movies keep their original viewport.
+extern "C" REX_FUNC(__imp__mp_sub_82F943E0);
+extern "C" REX_FUNC(mp_sub_82F943E0)
+{
+  const auto viewport = ctx.r3.u32;
+  const bool full = viewport && ctx.r6.u32 == kOriginalWidth && ctx.r7.u32 == kOriginalHeight &&
+                    (ctx.lr == 0x82F950F8 || ctx.lr == 0x8304F1A4);
+  if (full)
+  {
+    static const auto size = [] {
+      uint32_t width, height;
+      SizeFor(RequestedAspect(), width, height);
+      g_width = width;
+      g_height = height;
+      REXLOG_INFO("Versus viewport {}x{}", width, height);
+      return Dimensions(width, height);
+    }();
+    ctx.r6.u64 = size[0];
+    ctx.r7.u64 = size[1];
+  }
+  __imp__mp_sub_82F943E0(ctx, base);
+  if (full)
+    StoreU32(base, viewport + 1944, std::bit_cast<uint32_t>(float(g_width.load()) / float(g_height.load())));
+}
+#endif

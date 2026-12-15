@@ -57,11 +57,11 @@ public:
                                                             PPCImageConfig));
   }
 
+  void OnGuestThreadExit(rex::system::XThread *) override { ao2::mp::FinishSwitch(); }
+
   void OnPreSetup(rex::RuntimeConfig &config) override
   {
     REXLOG_INFO("Army of Two: The 40th Day port {}", AO40_VERSION);
-    // Started again by the old process (mp_launch.cpp): it ends first.
-    ao2::mp::WaitForPreviousProcess();
     if (REXCVAR_GET(ao2_native_gpu) == "on")
     {
       // Native D3D12 renderer: the Xenos emulation plugin is never loaded.
@@ -119,6 +119,7 @@ public:
       ao2::steam::Start();
     }
     // The F1 menu's checkpoint list.
+    ao2::mp::SetGameRoot(game_data_root());
     ao2::debug::SetGameDataRoot(game_data_root());
     // Custom masks (Masks menu, the five slots under the presets) from
     // <game data>\CustomMasks, served as EA's locker.
