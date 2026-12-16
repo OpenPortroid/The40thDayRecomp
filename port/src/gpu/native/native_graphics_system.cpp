@@ -478,12 +478,17 @@ namespace ao2::gpu
                 }
               }
               pm4_.wait_stats_reset = true;
+              const auto swaps = swaps_.load();
+              const auto draw_waits = shaders_.completed_draw_waits();
               NativeLog("heartbeat: vblanks=%u swaps=%llu rptr=%u wptr=%u | last 10s ms: draw %u swap %u "
-                        "wait_reg_mem %u idle %u\n",
-                        vblanks, (unsigned long long)swaps_.load(), read_index_.load(),
-                        write_index_.load(), ms(draw_ns_), ms(swap_ns_), ms(pm4_.wait_ns), ms(idle_ns_));
+                        "wait_reg_mem %u idle %u | completed shader waits=%llu\n",
+                        vblanks, (unsigned long long)swaps, read_index_.load(),
+                        write_index_.load(), ms(draw_ns_), ms(swap_ns_), ms(pm4_.wait_ns), ms(idle_ns_),
+                        (unsigned long long)draw_waits);
               char dump[64];
-              if (ao2::hang::OnHeartbeat(swaps_.load(), dump, sizeof(dump)))
+              // A cold first frame can take many shader waits. Only the render
+              // thread finishing one counts as progress, never background jobs.
+              if (ao2::hang::OnHeartbeat(swaps ? swaps + draw_waits : 0, dump, sizeof(dump)))
               {
                 NativeLog("hang: no frame for 30 s, thread stacks written to %s\n%s", dump,
                           ao2::hang::GuestStacks().c_str());

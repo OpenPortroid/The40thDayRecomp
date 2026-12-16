@@ -52,11 +52,11 @@ namespace AO40Launcher
             return 0;
         }
 
-        static void Add(long secs)
+        static bool Add(long secs)
         {
             if (secs <= 0)
             {
-                return;
+                return true;
             }
             bool owned = false;
             using (var mutex = new Mutex(false, MutexName))
@@ -71,14 +71,31 @@ namespace AO40Launcher
                     {
                         owned = true;
                     }
-                    long total = Seconds() + secs;
+                    if (!owned)
+                    {
+                        return false;
+                    }
+                    // A failed read must never reset a previously saved total.
+                    long total = 0;
+                    bool exists = File.Exists(StorePath);
+                    if (exists && (!long.TryParse(File.ReadAllText(StorePath, Encoding.UTF8).Trim(),
+                        NumberStyles.Integer, CultureInfo.InvariantCulture, out total) || total < 0))
+                    {
+                        return false;
+                    }
+                    if (total > long.MaxValue - secs) return false;
+                    total += secs;
                     string tmp = StorePath + ".tmp";
                     File.WriteAllText(tmp, total.ToString(CultureInfo.InvariantCulture), new UTF8Encoding(false));
-                    if (File.Exists(StorePath))
+                    if (exists)
                     {
-                        File.Delete(StorePath);
+                        File.Replace(tmp, StorePath, null);
                     }
-                    File.Move(tmp, StorePath);
+                    else
+                    {
+                        File.Move(tmp, StorePath);
+                    }
+                    return true;
                 }
                 catch (IOException)
                 {
@@ -93,6 +110,7 @@ namespace AO40Launcher
                         mutex.ReleaseMutex();
                     }
                 }
+                return false;
             }
         }
 
@@ -164,8 +182,7 @@ namespace AO40Launcher
             while (!p.WaitForExit(60000))
             {
                 long now = (long)sw.Elapsed.TotalSeconds;
-                Add(now - credited);
-                credited = now;
+                if (Add(now - credited)) credited = now;
             }
             Add((long)sw.Elapsed.TotalSeconds - credited);
         }

@@ -340,6 +340,7 @@ namespace ao2::gpu
     if (vertex.pending())
       prioritize(&vertex);
     idle_cv_.wait(lock, ready);
+    completed_draw_waits_.fetch_add(1, std::memory_order_relaxed);
   }
 
   void ShaderCache::Compile(const Job &job, HlslShaderTranslator &translator)

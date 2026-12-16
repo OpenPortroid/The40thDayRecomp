@@ -50,13 +50,19 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
                                             uint32_t buffer_length) {
   // NOTE: buffer_length may be zero or valid.
   auto buffer = memory_->TranslateVirtual(buffer_ptr);
+  uint64_t count;
   {
     static std::mutex trace_mutex;
-    static std::map<uint32_t, int> trace_counts;
+    static std::map<uint32_t, uint64_t> trace_counts;
     std::lock_guard<std::mutex> trace_lock(trace_mutex);
-    if (++trace_counts[message] <= 500) {
-      live::NetLog("XLiveBaseApp message {:08X} (buf={:08X} len={})", message, buffer_ptr, buffer_length);
-    }
+    count = ++trace_counts[message];
+  }
+  // Versus polls 0x58009 every frame. Keep the first calls and then report
+  // cumulative counts at powers of two, without logging under the map lock.
+  const bool sample = (count & (count - 1)) == 0;
+  if (count <= 4 || sample) {
+    live::NetLog("XLiveBaseApp message {:08X} (buf={:08X} len={}, calls={})", message,
+                 buffer_ptr, buffer_length, count);
   }
   switch (message) {
     case 0x00058004: {
@@ -128,10 +134,12 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
       return X_E_SUCCESS;
     }
   }
-  REXKRNL_ERROR(
-      "Unimplemented XLIVEBASE message app={:08X}, msg={:08X}, arg1={:08X}, "
-      "arg2={:08X}",
-      app_id(), message, buffer_ptr, buffer_length);
+  if (sample) {
+    REXKRNL_ERROR(
+        "Unimplemented XLIVEBASE message app={:08X}, msg={:08X}, arg1={:08X}, "
+        "arg2={:08X}, calls={}",
+        app_id(), message, buffer_ptr, buffer_length, count);
+  }
   return X_E_FAIL;
 }
 

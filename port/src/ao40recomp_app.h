@@ -8,8 +8,7 @@
 #include <cstdlib>
 
 #include <rex/cvar.h>
-#include <rex/filesystem/devices/host_path_device.h>
-#include <rex/filesystem/vfs.h>
+#include "utility_drive.h"
 #include <rex/input/input_system.h>
 #include <rex/logging.h>
 #include <rex/rex_app.h>
@@ -105,7 +104,7 @@ public:
     rex::cvar::SetFlagByName("log_to_files", "true");
     // After the runtime's own setup, so its filter does not replace ours.
     ao2::hang::InstallCrashHandler();
-    MountUtilityDrive();
+    ao2::MountUtilityDrive(runtime());
 
     // Online co-op: where the game finds EA's (emulated) servers, and the
     // built-in server when this player hosts.
@@ -154,32 +153,6 @@ public:
     ao2::lang::Install(runtime());
     // The achievements in that language, the installed content's too, and their unlock notice.
     ao2::ach::Setup(runtime()->cache_root());
-  }
-
-  // The utility drive (cache:). Signed in online (the modified runtime) the
-  // game mounts it (XMountUtilityDrive) and reads its ini files from there;
-  // the SDK registers no cache: device, so cache:\ did not resolve at all. It
-  // is a folder in the cache root.
-  void MountUtilityDrive()
-  {
-    auto *fs = runtime() ? runtime()->file_system() : nullptr;
-    if (!fs)
-    {
-      return;
-    }
-    std::filesystem::path dir = runtime()->cache_root() / "utility";
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    // Not under \Device\Harddisk0: the SDK's null device there takes every
-    // path below it.
-    constexpr const char *kMount = "\\UTILITY";
-    auto device = std::make_unique<rex::filesystem::HostPathDevice>(kMount, dir, false);
-    if (!device->Initialize() || !fs->RegisterDevice(std::move(device)))
-    {
-      REXLOG_WARN("utility drive: could not mount {}", dir.string());
-      return;
-    }
-    fs->RegisterSymbolicLink("cache:", kMount);
   }
 
   void OnConfigureLogging(rex::LogConfig &config) override

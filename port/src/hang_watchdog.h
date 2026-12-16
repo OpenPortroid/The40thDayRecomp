@@ -7,7 +7,8 @@
 
 namespace ao2::hang
 {
-  // Called on every vblank heartbeat with the swap count. True when a hang
+  // Progress counts swaps and completed draw waits, zero before the first swap.
+  // Called on every vblank heartbeat. True when a hang
   // dump was just written (its file name in `path`).
   bool OnHeartbeat(uint64_t swaps, char *path, size_t path_size);
 

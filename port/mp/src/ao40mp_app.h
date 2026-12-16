@@ -23,6 +23,7 @@
 #include "mp_ui.h"
 #include "log_retention.h"
 #include "utils.h"
+#include "utility_drive.h"
 
 REXCVAR_DECLARE(bool, ao2_audio_mute);
 
@@ -55,6 +56,7 @@ public:
     if (std::filesystem::exists(settings)) rex::cvar::LoadConfig(settings);
     if (REXCVAR_GET(ao2_audio_mute)) rex::cvar::SetFlagByName("audio_mute", "true");
     ao2::mp::SetGameRoot(game_data_root());
+    ao2::MountUtilityDrive(runtime());
     ao2::ea::Start();
     if (window())
     {

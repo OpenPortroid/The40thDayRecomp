@@ -64,6 +64,7 @@ namespace ao2::gpu
     uint32_t disk_hits() const { return disk_hits_; }
     uint32_t persisted_count() const { return disk_hits_ + disk_writes_; }
     uint32_t pending_count() const { return pending_count_; }
+    uint64_t completed_draw_waits() const { return completed_draw_waits_.load(std::memory_order_relaxed); }
     bool compiler_started() const { return compiler_started_; }
 
     // Directory of the DXBC cache (empty = disabled).
@@ -100,6 +101,7 @@ namespace ao2::gpu
     std::unordered_map<uint64_t, std::unique_ptr<ShaderEntry>, FastHash> shaders_;
     std::unordered_map<uint64_t, std::unique_ptr<CompiledShader>, FastHash> compiled_;
     std::atomic<uint32_t> compiled_count_{0}, failed_count_{0}, disk_hits_{0}, pending_count_{0};
+    std::atomic<uint64_t> completed_draw_waits_{0};
     std::atomic<uint32_t> disk_writes_{0};
     std::atomic<bool> compiler_started_{false};
 

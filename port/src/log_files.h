@@ -21,7 +21,7 @@ namespace ao2
     return REXCVAR_QUERY(bool, log_to_files) ? std::fopen(path, mode) : nullptr;
   }
 
-  // Moves the previous run's *.log files to logs\run_<date>_<time>\ (see
+  // Moves the previous run's game logs to logs\run_<date>_<time>\ (see
   // log_files.cpp). Called once at startup, before any log opens.
   void KeepPreviousLogs();
 } // namespace ao2

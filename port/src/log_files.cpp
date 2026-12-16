@@ -1,12 +1,13 @@
 // log_files.cpp - The previous run's logs are kept, not overwritten.
 //
-// Every *.log in the working directory (the port's logs and the SDK's
+// Each known game log in the working directory (the port's logs and the SDK's
 // net.log / krnl.log; each opens its file with "w") is moved at startup,
 // before any of them opens, to logs\run_<date>_<time>\, the time of the
 // newest of them (when the previous run last wrote). The newest kKeptRuns
 // folders stay, older ones are deleted. A file another process still has
 // open (a second instance in the same folder) stays where it is.
 #include "log_files.h"
+#include "log_retention.h"
 
 #include <algorithm>
 #include <chrono>
@@ -20,7 +21,6 @@ namespace ao2
   namespace
   {
     constexpr size_t kKeptRuns = 30;
-    constexpr const char *kRunPrefix = "run_";
 
     std::string RunFolderName(std::filesystem::file_time_type t)
     {
@@ -36,10 +36,12 @@ namespace ao2
     void DeleteOldRuns(const std::filesystem::path &logs)
     {
       std::error_code ec;
+      if (!IsLogDirectory(logs)) return;
       std::vector<std::filesystem::path> runs;
-      for (const auto &e : std::filesystem::directory_iterator(logs, ec))
+      for (std::filesystem::directory_iterator iter(logs, ec), end; iter != end; iter.increment(ec))
       {
-        if (e.is_directory(ec) && e.path().filename().string().rfind(kRunPrefix, 0) == 0)
+        const auto &e = *iter;
+        if (IsRunFolder(e.path().filename().native()) && IsLogDirectory(e.path()))
         {
           runs.push_back(e.path());
         }
@@ -52,7 +54,15 @@ namespace ao2
       std::sort(runs.begin(), runs.end());
       for (size_t i = 0; i + kKeptRuns < runs.size(); ++i)
       {
-        std::filesystem::remove_all(runs[i], ec);
+        if (!IsLogDirectory(runs[i])) continue;
+        std::filesystem::directory_iterator it(runs[i], ec), end;
+        for (; it != end; it.increment(ec))
+        {
+          if (IsGameLog(it->path()) && std::filesystem::is_regular_file(it->symlink_status(ec)))
+            std::filesystem::remove(it->path(), ec);
+        }
+        // Only remove empty directories. Leave user files in place.
+        std::filesystem::remove(runs[i], ec);
       }
     }
   } // namespace
@@ -62,9 +72,10 @@ namespace ao2
     std::error_code ec;
     std::vector<std::filesystem::path> files;
     std::filesystem::file_time_type newest{};
-    for (const auto &e : std::filesystem::directory_iterator(".", ec))
+    for (std::filesystem::directory_iterator iter(".", ec), end; iter != end; iter.increment(ec))
     {
-      if (e.is_regular_file(ec) && e.path().extension() == ".log")
+      const auto &e = *iter;
+      if (IsGameLog(e.path()) && std::filesystem::is_regular_file(e.symlink_status(ec)))
       {
         files.push_back(e.path());
         newest = std::max(newest, e.last_write_time(ec));
@@ -76,16 +87,13 @@ namespace ao2
       return;
     }
     const std::filesystem::path logs = "logs";
+    if (std::filesystem::exists(logs, ec) && !IsLogDirectory(logs)) return;
     std::filesystem::path dir = logs / RunFolderName(newest);
     // Two runs within one second: a suffix keeps them apart.
-    for (int n = 2; std::filesystem::exists(dir, ec); ++n)
+    for (int n = 2; !std::filesystem::create_directories(dir, ec); ++n)
     {
+      if (ec) return;
       dir = logs / (RunFolderName(newest) + "_" + std::to_string(n));
-    }
-    std::filesystem::create_directories(dir, ec);
-    if (ec)
-    {
-      return;
     }
     for (const auto &f : files)
     {
