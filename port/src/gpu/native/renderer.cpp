@@ -6298,9 +6298,10 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       // The bright pass precedes the tone mapper. Pair draws by view so
       // split-screen players keep their own adaptation and bloom agrees.
       uint32_t view_index = bright_pass ? bright_passes++ : tone_maps++;
+      const bool valid = raw[0] > 0.0f && raw[1] > 0.0f && std::isfinite(raw[0]) && std::isfinite(raw[1]);
       if (view_index >= views.size())
       {
-        return raw;
+        return valid ? raw : std::array<float, 2>{1.0f, 1.0f};
       }
       auto &view = views[view_index];
       if (view.frame == frame)
@@ -6308,14 +6309,23 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         return view.filtered;
       }
       const auto now = std::chrono::steady_clock::now();
-      // The shader uses both exposure and exposure * shoulder. Limit the
-      // speed of those two coefficients so a histogram update cannot move
-      // both in the same direction and double the change in the curve.
-      if (raw[0] > 0.0f && raw[1] > 0.0f && std::isfinite(raw[0]) && std::isfinite(raw[1]))
+      const bool reset = view.frame == UINT64_MAX || frame - view.frame > 60;
+      // Hold the previous curve on invalid samples. Cache the fallback for
+      // both passes and keep the rate limit when the histogram recovers.
+      if (!valid)
       {
+        if (reset)
+        {
+          view.stops = {};
+          view.filtered = {1.0f, 1.0f};
+        }
+      }
+      else
+      {
+        // Limit both exposure and exposure * shoulder in log space.
         const float stops = std::log2(raw[0]);
         const std::array<float, 2> target = {stops, stops + std::log2(raw[1])};
-        if (view.frame == UINT64_MAX || frame - view.frame > 60)
+        if (reset)
         {
           view.stops = target;
         }
@@ -6333,10 +6343,6 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           }
         }
         view.filtered = {std::exp2(view.stops[0]), std::exp2(view.stops[1] - view.stops[0])};
-      }
-      else if (view.frame == UINT64_MAX)
-      {
-        return raw;
       }
       view.frame = frame;
       view.last_update = now;

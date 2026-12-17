@@ -166,27 +166,52 @@ namespace ao2::gpu
       }
 
       std::string F = std::to_string(full), H = std::to_string(half);
+      // Reuse the game's full-depth sample. SV_Position may refer to a
+      // different viewport or resolution than the resolved depth texture.
+      const size_t sample = hlsl.find(" = xe_tex_post(xe_tex" + F + ".Sample(");
+      if (sample == std::string::npos || sample > k1)
+        return false;
+      const size_t var = hlsl.rfind("float4 xe_store", sample);
+      const size_t end = hlsl.find(';', sample);
+      if (var == std::string::npos || var <= decl || end >= k1 || sample - var > 24)
+        return false;
+      const std::string depth = hlsl.substr(var + 7, sample - var - 7);
       std::string remap;
       remap += "     {\n";
-      remap += "      // ao2: nearest-depth upsampling instead of the discards (shader_cache.cpp)\n";
-      remap += "      if (xe_ao2_edge) {\n";
-      remap += "        float2 xe_fs = xe_tex_size[" + F + "].xy, xe_hs = xe_tex_size[" + H + "].xy;\n";
-      remap += "        float2 xe_fp = min(floor(xe_in.position.xy), xe_fs - 1.0);\n";
-      remap += "        float xe_full = xe_tex_post(xe_tex" + F + ".Load(int3(int2(xe_fp), 0)), xe_tex_info[" + F +
-               "]).x;\n";
-      remap += "        int2 xe_i0 = int2(floor((xe_fp + 0.5) * (xe_hs / xe_fs) - 0.5));\n";
+      remap += "      // ao2: depth-aware upsampling in the active resolve rectangle\n";
+      remap += "      float2 xe_hs = xe_tex_size[" + H + "].xy * asfloat(xe_tex_info[" + H + "].zw);\n";
+      remap += "      if (xe_ao2_edge && all(xe_hs >= 1.0)) {\n";
+      remap += "        float2 xe_hp = " + reg + "." + comp[0] + comp[1] + " * xe_hs - 0.5;\n";
+      remap += "        int2 xe_last = int2(ceil(xe_hs - 0.502)) - 1;\n";
+      remap += "        int2 xe_i0 = int2(floor(xe_hp));\n";
       remap += "        float xe_best = 3.0e38;\n";
-      remap += "        int2 xe_bt = clamp(xe_i0, int2(0, 0), int2(xe_hs) - 1);\n";
+      remap += "        float xe_best_dist = 3.0e38;\n";
+      remap += "        int2 xe_bt = clamp(xe_i0, int2(0, 0), xe_last);\n";
+      remap += "        float4 xe_depths = 0.0; uint xe_pick = 0;\n";
       remap += "        [unroll] for (int xe_k = 0; xe_k < 4; ++xe_k) {\n";
-      remap += "          int2 xe_t = clamp(xe_i0 + int2(xe_k & 1, xe_k >> 1), int2(0, 0), int2(xe_hs) - 1);\n";
-      remap += "          float xe_d = abs(xe_tex_post(xe_tex" + H + ".Load(int3(xe_t, 0)), xe_tex_info[" + H +
-               "]).x - xe_full);\n";
-      remap += "          if (xe_d < xe_best) {\n";
+      remap += "          int2 xe_t = clamp(xe_i0 + int2(xe_k & 1, xe_k >> 1), int2(0, 0), xe_last);\n";
+      remap += "          xe_depths[xe_k] = xe_tex_post(xe_tex" + H + ".Load(int3(xe_t, 0)), xe_tex_info[" + H +
+               "]).x;\n";
+      remap += "          float xe_d = abs(xe_depths[xe_k] - xe_full);\n";
+      // Equal depths are common on flat surfaces. Prefer the texel nearest
+      // the pixel center instead of always picking the upper left sample.
+      remap += "          float2 xe_delta = float2(xe_t) - xe_hp;\n";
+      remap += "          float xe_dist = dot(xe_delta, xe_delta);\n";
+      remap += "          if (xe_d < xe_best || (xe_d == xe_best && xe_dist < xe_best_dist)) {\n";
       remap += "            xe_best = xe_d;\n";
-      remap += "            xe_bt = xe_t;\n";
+      remap += "            xe_best_dist = xe_dist;\n";
+      remap += "            xe_bt = xe_t; xe_pick = xe_k;\n";
       remap += "          }\n";
       remap += "        }\n";
-      remap += "        float2 xe_buv = (float2(xe_bt) + 0.5) / xe_hs;\n";
+      // Preserve linear filtering along a flat edge. Never interpolate
+      // across a depth discontinuity, including the opposite diagonal.
+      remap += "        float2 xe_safe = clamp(xe_hp, 0.0, float2(xe_last));\n";
+      remap += "        float2 xe_pos = float2(xe_bt);\n";
+      remap += "        bool4 xe_same = xe_depths == xe_depths[xe_pick];\n";
+      remap += "        if (all(xe_same)) xe_pos = xe_safe;\n";
+      remap += "        else if (xe_same[xe_pick ^ 1u]) xe_pos.x = xe_safe.x;\n";
+      remap += "        else if (xe_same[xe_pick ^ 2u]) xe_pos.y = xe_safe.y;\n";
+      remap += "        float2 xe_buv = (xe_pos + 0.5) / xe_hs;\n";
       remap += "        " + reg + "." + comp[0] + " = xe_buv.x;\n";
       remap += "        " + reg + "." + comp[1] + " = xe_buv.y;\n";
       remap += "      }\n";
@@ -194,8 +219,13 @@ namespace ao2::gpu
       // Back to front, so the earlier offsets stay valid.
       hlsl.insert(block, remap);
       hlsl.replace(d1, sizeof(kKillDiscard) - 1, kKillEdge);
+      const size_t sample_end = end + 1;
+      if (sample_end > d0)
+        hlsl.insert(sample_end, "\n        xe_full = " + depth + ".x;");
       hlsl.replace(d0, sizeof(kKillDiscard) - 1, kKillEdge);
-      hlsl.insert(decl + sizeof(kResultDecl) - 1, "  bool xe_ao2_edge = false;\n");
+      if (sample_end <= d0)
+        hlsl.insert(sample_end, "\n        xe_full = " + depth + ".x;");
+      hlsl.insert(decl + sizeof(kResultDecl) - 1, "  bool xe_ao2_edge = false; float xe_full = 0.0;\n");
       return true;
     }
 

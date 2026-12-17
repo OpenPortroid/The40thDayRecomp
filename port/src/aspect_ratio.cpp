@@ -265,6 +265,13 @@ namespace
     return std::min<uint64_t>(width, (uint64_t(height) * 16 + 4) / 9);
   }
 
+  constexpr std::string_view kMainMenuMovie = "AO3Screens.F01_MainMenu";
+
+  uint32_t MenuHeight(uint32_t width, uint32_t height)
+  {
+    return std::min<uint64_t>(height, (uint64_t(width) * 9 + 8) / 16);
+  }
+
   uint32_t AmmoViewportHeight(uint32_t height)
   {
     // Move the bottom-aligned counter to the height of the command wheel.
@@ -283,7 +290,8 @@ namespace
 
   void FitMovies(PPCContext &ctx, uint8_t *base, bool now)
   {
-    if ((g_old_sizes.empty() && g_height == kOriginalHeight) || (!now && int32_t(GetTickCount() - g_next_movie_look) < 0))
+    if ((g_old_sizes.empty() && g_height == kOriginalHeight && g_width == kOriginalWidth) ||
+        (!now && int32_t(GetTickCount() - g_next_movie_look) < 0))
     {
       return;
     }
@@ -312,9 +320,12 @@ namespace
       const uint32_t target_w = scene_overlay ? width : StageWidth(width, height);
       const uint32_t target_left = (width - target_w) / 2;
       const bool ammo = movie.name == kAmmoMovie && LoadU32(base, view + kMovieScaleMode) == kMovieNoScale;
-      const uint32_t target_h = ammo && target_w < width ? AmmoViewportHeight(height) : height;
+      const bool main_menu = movie.name == kMainMenuMovie;
+      const uint32_t target_h = main_menu ? MenuHeight(width, height)
+                                         : ammo && target_w < width ? AmmoViewportHeight(height) : height;
+      const uint32_t target_top = main_menu ? (height - target_h) / 2 : 0;
       const bool current = w == width && h == height;
-      if (current && left == target_left && movie_w == target_w && movie_top == 0 && movie_h == target_h)
+      if (current && left == target_left && movie_w == target_w && movie_top == target_top && movie_h == target_h)
         continue;
       const uint64_t size = uint64_t(w) << 32 | h;
       if (!current && size != (uint64_t(kOriginalWidth) << 32 | kOriginalHeight) &&
@@ -326,13 +337,15 @@ namespace
                                 (movie_w == StageWidth(w, h) && left == (w - movie_w) / 2));
       const bool fitted_ammo = ammo && movie_top == 0 && movie_w < w && movie_w == StageWidth(w, h) &&
                                left == (w - movie_w) / 2 && movie_h == AmmoViewportHeight(h);
-      if (!full_screen && !fitted_ammo && !IsOversizedConsoleMovie(w, h, left, movie_top, movie_w, movie_h))
+      const bool fitted_menu = main_menu && left == 0 && movie_w == w &&
+                               movie_h == MenuHeight(w, h) && movie_top == (h - movie_h) / 2;
+      if (!full_screen && !fitted_menu && !fitted_ammo && !IsOversizedConsoleMovie(w, h, left, movie_top, movie_w, movie_h))
         continue;
       std::memcpy(base + desc, base + vp, 52);
       StoreU32(base, desc + 0, width);
       StoreU32(base, desc + 4, height);
       StoreU32(base, desc + 8, target_left);
-      StoreU32(base, desc + 12, 0);
+      StoreU32(base, desc + 12, target_top);
       StoreU32(base, desc + 16, target_w);
       StoreU32(base, desc + 20, target_h);
       if (ammo)
@@ -575,7 +588,9 @@ extern "C" REX_FUNC(sub_8320ED58)
     __imp__sub_8320ED58(ctx, base);
     return;
   }
-  const bool menu_stage = stage < width && (local_buffer || console_buffer) &&
+  const bool narrow_main = MenuHeight(width, height) < height &&
+                           ao2::menumouse::MovieNamed(base, ctx.r31.u32, kMainMenuMovie);
+  const bool menu_stage = (stage < width || narrow_main) && (local_buffer || console_buffer) &&
                           ((left == 0 && top == 0 && rw == w && rh == h) || full_screen) &&
                           ao2::menumouse::IsMenuMovie(base, ctx.r31.u32);
   // Fit the ammo movie into the centered stage so it stays in view.
@@ -590,9 +605,11 @@ extern "C" REX_FUNC(sub_8320ED58)
     StoreU32(base, copy + 4, height);
     if (menu_stage)
     {
+      const uint32_t menu_h = narrow_main ? MenuHeight(width, height) : height;
       StoreU32(base, copy + 8, (width - stage) / 2);
+      StoreU32(base, copy + 12, (height - menu_h) / 2);
       StoreU32(base, copy + 16, stage);
-      StoreU32(base, copy + 20, height);
+      StoreU32(base, copy + 20, menu_h);
     }
     else if (ammo)
     {

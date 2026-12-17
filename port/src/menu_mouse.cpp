@@ -96,6 +96,8 @@ namespace
   constexpr uint32_t kHandleEvent = 140;     // GFxMovieView vtable: HandleEvent(const GFxEvent &)
   constexpr uint32_t kViewportLeft = 0x40;  // GFxMovieRoot::GViewport.Left
   constexpr uint32_t kViewportTop = 0x44;   // GFxMovieRoot::GViewport.Top
+  constexpr uint32_t kViewportWidth = 0x48;
+  constexpr uint32_t kViewportHeight = 0x4C;
   constexpr uint32_t kMouseCount = 2488;     // GFxMovieRoot: mice taken
 
   constexpr uint32_t kEventMouseMove = 1; // (2 down, 3 up: not sent, see Tick)
@@ -2498,6 +2500,16 @@ namespace ao2::menumouse
       // A test click is held for a few polls, then let go for one at least.
       bool test = TestCursor(cursor, g_test_up == 0 && !g_left, test_click, test_wheel, test_held);
       bool on = test || CursorOnPicture(cursor);
+      // F01 fits a centered 16:9 movie inside the presented frame. Reject
+      // clicks in its bars before consulting the movie's delayed _xmouse.
+      if (on && top_menu && top_menu->name == kMainMenu)
+      {
+        const uint32_t view = top_menu->view;
+        const float x = cursor.u * top_menu->width - float(int32_t(LoadU32(base, view + kViewportLeft)));
+        const float y = cursor.v * top_menu->height - float(int32_t(LoadU32(base, view + kViewportTop)));
+        on = x >= 0 && y >= 0 && x < LoadU32(base, view + kViewportWidth) &&
+             y < LoadU32(base, view + kViewportHeight);
+      }
       if (test)
       {
         if (test_click)
