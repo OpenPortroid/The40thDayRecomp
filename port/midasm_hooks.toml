@@ -68,3 +68,27 @@ name = "AO2MissingAttachmentScene"
 registers = ["r11"]
 after_instruction = true
 jump_address_on_true = 0x8282016C
+
+# A detached scene may still have a nonzero address. Check the loaded
+# vtable before either block indexes it (+136 and +96 respectively).
+[[midasm_hook]]
+address = 0x828200AC
+name = "AO2InvalidSceneVtable"
+registers = ["r7"]
+after_instruction = true
+jump_address_on_true = 0x82820108
+
+[[midasm_hook]]
+address = 0x82820124
+name = "AO2InvalidSceneVtable"
+registers = ["r28"]
+after_instruction = true
+jump_address_on_true = 0x8282016C
+
+# The existing null check at 827B14F0 only checks the outer object.
+# Skip the update and its follow-up together, before changing flags.
+[[midasm_hook]]
+address = 0x827B14F4
+name = "AO2MissingUpdateTarget"
+registers = ["r11"]
+jump_address_on_true = 0x827B1524

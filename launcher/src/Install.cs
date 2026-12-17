@@ -83,7 +83,7 @@ namespace AO40Launcher
         // Where the game keeps settings\ and assets\, as the game itself finds it
         // (utils::RepoRoot): the folder of the executable in a release, port\ for
         // a build in port\out\build\<preset>.
-        public static string DataRoot(string gameDir)
+        public static string DataRoot(string gameDir, bool forSettings = false)
         {
             try
             {
@@ -91,7 +91,10 @@ namespace AO40Launcher
                 for (int i = 0; i < 6 && dir != null; i++, dir = dir.Parent)
                 {
                     if (File.Exists(Path.Combine(dir.FullName, "ao40recomp_manifest.toml")) ||
-                        Directory.Exists(Path.Combine(dir.FullName, "settings")))
+                        Directory.Exists(Path.Combine(dir.FullName, "settings")) ||
+                        // An assets-only ancestor is a legacy lookup hint for
+                        // reading settings, never a new installation target.
+                        (forSettings && Directory.Exists(Path.Combine(dir.FullName, "assets"))))
                     {
                         return dir.FullName;
                     }

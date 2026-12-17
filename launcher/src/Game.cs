@@ -79,23 +79,14 @@ namespace AO40Launcher
             }
         }
 
-        // The game's settings folder: as the game finds it (utils.h RepoRoot),
-        // the first folder up from the exe with the manifest or the assets.
+        // Use the installer's root even when the assets live elsewhere.
         internal static string GameSettingsDir(string exe)
         {
             if (string.IsNullOrEmpty(exe)) return null;
             try
             {
-                var dir = new DirectoryInfo(Path.GetDirectoryName(exe));
-                for (int i = 0; i < 6 && dir != null && dir.Parent != null; i++, dir = dir.Parent)
-                {
-                    if (File.Exists(Path.Combine(dir.FullName, "ao40recomp_manifest.toml")) ||
-                        Directory.Exists(Path.Combine(dir.FullName, "assets")))
-                    {
-                        break;
-                    }
-                }
-                return dir == null ? null : Path.Combine(dir.FullName, "settings");
+                string gameDir = Path.GetDirectoryName(Path.GetFullPath(exe));
+                return Path.Combine(Installer.DataRoot(gameDir, forSettings: true), "settings");
             }
             catch
             {

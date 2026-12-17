@@ -12,16 +12,22 @@ namespace utils
   static std::filesystem::path RepoRoot()
   {
     namespace fs = std::filesystem;
-    fs::path dir = rex::filesystem::GetExecutableFolder();
-    for (int i = 0; i < 6 && !dir.empty() && dir.has_parent_path(); ++i)
+    const fs::path exe = rex::filesystem::GetExecutableFolder();
+    fs::path dir = exe;
+    for (int i = 0; i < 6 && !dir.empty(); ++i)
     {
-      if (fs::exists(dir / "ao40recomp_manifest.toml") || fs::exists(dir / "assets"))
+      // With --game_data_root the release has settings beside the exe,
+      // but no local assets. Keep this in sync with Installer.DataRoot.
+      if (fs::is_regular_file(dir / "ao40recomp_manifest.toml") ||
+          fs::is_directory(dir / "settings") || fs::is_directory(dir / "assets"))
       {
-        break;
+        return dir;
       }
+      if (dir == dir.root_path())
+        break;
       dir = dir.parent_path();
     }
-    return dir;
+    return exe;
   }
 
   // Get the settings directory path

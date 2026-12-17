@@ -5,8 +5,10 @@
 
 #include <rex/cvar.h>
 #include <rex/ppc.h>
+#include <rex/runtime.h>
 
 #include "coop.h"
+#include "game_constants.h"
 
 REXCVAR_DECLARE(bool, ao2_fps_unlock);
 REXCVAR_DECLARE(int32_t, ao2_fps_target);
@@ -101,6 +103,23 @@ void AO2CoopCameraAspectHook(PPCRegister &aspect)
 bool AO2MissingAttachmentScene(PPCRegister &scene)
 {
   return scene.u32 == 0;
+}
+
+bool AO2InvalidSceneVtable(PPCRegister &table)
+{
+  // Both slots must fit in the title image. A stale scene in 1.0.5
+  // contained 0x54494748, so the existing null scene check passed.
+  return (table.u32 & 3) || table.u32 < GameConstants::kImageBase ||
+         table.u32 > GameConstants::kImageEnd - 140;
+}
+
+bool AO2MissingUpdateTarget(PPCRegister &object)
+{
+  // sub_827B8200 calls through [target + 76] without a null check.
+  // Take the caller's existing no-update branch before it sets bit 31.
+  const auto *base = rex::Runtime::instance()->virtual_membase();
+  const uint32_t target = ao2::coop::Load32(base, object.u32);
+  return !target || !ao2::coop::Load32(base, target + 76);
 }
 
 extern "C" REX_FUNC(__imp__sub_8243BF40);
