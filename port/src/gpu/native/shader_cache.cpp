@@ -266,10 +266,14 @@ namespace ao2::gpu
 
   ShaderCache::ShaderCache()
   {
-    uint32_t threads = std::clamp(std::thread::hardware_concurrency() / 4, 2u, 6u);
-    for (uint32_t i = 0; i < threads; ++i)
+    const auto cpus = std::thread::hardware_concurrency();
+    const auto background = std::clamp(cpus / 4, 2u, 6u);
+    // Keep spare capacity for first-use draws even if every catalog worker
+    // is inside a long D3DCompile. Small machines keep the shared pool.
+    const auto total = std::clamp(cpus / 2, background, 8u);
+    for (uint32_t i = 0; i < total; ++i)
     {
-      workers_.emplace_back([this] { WorkerMain(); });
+      workers_.emplace_back([this, draws_only = i >= background] { WorkerMain(draws_only); });
     }
   }
 
@@ -280,30 +284,59 @@ namespace ao2::gpu
       stop_ = true;
     }
     jobs_cv_.notify_all();
+    draw_cv_.notify_all();
     for (auto &t : workers_)
     {
       t.join();
     }
   }
 
-  void ShaderCache::WorkerMain()
+  void ShaderCache::WorkerMain(bool draws_only)
   {
-    SetThreadDescription(GetCurrentThread(), L"Native GPU shaders");
+    SetThreadDescription(GetCurrentThread(), draws_only ? L"Native GPU draw shaders" : L"Native GPU shaders");
+    if (draws_only)
+      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     HlslShaderTranslator translator;
     for (;;)
     {
       Job job;
       {
         std::unique_lock lock(jobs_mutex_);
-        jobs_cv_.wait(lock, [this] { return stop_ || !jobs_.empty(); });
+        auto &cv = draws_only ? draw_cv_ : jobs_cv_;
+        cv.wait(lock, [this, draws_only] {
+          return stop_ || !draw_jobs_.empty() || (!draws_only && !jobs_.empty());
+        });
         if (stop_)
         {
           return;
         }
-        job = std::move(jobs_.front());
-        jobs_.pop_front();
+        if (draw_jobs_.empty())
+        {
+          job = jobs_.front();
+          jobs_.pop_front();
+        }
+        else
+        {
+          // A shared shader may unblock hundreds of draws. Keep FIFO ties
+          // and sample each counter once, without reordering on every draw.
+          auto best = draw_jobs_.begin();
+          uint32_t highest = 0;
+          for (auto it = draw_jobs_.begin(); it != draw_jobs_.end(); ++it)
+          {
+            const auto demand = it->out->requests.load(std::memory_order_relaxed);
+            if (demand > highest)
+            {
+              best = it;
+              highest = demand;
+            }
+          }
+          job = *best;
+          draw_jobs_.erase(best);
+        }
       }
       Compile(job, translator);
+      // Publish only after Compile has set ready (including cache hits and failures).
+      finished_jobs_.fetch_add(1, std::memory_order_release);
       {
         std::lock_guard lock(jobs_mutex_);
         --pending_count_;
@@ -324,23 +357,38 @@ namespace ao2::gpu
     idle_cv_.wait_for(lock, timeout, [this] { return pending_count_ == 0; });
   }
 
-  void ShaderCache::WaitForDraw(const CompiledShader &vertex, const CompiledShader *pixel)
+  bool ShaderCache::PrepareDraw(const CompiledShader &vertex, const CompiledShader *pixel, bool async)
   {
     auto ready = [&] { return !vertex.pending() && (!pixel || !pixel->pending()); };
     if (ready())
-      return;
+      return true;
+    // Only the first draw using a pending variant needs to touch the queue.
+    auto first_request = [](const CompiledShader &shader) {
+      return shader.pending() && shader.requests.fetch_add(1, std::memory_order_relaxed) == 0;
+    };
+    const bool promote_vs = first_request(vertex);
+    const bool promote_ps = pixel && first_request(*pixel);
+    if (async && !promote_vs && !promote_ps)
+      return false;
     std::unique_lock lock(jobs_mutex_);
     auto prioritize = [&](const CompiledShader *shader) {
       auto job = std::find_if(jobs_.begin(), jobs_.end(), [&](const Job &item) { return item.out == shader; });
       if (job != jobs_.end())
-        std::rotate(jobs_.begin(), job, std::next(job));
+      {
+        draw_jobs_.push_back(std::move(*job));
+        jobs_.erase(job);
+        draw_cv_.notify_one();
+      }
     };
-    if (pixel && pixel->pending())
+    if (promote_ps)
       prioritize(pixel);
-    if (vertex.pending())
+    if (promote_vs)
       prioritize(&vertex);
+    if (async)
+      return ready();
     idle_cv_.wait(lock, ready);
     completed_draw_waits_.fetch_add(1, std::memory_order_relaxed);
+    return true;
   }
 
   void ShaderCache::Compile(const Job &job, HlslShaderTranslator &translator)

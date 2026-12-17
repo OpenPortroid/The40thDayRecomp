@@ -43,7 +43,7 @@ namespace
                             "user_data_root", "cache_root", "ao2_game_language", "ao2_audio_mute",
                             "net_gamertag", "net_bind_ip", "fullscreen", "monitor", "window_width",
                             "window_height", "ao2_native_gpu", "input_player1", "input_player2",
-                            "ao2_native_gpu_startup_precompile", "audio_mute"})
+                            "ao2_native_gpu_startup_precompile", "ao2_native_gpu_async_pipelines", "audio_mute"})
     {
       auto value = rex::cvar::GetFlagByName(key);
       if (!value.empty()) append(rex::to_path(std::string("--") + key + "=" + value).wstring());

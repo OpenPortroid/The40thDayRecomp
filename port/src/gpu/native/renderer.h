@@ -21,7 +21,7 @@ namespace ao2::gpu
   void RendererResolve(Pm4Consumer &pm4, const DrawPacket &draw);
   // Ends the frame: presents the texture resolved to `frontbuffer` (physical)
   // to the game window.
-  void RendererSwap(uint32_t frontbuffer, uint32_t width, uint32_t height);
+  void RendererSwap(uint32_t frontbuffer, uint32_t width, uint32_t height, uint64_t idle_ns);
   // Guest occlusion query begin/end (EVENT_WRITE_ZPD; `address` = RB_SAMPLE_COUNT_ADDR).
   // The draws in between are counted on the GPU and the end struct is written
   // when they complete. Returns false when the caller must report counts itself

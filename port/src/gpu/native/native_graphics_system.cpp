@@ -44,7 +44,7 @@ REXCVAR_DEFINE_STRING(ao2_native_gpu, "on", "GPU",
     .allowed({"on", "off"});
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_dump_shaders, false, "GPU",
                     "Native renderer: dump every shader to shader_dump/ (microcode; HLSL and disassembly of those compiled, not taken from shader_cache/)");
-REXCVAR_DEFINE_BOOL(ao2_native_gpu_startup_precompile, true, "GPU",
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_startup_precompile, false, "GPU",
                     "Native renderer: finish preparing known shaders before the game starts");
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_smoke_edges, true, "GPU",
                     "Native renderer: smoke, fire, heat haze and fog of the half-resolution particles reach the edges of objects in "
@@ -52,8 +52,8 @@ REXCVAR_DEFINE_BOOL(ao2_native_gpu_smoke_edges, true, "GPU",
                     "comes out as a dark stepped outline)");
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_edram_mirrors, true, "GPU",
                     "Native renderer: EDRAM tiles taken back unchanged from another surface need no transfer");
-REXCVAR_DEFINE_BOOL(ao2_native_gpu_async_pipelines, false, "GPU",
-                    "Native renderer: create pipelines never seen before on a background thread (the draw "
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_async_pipelines, true, "GPU",
+                    "Native renderer: compile guest shaders and pipelines on background threads (the draw "
                     "is skipped meanwhile) instead of stalling the frame");
 REXCVAR_DEFINE_BOOL(ao2_native_gpu_occlusion_queries, true, "GPU",
                     "Native renderer: count occlusion query samples on the GPU (false = always report "
@@ -228,7 +228,9 @@ namespace ao2::gpu
           }
           {
             ScopedTime t(swap_ns_);
-            RendererSwap(frontbuffer, width, height);
+            const auto idle = idle_ns_.load();
+            RendererSwap(frontbuffer, width, height, idle - last_swap_idle_ns_);
+            last_swap_idle_ns_ = idle;
           }
           ++swaps_;
           EndFrameStats();
@@ -459,6 +461,7 @@ namespace ao2::gpu
         const auto interval = std::chrono::nanoseconds(1000000000ll / hz);
         auto next = clock::now() + interval;
         uint32_t vblanks = 0;
+        uint64_t last_idle_ns = 0;
         while (running_)
         {
           auto now = clock::now();
@@ -479,12 +482,14 @@ namespace ao2::gpu
               }
               pm4_.wait_stats_reset = true;
               const auto swaps = swaps_.load();
+              const auto idle = idle_ns_.load();
               const auto draw_waits = shaders_.completed_draw_waits();
               NativeLog("heartbeat: vblanks=%u swaps=%llu rptr=%u wptr=%u | last 10s ms: draw %u swap %u "
                         "wait_reg_mem %u idle %u | completed shader waits=%llu\n",
                         vblanks, (unsigned long long)swaps, read_index_.load(),
-                        write_index_.load(), ms(draw_ns_), ms(swap_ns_), ms(pm4_.wait_ns), ms(idle_ns_),
+                        write_index_.load(), ms(draw_ns_), ms(swap_ns_), ms(pm4_.wait_ns), unsigned((idle - last_idle_ns) / 1000000),
                         (unsigned long long)draw_waits);
+              last_idle_ns = idle;
               char dump[64];
               // A cold first frame can take many shader waits. Only the render
               // thread finishing one counts as progress, never background jobs.
@@ -534,6 +539,7 @@ namespace ao2::gpu
       std::atomic<uint32_t> read_index_{0};
       std::atomic<uint64_t> swaps_{0};
       std::atomic<uint64_t> draw_ns_{0}, swap_ns_{0}, idle_ns_{0};
+      uint64_t last_swap_idle_ns_ = 0;
       std::unique_ptr<rex::thread::Event> write_ptr_event_;
 
       std::atomic<uint32_t> interrupt_callback_{0}, interrupt_callback_data_{0};

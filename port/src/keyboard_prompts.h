@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -28,10 +29,13 @@ namespace ao2::prompts
   // or the controller's buttons are shown): `guest_data` its base level,
   // `size` bytes of it.
   int PictureOf(uint32_t format, uint32_t width, uint32_t height, const uint8_t *guest_data, uint32_t size);
-  // Its replacement, RGBA8 `width` x `height` (straight alpha): the guest's
-  // picture with keys drawn over the buttons.
-  bool BuildPicture(int index, const uint8_t *guest_data, std::vector<uint8_t> &rgba, uint32_t &width,
-                    uint32_t &height);
+  struct Picture
+  {
+    uint32_t width, height;
+    std::vector<std::vector<uint8_t>> levels; // RGBA8, straight alpha
+  };
+  // Called on the command thread. In async mode retry next frame if empty.
+  std::shared_ptr<const Picture> BuildPicture(int index, const uint8_t *guest_data, bool async);
   // Standalone glyphs, as straight-alpha RGBA8 textures.
   std::vector<uint8_t> BuildKeyGlyph(std::string_view key, int width, int height);
   std::vector<uint8_t> LoadGamepadBGlyph(uint32_t &size);

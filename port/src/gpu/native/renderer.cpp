@@ -29,7 +29,9 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <list>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -65,6 +67,8 @@
 using Microsoft::WRL::ComPtr;
 using rex::graphics::FormatInfo;
 
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_frame_log, false, "Debug",
+                    "Record campaign and MP frame intervals and command thread waits in native_frames.csv");
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_capture_frame);
 REXCVAR_DECLARE(int32_t, ao2_scope_trace_frames);
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_trace_ring);
@@ -306,6 +310,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       uint32_t checked_epoch = 0; // global write epoch at the last check
       uint64_t validated_frame = UINT64_MAX;
       bool loaded = false, failed = false, cube = false;
+      bool prompt_pending = false;
       bool replaced = false;           // our picture, not the guest's (keyboard_prompts)
       uint32_t prompts_generation = 0; // keyboard_prompts' switch it was looked at for
       // Split-screen: the guest's own picture of a replaced texture, for the
@@ -446,6 +451,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       uint8_t *readback_mapped = nullptr;
       uint64_t readback_offset = 0;
       std::vector<Writeback> writebacks;
+      // Descriptor tables used by earlier draws must survive until this
+      // frame slot's fence, even if they were bound in a previous list.
+      std::vector<ComPtr<ID3D12DescriptorHeap>> retired_samplers;
     };
 
     struct State
@@ -527,6 +535,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       ComPtr<ID3D12RootSignature> root_signature;
       ComPtr<ID3D12DescriptorHeap> view_heap;    // shader visible
       ComPtr<ID3D12DescriptorHeap> sampler_heap; // shader visible
+      std::vector<ComPtr<ID3D12DescriptorHeap>> free_sampler_heaps;
+      uint32_t sampler_switches = 0, sampler_fallbacks = 0;
       ComPtr<ID3D12DescriptorHeap> cpu_view_heap;
       ComPtr<ID3D12DescriptorHeap> rtv_heap, dsv_heap;
       uint32_t view_size = 0, sampler_size = 0, rtv_size = 0, dsv_size = 0;
@@ -573,13 +583,15 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       std::unordered_map<uint64_t, const CompiledShader *> prewarm_compiled;
       uint64_t prewarm_frame = ~0ull;
       uint32_t prewarm_created = 0;
+      uint32_t prewarm_scanned_jobs = ~0u;
       std::chrono::steady_clock::time_point prewarm_start;
       bool prewarm_logged = false;
       std::mutex pso_mutex;
       std::condition_variable pso_cv;
-      std::deque<PsoJob> pso_jobs;
+      std::list<PsoJob> pso_jobs, draw_pso_jobs;
+      std::unordered_map<PipelineKey, std::list<PsoJob>::iterator, PipelineKeyHash> catalog_jobs;
       std::vector<std::pair<PipelineKey, ComPtr<ID3D12PipelineState>>> pso_done;
-      std::unordered_set<PipelineKey, PipelineKeyHash> pso_queued;
+      std::unordered_map<PipelineKey, bool, PipelineKeyHash> pso_queued; // true once requested by a draw
       bool pso_thread_started = false;
       std::vector<uint8_t> rect_gs;
       ComPtr<ID3D12PipelineState> blit_pso;
@@ -713,7 +725,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       uint32_t frame_uploads = 0, frame_ring_waits = 0;
       uint64_t frame_upload_bytes = 0;
       // And its waits for the GPU, and the longest GPU frame that finished meanwhile.
-      uint64_t frame_fence_ns = 0;
+      uint64_t frame_fence_ns = 0, frame_rt_ns = 0, frame_internal_pso_ns = 0;
       double frame_gpu_max_ms = 0;
       std::chrono::steady_clock::time_point last_present;
       uint64_t phase_tsc[10] = {}; // TSC ticks (NsPerTsc)
@@ -1036,6 +1048,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     void WaitConversions();
 
     bool InitResolvePipelines();
+    void StartPostPasses();
     bool InitTransferPipelines();
     void ApplyWritebacks(Frame &f);
     void Transition(ID3D12Resource *resource, D3D12_RESOURCE_STATES &state, D3D12_RESOURCE_STATES to);
@@ -2745,6 +2758,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         NativeLog("resolve/transfer pipelines failed\n");
         return false;
       }
+      if (REXCVAR_GET(ao2_native_gpu_async_pipelines) &&
+          (REXCVAR_GET(ao2_antialiasing) == 2 || REXCVAR_GET(ao2_ambient_occlusion) > 0))
+        StartPostPasses();
       NativeLog("native renderer initialized\n");
       return true;
     }
@@ -3432,6 +3448,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       }
       Frame &f = CurrentFrame();
       WaitForFence(f.fence_value);
+      for (auto &heap : f.retired_samplers)
+        g.free_sampler_heaps.push_back(std::move(heap));
+      f.retired_samplers.clear();
       // This slot's occlusion results are read before its range is reused.
       PublishOcclusion();
       f.oq_count = f.oq_resolved = 0;
@@ -3832,12 +3851,14 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       }
       rt->state = depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET;
       ++g.resources_created;
+      const auto rt_start = std::chrono::steady_clock::now();
       if (FAILED(g.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, rt->state, depth ? &cv : nullptr,
                                                    IID_PPV_ARGS(&rt->resource))))
       {
         NativeLog("render target creation failed (%ux%u fmt %u)\n", rt->width, rt->height, format);
         return nullptr;
       }
+      g.frame_rt_ns += Elapsed(rt_start);
       if (depth)
       {
         rt->view = g.dsv_heap->GetCPUDescriptorHandleForHeapStart();
@@ -3968,7 +3989,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     }
 
     void RecordPipeline(const PipelineKey &key, const CompiledShader *vs, const CompiledShader *ps);
-    void QueuePipeline(const PipelineKey &key, const CompiledShader *vs, const CompiledShader *ps);
+    void QueuePipeline(const PipelineKey &key, const CompiledShader *vs, const CompiledShader *ps, bool draw);
     void BuildPipelineDesc(const PipelineKey &key, const CompiledShader *vs, const CompiledShader *ps,
                            D3D12_GRAPHICS_PIPELINE_STATE_DESC &d);
 
@@ -3983,8 +4004,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       if (REXCVAR_GET(ao2_native_gpu_async_pipelines) && !g_trace)
       {
         // Created on the background thread; the draw is skipped until then.
-        QueuePipeline(key, vs, ps);
-        ++g.frame_pso_queued;
+        QueuePipeline(key, vs, ps, true);
         return nullptr;
       }
       D3D12_GRAPHICS_PIPELINE_STATE_DESC d = {};
@@ -4149,8 +4169,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     {
       const auto &shader = *cs->shader;
       uint8_t type = uint8_t(shader.type());
-      if (!g.stored_shaders.insert(StoredShaderId(type, shader.ucode_data_hash(), cs->modification)).second ||
-          !OpenStorageForAppend())
+      if (!g.stored_shaders.insert(StoredShaderId(type, shader.ucode_data_hash(), cs->modification)).second)
       {
         return;
       }
@@ -4182,18 +4201,18 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       sp.ps_modification = ps ? ps->modification : 0;
       sp.key = key;
       sp.key.vs = sp.key.ps = nullptr;
-      if (!g.stored_pipelines.insert(StoredPipelineId(sp)).second)
+      // A new combination of previously recorded shaders must open the
+      // file too. RecordShader skips both writes in that case.
+      const auto id = StoredPipelineId(sp);
+      if (g.stored_pipelines.contains(id) || !OpenStorageForAppend())
       {
         return;
       }
+      g.stored_pipelines.insert(id);
       RecordShader(vs);
       if (ps)
       {
         RecordShader(ps);
-      }
-      if (!g.storage)
-      {
-        return;
       }
       std::fputc('P', g.storage);
       std::fwrite(&sp, sizeof(sp), 1, g.storage);
@@ -4274,9 +4293,11 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         State::PsoJob job;
         {
           std::unique_lock lock(g.pso_mutex);
-          g.pso_cv.wait(lock, [] { return !g.pso_jobs.empty(); });
-          job = g.pso_jobs.front();
-          g.pso_jobs.pop_front();
+          g.pso_cv.wait(lock, [] { return !g.draw_pso_jobs.empty() || !g.pso_jobs.empty(); });
+          auto &queue = g.draw_pso_jobs.empty() ? g.pso_jobs : g.draw_pso_jobs;
+          job = queue.front();
+          g.catalog_jobs.erase(job.key);
+          queue.pop_front();
         }
         ComPtr<ID3D12PipelineState> pso;
         if (FAILED(g.device->CreateGraphicsPipelineState(&job.desc, IID_PPV_ARGS(&pso))))
@@ -4289,16 +4310,21 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     }
 
     // Once per frame, hand off PSOs whose shaders are ready and collect results.
-    void PrewarmStep(bool startup = false)
+    void PrewarmStep(const ShaderCache *background)
     {
-      if (!startup && g.prewarm_frame == g.frame_number)
+      if (background && g.prewarm_frame == g.frame_number)
       {
         return;
       }
       g.prewarm_frame = g.frame_number;
       {
-        std::lock_guard lock(g.pso_mutex);
-        for (auto &done : g.pso_done)
+        // Keep disk writes and driver object releases out of the worker lock.
+        static decltype(g.pso_done) completed;
+        {
+          std::lock_guard lock(g.pso_mutex);
+          completed.swap(g.pso_done);
+        }
+        for (auto &done : completed)
         {
           g.pso_queued.erase(done.first);
           if (g.pipelines.find(done.first) != g.pipelines.end())
@@ -4320,7 +4346,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           g.pipelines.emplace(done.first, std::move(done.second));
           ++g.prewarm_created;
         }
-        g.pso_done.clear();
+        completed.clear();
       }
       if (g.prewarm_pipelines.empty())
       {
@@ -4334,6 +4360,16 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
                     std::chrono::duration<double>(std::chrono::steady_clock::now() - g.prewarm_start).count());
         }
         return;
+      }
+      // Drain completed PSOs every frame, but only rescan the remaining
+      // catalog when a shader has finished. Sample before scanning so a
+      // completion during this pass will trigger another pass next frame.
+      if (background)
+      {
+        const auto finished = background->finished_jobs();
+        if (finished == g.prewarm_scanned_jobs)
+          return;
+        g.prewarm_scanned_jobs = finished;
       }
       // Pipelines whose shaders are translated and compiled.
       size_t kept = 0;
@@ -4366,19 +4402,33 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         key.ps = ps;
         if (g.pipelines.find(key) == g.pipelines.end())
         {
-          QueuePipeline(key, vs, ps);
+          QueuePipeline(key, vs, ps, false);
         }
       }
       g.prewarm_pipelines.resize(kept);
     }
 
     // Hands a pipeline to the background thread (once).
-    void QueuePipeline(const PipelineKey &key, const CompiledShader *vs, const CompiledShader *ps)
+    void QueuePipeline(const PipelineKey &key, const CompiledShader *vs, const CompiledShader *ps, bool draw)
     {
-      if (!g.pso_queued.insert(key).second)
+      auto [entry, added] = g.pso_queued.emplace(key, draw);
+      if (!added)
       {
+        if (draw && !entry->second)
+        {
+          entry->second = true;
+          std::lock_guard lock(g.pso_mutex);
+          auto it = g.catalog_jobs.find(key);
+          if (it != g.catalog_jobs.end())
+          {
+            g.draw_pso_jobs.splice(g.draw_pso_jobs.end(), g.pso_jobs, it->second);
+            g.catalog_jobs.erase(it);
+          }
+        }
         return;
       }
+      if (draw)
+        ++g.frame_pso_queued;
       if (!g.pso_thread_started)
       {
         g.pso_thread_started = true;
@@ -4389,7 +4439,10 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       BuildPipelineDesc(key, vs, ps, job.desc);
       {
         std::lock_guard lock(g.pso_mutex);
-        g.pso_jobs.push_back(job);
+        if (draw)
+          g.draw_pso_jobs.push_back(job);
+        else
+          g.catalog_jobs.emplace(key, g.pso_jobs.insert(g.pso_jobs.end(), job));
       }
       g.pso_cv.notify_one();
     }
@@ -5051,45 +5104,12 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     }
 
     // Our picture (RGBA8, straight alpha) as the texture's resource, with mips.
-    bool CreateReplacedTexture(CachedTexture &t, const std::vector<uint8_t> &rgba, uint32_t width, uint32_t height)
+    bool CreateReplacedTexture(CachedTexture &t, const ao2::prompts::Picture &picture)
     {
+      const auto start = std::chrono::steady_clock::now();
       t.host = &GetHostTextureFormat(xenos::TextureFormat::k_8_8_8_8);
-      std::vector<std::vector<uint8_t>> levels{rgba};
-      std::vector<std::pair<uint32_t, uint32_t>> dims{{width, height}};
-      while (dims.back().first > 1 || dims.back().second > 1)
-      {
-        const std::vector<uint8_t> &src = levels.back();
-        auto [sw, sh] = dims.back();
-        uint32_t dw = std::max(sw / 2, 1u), dh = std::max(sh / 2, 1u);
-        std::vector<uint8_t> dst(size_t(dw) * dh * 4);
-        for (uint32_t y = 0; y < dh; ++y)
-        {
-          for (uint32_t x = 0; x < dw; ++x)
-          {
-            // Premultiplied average of the four texels.
-            float acc[4] = {};
-            for (uint32_t k = 0; k < 4; ++k)
-            {
-              uint32_t sx = std::min(x * 2 + k % 2, sw - 1), sy = std::min(y * 2 + k / 2, sh - 1);
-              const uint8_t *p = &src[(size_t(sy) * sw + sx) * 4];
-              float a = p[3] / 255.0f;
-              acc[0] += p[0] * a;
-              acc[1] += p[1] * a;
-              acc[2] += p[2] * a;
-              acc[3] += a;
-            }
-            uint8_t *o = &dst[(size_t(y) * dw + x) * 4];
-            for (uint32_t c = 0; c < 3; ++c)
-            {
-              o[c] = acc[3] > 0.0f ? uint8_t(std::min(acc[c] / acc[3], 255.0f) + 0.5f) : 0;
-            }
-            o[3] = uint8_t(acc[3] / 4.0f * 255.0f + 0.5f);
-          }
-        }
-        levels.push_back(std::move(dst));
-        dims.push_back({dw, dh});
-      }
-
+      const auto &levels = picture.levels;
+      const auto width = picture.width, height = picture.height;
       D3D12_RESOURCE_DESC rd = {};
       rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
       rd.Width = width;
@@ -5133,12 +5153,15 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       for (uint32_t level = 0; level < t.mip_levels; ++level)
       {
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp = g.footprints[level];
-        auto [level_w, level_h] = dims[level];
-        for (uint32_t y = 0; y < level_h; ++y)
-        {
-          std::memcpy(static_cast<uint8_t *>(mapped) + fp.Offset + size_t(y) * fp.Footprint.RowPitch,
-                      levels[level].data() + size_t(y) * level_w * 4, size_t(level_w) * 4);
-        }
+        const auto level_w = std::max(width >> level, 1u);
+        const auto level_h = std::max(height >> level, 1u);
+        auto *dst = static_cast<uint8_t *>(mapped) + fp.Offset;
+        const size_t row = size_t(level_w) * 4;
+        if (fp.Footprint.RowPitch == row)
+          std::memcpy(dst, levels[level].data(), row * level_h);
+        else
+          for (uint32_t y = 0; y < level_h; ++y)
+            std::memcpy(dst + size_t(y) * fp.Footprint.RowPitch, levels[level].data() + y * row, row);
         fp.Offset += base_offset;
         D3D12_TEXTURE_COPY_LOCATION dl = {t.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
         dl.SubresourceIndex = level;
@@ -5150,27 +5173,26 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       Transition(t.resource.Get(), t.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
       t.replaced = true;
       t.loaded = true;
+      if (REXCVAR_GET(ao2_native_gpu_frame_log))
+        NativeLog("prompt upload: frame %llu %ux%u %.1f MB CPU %.2f ms\n",
+                  (unsigned long long)g.frame_number, width, height, total / 1048576.0, Elapsed(start) / 1e6);
       return true;
     }
 
-    // Our picture for a guest texture: keyboard_prompts' keys over the
-    // game's button pictures. False if the texture is the guest's own; with
-    // `rgba` null only says whether it is replaced.
-    bool ReplacementPicture(const GuestTextureDesc &desc, std::vector<uint8_t> *rgba, uint32_t *width,
-                            uint32_t *height)
+    std::shared_ptr<const ao2::prompts::Picture> ReplacementPicture(CachedTexture &t)
     {
+      t.prompt_pending = false;
+      const auto &desc = t.desc;
       if (!ao2::prompts::MayBeButton(uint32_t(desc.format), desc.width, desc.height) ||
           !IsGuestPhysicalReadable(desc.base_address, desc.base_size))
-      {
-        return false;
-      }
+        return {};
       const uint8_t *data = Mem()->TranslatePhysical(desc.base_address);
-      int picture = ao2::prompts::PictureOf(uint32_t(desc.format), desc.width, desc.height, data, desc.base_size);
-      if (picture < 0)
-      {
-        return false;
-      }
-      return !rgba || ao2::prompts::BuildPicture(picture, data, *rgba, *width, *height);
+      int index = ao2::prompts::PictureOf(uint32_t(desc.format), desc.width, desc.height, data, desc.base_size);
+      if (index < 0)
+        return {};
+      auto picture = ao2::prompts::BuildPicture(index, data, !g_trace && REXCVAR_GET(ao2_native_gpu_async_pipelines));
+      t.prompt_pending = !picture;
+      return picture;
     }
 
     // Returns the host texture for a fetch constant, (re)loaded if the guest
@@ -5252,19 +5274,17 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         slot->host = &GetHostTextureFormat(desc.format);
         slot->cube = desc.dimension == xenos::DataDimension::kCube;
         slot->prompts_generation = ao2::prompts::Generation();
-        std::vector<uint8_t> picture;
-        uint32_t picture_w = 0, picture_h = 0;
-        if (ReplacementPicture(desc, &picture, &picture_w, &picture_h))
+        if (auto picture = ReplacementPicture(*slot))
         {
           slot->epoch = g.write_epoch.load(std::memory_order_relaxed);
           slot->checked_epoch = slot->epoch;
           WatchGuestRange(desc.base_address, desc.base_size);
-          if (!CreateReplacedTexture(*slot, picture, picture_w, picture_h))
+          if (!CreateReplacedTexture(*slot, *picture))
           {
             slot->failed = true;
           }
           NativeLog("texture %08X (%ux%u) replaced by our picture (%ux%u)\n", desc.base_address, desc.width,
-                    desc.height, picture_w, picture_h);
+                    desc.height, picture->width, picture->height);
         }
         else if (!CreateTextureResource(*slot))
         {
@@ -5292,7 +5312,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           t.prompts_generation = prompts_generation;
           t.epoch = now;
           WatchGuestRange(desc.base_address, desc.base_size);
-          if (!ReplacementPicture(desc, nullptr, nullptr, nullptr))
+          auto picture = ReplacementPicture(t);
+          if (!picture)
           {
             // Back to the guest's texture, in place (the fetch cache points at it).
             DeferRelease(std::move(t.resource));
@@ -5308,16 +5329,11 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           }
           // Still ours, drawn again: other keys (a bind, a menu screen's
           // Enter / Esc) or another of the pictures in that memory.
-          std::vector<uint8_t> picture;
-          uint32_t picture_w = 0, picture_h = 0;
-          if (ReplacementPicture(desc, &picture, &picture_w, &picture_h))
+          DeferRelease(std::move(t.resource));
+          if (!CreateReplacedTexture(t, *picture))
           {
-            DeferRelease(std::move(t.resource));
-            if (!CreateReplacedTexture(t, picture, picture_w, picture_h))
-            {
-              t.failed = true;
-              return nullptr;
-            }
+            t.failed = true;
+            return nullptr;
           }
         }
         t.checked_epoch = now;
@@ -5345,34 +5361,39 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           g.time_hash_ns += TscElapsedNs(check_start);
           t.checked_epoch = now;
         }
-        if (reload)
+        if (reload || t.prompt_pending)
         {
           if (!IsGuestPhysicalReadable(desc.base_address, desc.base_size) ||
               !IsGuestPhysicalReadable(desc.mip_address, desc.mip_size))
           {
             return t.loaded ? &t : nullptr;
           }
-          // Watch before reading: a write during the upload marks it outdated again.
-          t.epoch = g.write_epoch.load(std::memory_order_relaxed);
-          WatchGuestRange(desc.base_address, desc.base_size);
-          WatchGuestRange(desc.mip_address, desc.mip_size);
+          // Polling for a replacement must not advance the original's write
+          // epoch: its data has not been reloaded.
+          if (reload)
+          {
+            t.epoch = g.write_epoch.load(std::memory_order_relaxed);
+            WatchGuestRange(desc.base_address, desc.base_size);
+            WatchGuestRange(desc.mip_address, desc.mip_size);
+          }
           // Data that arrived after the texture was first seen can be one we
           // replace (a picture streamed into memory that held something else).
-          std::vector<uint8_t> picture;
-          uint32_t picture_w = 0, picture_h = 0;
-          if (ReplacementPicture(desc, &picture, &picture_w, &picture_h))
+          if (auto picture = ReplacementPicture(t))
           {
             DeferRelease(std::move(t.resource));
             t.checked_epoch = t.epoch;
-            if (!CreateReplacedTexture(t, picture, picture_w, picture_h))
+            if (!CreateReplacedTexture(t, *picture))
             {
               t.failed = true;
               return nullptr;
             }
             NativeLog("texture %08X (%ux%u) replaced by our picture (%ux%u)\n", desc.base_address, desc.width,
-                      desc.height, picture_w, picture_h);
+                      desc.height, picture->width, picture->height);
             return &t;
           }
+          // A pending picture alone does not invalidate the original texture.
+          if (!reload)
+            return &t;
           auto upload_start = std::chrono::steady_clock::now();
           RingOcclusion("texture upload", desc.base_address, desc.width, desc.height);
           t.loaded = UploadTexture(t);
@@ -6081,29 +6102,56 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       return h;
     }
 
-    // Makes room for `count` new sampler tables; when the shader-visible heap
-    // is full, the GPU is drained and the tables are rebuilt. Must precede the
-    // BindSamplers calls of a draw (which then never flush).
+    // Switch before either stage gets its GPU handle. Never overwrite a
+    // table referenced by in-flight commands. Bound the number of heaps
+    // even for a frame with pathological sampler churn.
+    void RotateSamplerHeap()
+    {
+      auto &retired = CurrentFrame().retired_samplers;
+      ComPtr<ID3D12DescriptorHeap> next;
+      constexpr size_t kMaxRetiredPerFrame = 4;
+      if (retired.size() < kMaxRetiredPerFrame && !g.free_sampler_heaps.empty())
+      {
+        next = std::move(g.free_sampler_heaps.back());
+        g.free_sampler_heaps.pop_back();
+      }
+      else if (retired.size() < kMaxRetiredPerFrame)
+      {
+        const auto desc = g.sampler_heap->GetDesc();
+        g.device->CreateDescriptorHeap(&desc, IID_PPV_ARGS(&next));
+      }
+      if (next)
+      {
+        retired.push_back(std::move(g.sampler_heap));
+        g.sampler_heap = std::move(next);
+        ID3D12DescriptorHeap *heaps[] = {g.view_heap.Get(), g.sampler_heap.Get()};
+        g.list->SetDescriptorHeaps(2, heaps);
+        g.bound.valid = false; // rebind both SRV and sampler root tables
+        ++g.sampler_switches;
+      }
+      else
+      {
+        ++g.sampler_fallbacks;
+        FlushAndWait();
+      }
+      g.sampler_tables.clear();
+      g.samplers_used = 0;
+    }
+
     void ReserveSamplerTables(uint32_t count)
     {
-      // ao2_anisotropy changed: every sampler and table is made again.
       int32_t forced = REXCVAR_GET(ao2_anisotropy);
       forced = forced >= 16 ? 16 : forced >= 8 ? 8 : forced >= 4 ? 4 : forced >= 2 ? 2 : 0;
       if (forced != g_samplers_anisotropy)
       {
-        FlushAndWait();
+        if (g.samplers_used)
+          RotateSamplerHeap();
         g_samplers_anisotropy = forced;
         g.sampler_descriptors.clear();
-        g.sampler_tables.clear();
-        g.samplers_used = 0;
         NativeLog("anisotropic filtering: %s\n", forced ? std::to_string(forced).c_str() : "the game's");
       }
       if (g.samplers_used + count * kMaxTextureBindings > kSamplerHeapSize)
-      {
-        FlushAndWait();
-        g.sampler_tables.clear();
-        g.samplers_used = 0;
-      }
+        RotateSamplerHeap();
     }
 
     // Returns a shader-visible sampler table for the shader's bindings, reusing
@@ -6976,10 +7024,12 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
       }
       d.SampleDesc.Count = samples;
       ComPtr<ID3D12PipelineState> pso;
+      const auto internal_start = std::chrono::steady_clock::now();
       if (FAILED(g.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso))))
       {
         NativeLog("transfer pipeline failed (variant %u format %u samples %u)\n", variant, unsigned(format), samples);
       }
+      g.frame_internal_pso_ns += Elapsed(internal_start);
       g.transfer_pipelines.emplace(key, pso);
       return pso.Get();
     }
@@ -7796,10 +7846,12 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       d.RTVFormats[0] = format;
       d.SampleDesc.Count = 1;
       ComPtr<ID3D12PipelineState> pso;
+      const auto internal_start = std::chrono::steady_clock::now();
       if (FAILED(g.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso))))
       {
         NativeLog("resolve pipeline failed (variant %u format %u)\n", variant, unsigned(format));
       }
+      g.frame_internal_pso_ns += Elapsed(internal_start);
       g.resolve_pipelines.emplace(key, pso);
       return pso.Get();
     }
@@ -8225,16 +8277,14 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       RenderTarget *scene = nullptr;
       D3D12_RECT scene_rect = {};
       uint64_t scene_frame = UINT64_MAX;
+      // Destroy first so an outstanding compiler finishes before its outputs.
+      std::future<bool> preparation;
     } g_post;
     constexpr uint64_t kGameEdgeAAShader = 0x425A6125AC763A2Cull; // TCEdgeAAEffect's pixel shader
 
-    bool InitPostPasses()
+    bool CompilePostPasses()
     {
-      if (g_post.tried)
-      {
-        return g_post.ok;
-      }
-      g_post.tried = true;
+      const auto start = std::chrono::steady_clock::now();
       D3D12_DESCRIPTOR_RANGE range = {};
       range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
       range.NumDescriptors = 2;
@@ -8271,8 +8321,39 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       g_post.ao_half_ps = Compile(kPostShader, "ao_half", "ps_5_1");
       g_post.blur_ps = Compile(kPostShader, "ao_blur", "ps_5_1");
       g_post.upsample_ps = Compile(kPostShader, "ao_upsample", "ps_5_1");
-      g_post.ok = !g_post.vs.empty() && !g_post.fxaa_ps.empty() && !g_post.ao_ps.empty() && !g_post.apply_ps.empty() &&
+      const bool ok = !g_post.vs.empty() && !g_post.fxaa_ps.empty() && !g_post.ao_ps.empty() && !g_post.apply_ps.empty() &&
                   !g_post.ao_half_ps.empty() && !g_post.blur_ps.empty() && !g_post.upsample_ps.empty();
+      NativeLog("post effects: compilation %s in %.1f ms\n", ok ? "ready" : "failed", Elapsed(start) / 1e6);
+      return ok;
+    }
+
+    void StartPostPasses()
+    {
+      if (!g_post.tried)
+      {
+        g_post.tried = true;
+        g_post.preparation = std::async(std::launch::async, CompilePostPasses);
+      }
+    }
+
+    bool InitPostPasses()
+    {
+      // Only the command thread polls the future. The compiler owns root
+      // and the bytecode until get() publishes them. Keep guest edge AA
+      // while preparation is pending, including when enabled mid-session.
+      const bool async = !g_trace && REXCVAR_GET(ao2_native_gpu_async_pipelines);
+      if (!g_post.tried && !async)
+      {
+        g_post.tried = true;
+        g_post.ok = CompilePostPasses();
+      }
+      StartPostPasses();
+      if (g_post.preparation.valid())
+      {
+        if (async && g_post.preparation.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+          return false;
+        g_post.ok = g_post.preparation.get();
+      }
       return g_post.ok;
     }
 
@@ -8334,10 +8415,12 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       d.RTVFormats[0] = format;
       d.SampleDesc.Count = 1;
       ComPtr<ID3D12PipelineState> pso;
+      const auto internal_start = std::chrono::steady_clock::now();
       if (FAILED(g.device->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso))))
       {
         NativeLog("post effects: pipeline %u failed (format %u)\n", uint32_t(pass), unsigned(format));
       }
+      g.frame_internal_pso_ns += Elapsed(internal_start);
       g_post.pipelines.emplace(key, pso);
       return pso.Get();
     }
@@ -8722,7 +8805,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     {
       if (!Ready())
         return 0;
-      PrewarmStep(true);
+      PrewarmStep(nullptr);
     }
     return uint32_t(g.prewarm_pipelines.size() + g.pso_queued.size());
   }
@@ -8753,7 +8836,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     {
       return;
     }
-    PrewarmStep();
+    PrewarmStep(&shaders);
     auto program_cntl = r.Get<reg::SQ_PROGRAM_CNTL>();
     auto context_misc = r.Get<reg::SQ_CONTEXT_MISC>();
     PhaseTimer timer;
@@ -8807,12 +8890,9 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       pm.alpha_test = colorcontrol.alpha_test_enable && colorcontrol.alpha_func != xenos::CompareFunction::kAlways;
       ps = shaders.Get(xenos::ShaderType::kPixel, ps_code.dwords, ps_code.dword_count, ps_code.hash, pm.value);
     }
-    if (vs)
-    {
-      // Leaving out a first-use draw also leaves holes in depth, shadow or
-      // post-process targets that later passes still read.
-      shaders.WaitForDraw(*vs, ps);
-    }
+    // Traces need complete passes. In async mode retry on the next guest
+    // draw, without touching bindings or bytecode still owned by workers.
+    const bool ready = !vs || shaders.PrepareDraw(*vs, ps, !g_trace && REXCVAR_GET(ao2_native_gpu_async_pipelines));
     {
       uint64_t shader_ns = TscElapsedNs(shader_start);
       g.frame_shader_ns += shader_ns;
@@ -8820,6 +8900,11 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       {
         ++g.frame_shader_slow;
       }
+    }
+    if (!ready)
+    {
+      ++g.draws_pending;
+      return;
     }
     if (!vs || !vs->ok() || (ps && !ps->ok()) ||
         SkipDrawForDebug(vs->shader->ucode_data_hash(), ps ? ps->shader->ucode_data_hash() : 0) ||
@@ -10236,7 +10321,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     }
   } // namespace
 
-  void RendererSwap(uint32_t frontbuffer, uint32_t width, uint32_t height)
+  void RendererSwap(uint32_t frontbuffer, uint32_t width, uint32_t height, uint64_t idle_ns)
   {
     if (!Ready())
     {
@@ -10290,7 +10375,10 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
 
     // The previous frame's present (present thread) must be issued before the
     // back buffer index is read or the swap chain resized.
+    const auto wait_start = std::chrono::steady_clock::now();
     HRESULT present_hr = g_presenter.Wait();
+    const double present_wait_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
     if (FAILED(present_hr) && present_hr != DXGI_ERROR_WAS_STILL_DRAWING)
     {
       NativeLog("Present failed (0x%08X)\n", unsigned(present_hr));
@@ -10405,15 +10493,28 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       double interval = g.last_present.time_since_epoch().count()
                             ? std::chrono::duration<double, std::milli>(present_start - g.last_present).count()
                             : 0.0;
+      if (REXCVAR_GET(ao2_native_gpu_frame_log) && interval > 0.0)
+      {
+        static FILE *frames = ao2::OpenLogFile("native_frames.csv");
+        if (frames)
+        {
+          std::fprintf(frames, "%llu,%.4f,%.4f,%.4f,%.4f,%.4f,%d\n",
+                       (unsigned long long)g.frame_number, interval, idle_ns / 1e6, present_wait_ms,
+                       g.frame_fence_ns / 1e6, stall / 1e6, int(g.prewarm_logged));
+          if (g.frame_number % 120 == 0)
+            std::fflush(frames);
+        }
+      }
       if (stall > 8000000 || interval > 50.0)
       {
         NativeLog("hitch: frame %llu interval %.1f ms | shaders %.1f ms (%u slow) pso %.1f ms (%u new, %u queued) uploads %.1f ms"
                   " (%u textures, %.1f MB: convert %.1f ms, ring full %u x %.1f ms) create %.1f ms"
-                  " | gpu fence wait %.1f ms, gpu frame up to %.1f ms\n",
+                  " | gpu fence wait %.1f ms, gpu frame up to %.1f ms | command idle %.1f ms, present wait %.1f ms | sampler switches %u fallbacks %u | RT create %.1f ms internal PSO %.1f ms\n",
                   (unsigned long long)g.frame_number, interval, g.frame_shader_ns / 1e6, g.frame_shader_slow,
                   g.frame_pso_ns / 1e6, g.frame_pso_new, g.frame_pso_queued, g.frame_upload_ns / 1e6,
                   g.frame_uploads, g.frame_upload_bytes / 1048576.0, g.frame_convert_ns / 1e6, g.frame_ring_waits,
-                  g.frame_ring_wait_ns / 1e6, g.frame_create_ns / 1e6, g.frame_fence_ns / 1e6, g.frame_gpu_max_ms);
+                  g.frame_ring_wait_ns / 1e6, g.frame_create_ns / 1e6, g.frame_fence_ns / 1e6, g.frame_gpu_max_ms, idle_ns / 1e6, present_wait_ms,
+                  g.sampler_switches, g.sampler_fallbacks, g.frame_rt_ns / 1e6, g.frame_internal_pso_ns / 1e6);
       }
       g.frame_convert_ns = g.frame_ring_wait_ns = g.frame_create_ns = 0;
       g.frame_uploads = g.frame_ring_waits = 0;
@@ -10421,7 +10522,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       g.last_present = present_start;
       g.frame_pso_ns = g.frame_shader_ns = g.frame_upload_ns = 0;
       g.frame_pso_new = g.frame_shader_slow = g.frame_pso_queued = 0;
-      g.frame_fence_ns = 0;
+      g.frame_fence_ns = g.frame_rt_ns = g.frame_internal_pso_ns = 0;
       g.frame_gpu_max_ms = 0;
     }
     HRESULT removed = g.device->GetDeviceRemovedReason();
@@ -10486,13 +10587,14 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       g.pso_created = 0;
       NativeLog("native frame %llu: draws=%llu skipped=%llu pending=%llu pipelines=%zu rts=%zu resolved=%zu "
                 "front=%08X present=%08X vertex_upload=%.1fMB textures=%zu binds tex/resolved/null="
-                "%llu/%llu/%llu uploads=%llu (%.1fMB) flushes=%llu resolves copy/draw=%llu/%llu guest-res copies=%llu transfers=%llu (skipped %llu, cleared %llu, mirrored tile parts %llu) writebacks=%llu\n",
+                "%llu/%llu/%llu uploads=%llu (%.1fMB) flushes=%llu sampler switches=%u fallbacks=%u resolves copy/draw=%llu/%llu guest-res copies=%llu transfers=%llu (skipped %llu, cleared %llu, mirrored tile parts %llu) writebacks=%llu\n",
                 (unsigned long long)g.frame_number, (unsigned long long)g.draws,
                 (unsigned long long)g.draws_skipped, (unsigned long long)g.draws_pending, g.pipelines.size(), g.render_targets.size(),
                 g.resolved.size(), frontbuffer, g.present_address, double(g.mirror_bytes) / 1048576.0,
                 g.textures.size(), (unsigned long long)g.texture_binds, (unsigned long long)g.resolved_binds,
                 (unsigned long long)g.null_binds, (unsigned long long)g.texture_uploads,
                 double(g.texture_upload_bytes) / 1048576.0, (unsigned long long)g.flushes,
+                g.sampler_switches, g.sampler_fallbacks,
                 (unsigned long long)g.resolves_copied, (unsigned long long)g.resolves_drawn,
                 (unsigned long long)g.lowres_copies,
                 (unsigned long long)g.transfers, (unsigned long long)g.transfers_skipped,

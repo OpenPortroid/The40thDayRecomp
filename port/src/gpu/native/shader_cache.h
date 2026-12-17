@@ -37,6 +37,7 @@ namespace ao2::gpu
     // Vertex shaders: fetch exported unchanged as the position, if any.
     HlslShaderTranslator::PositionFetch position_passthrough;
     std::atomic<bool> ready{false};
+    mutable std::atomic<uint32_t> requests{0}; // demand while waiting for compilation
 
     bool ok() const { return ready.load(std::memory_order_acquire) && !bytecode.empty(); }
     bool pending() const { return !ready.load(std::memory_order_acquire); }
@@ -57,8 +58,9 @@ namespace ao2::gpu
     void WaitIdle();
     void WaitIdleFor(std::chrono::milliseconds timeout);
     // Prioritizes shaders needed by the current draw over prewarm jobs.
-    void WaitForDraw(const CompiledShader &vertex, const CompiledShader *pixel);
+    bool PrepareDraw(const CompiledShader &vertex, const CompiledShader *pixel, bool async);
 
+    uint32_t finished_jobs() const { return finished_jobs_.load(std::memory_order_acquire); }
     uint32_t compiled_count() const { return compiled_count_; }
     uint32_t failed_count() const { return failed_count_; }
     uint32_t disk_hits() const { return disk_hits_; }
@@ -95,19 +97,20 @@ namespace ao2::gpu
     };
 
     void Compile(const Job &job, HlslShaderTranslator &translator);
-    void WorkerMain();
+    void WorkerMain(bool draws_only);
 
     // Populated by the caller before handing each job to a worker.
     std::unordered_map<uint64_t, std::unique_ptr<ShaderEntry>, FastHash> shaders_;
     std::unordered_map<uint64_t, std::unique_ptr<CompiledShader>, FastHash> compiled_;
     std::atomic<uint32_t> compiled_count_{0}, failed_count_{0}, disk_hits_{0}, pending_count_{0};
+    std::atomic<uint32_t> finished_jobs_{0};
     std::atomic<uint64_t> completed_draw_waits_{0};
     std::atomic<uint32_t> disk_writes_{0};
     std::atomic<bool> compiler_started_{false};
 
     std::mutex jobs_mutex_;
-    std::condition_variable jobs_cv_, idle_cv_;
-    std::deque<Job> jobs_;
+    std::condition_variable jobs_cv_, draw_cv_, idle_cv_;
+    std::deque<Job> jobs_, draw_jobs_;
     std::vector<std::thread> workers_;
     bool stop_ = false;
   };

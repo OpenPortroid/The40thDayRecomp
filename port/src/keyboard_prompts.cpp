@@ -58,7 +58,8 @@
 #include <fstream>
 #include <iterator>
 #include <map>
-#include <mutex>
+#include <future>
+#include <chrono>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1672,11 +1673,9 @@ namespace ao2::prompts
             continue;
           std::ifstream in(entry.path(), std::ios::binary);
           std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-          std::vector<uint8_t> rgba;
-          uint32_t w = 0, h = 0;
           const Texture &t = kTextures[i];
           if (PictureOf(t.format, t.width, t.height, data.data(), uint32_t(data.size())) != int(i) ||
-              !BuildPicture(int(i), data.data(), rgba, w, h))
+              !BuildPicture(int(i), data.data(), false))
             REXLOG_WARN("keyboard_prompts: {} in the test folder does not match", t.name);
         }
       }
@@ -1794,11 +1793,10 @@ namespace ao2::prompts
     return -1;
   }
 
-  bool BuildPicture(int index, const uint8_t *guest_data, std::vector<uint8_t> &rgba, uint32_t &width,
-                    uint32_t &height)
+  std::shared_ptr<const Picture> BuildPicture(int index, const uint8_t *guest_data, bool async)
   {
     if (!KeysShown() || index < 0 || index >= int(std::size(kTextures)) || !guest_data)
-      return false;
+      return {};
     // The keys on its buttons now (the binds, a menu screen's Enter / Esc,
     // the menus' keys): drawn once for each set of them, the textures are
     // the disc's.
@@ -1812,111 +1810,172 @@ namespace ao2::prompts
       caps.push_back(CapOf(g.button, g.dir));
       keys += caps.back().Signature();
     }
-    static std::mutex built_mutex;
-    static std::map<std::string, std::vector<uint8_t>> built;
+    // Cache access and input sampling stay on the command thread. Only one
+    // large canvas is built at a time, from a private copy of the guest mip.
+    static std::map<std::string, std::shared_ptr<const Picture>> built;
     static size_t built_bytes = 0;
-    const Texture &t = kTextures[index];
-    width = t.width * kScale;
-    height = t.height * kScale;
-    std::lock_guard<std::mutex> lock(built_mutex);
+    static std::future<std::shared_ptr<const Picture>> task;
+    static std::string task_key;
+    auto store = [](const std::string &key, std::shared_ptr<const Picture> picture) {
+      size_t bytes = 0;
+      for (const auto &level : picture->levels)
+        bytes += level.size();
+      if (built_bytes + bytes > (256u << 20))
+      {
+        built.clear();
+        built_bytes = 0;
+      }
+      built_bytes += bytes;
+      built.emplace(key, picture);
+      return picture;
+    };
+    const bool dump = REXCVAR_GET(ao2_keyboard_prompts_dump);
+    if (task.valid() && (((!async || dump) && task_key == keys) ||
+                         task.wait_for(std::chrono::seconds(0)) == std::future_status::ready))
+      store(task_key, task.get());
     if (auto it = built.find(keys); it != built.end())
-    {
-      rgba = it->second;
-      return true;
-    }
-    // Each picture with a few sets of keys at most (the font page is 16 MB).
-    if (built_bytes > (256u << 20))
-    {
-      built.clear();
-      built_bytes = 0;
-    }
-    std::vector<float> original = DecodeDxt5(guest_data, int(t.width), int(t.height));
-    bool dump = REXCVAR_GET(ao2_keyboard_prompts_dump);
-    if (dump)
-      WriteDump(std::string(t.name) + "_original", original.data(), int(t.width), int(t.height));
-    Canvas canvas{int(width), int(height)};
-    Upscale(original, int(t.width), int(t.height), canvas);
-    TextRenderer text;
-    size_t next_cap = 0;
-    for (const Glyph &g : kGlyphs)
-    {
-      if (g.texture != page)
-        continue;
-      const Cap &cap = caps[next_cap++];
-      if (g.button == kFeignDeath && cap.Empty())
-        continue;
-      Box cell = {float(g.x0 * kScale), float(g.y0 * kScale), float(g.x1 * kScale), float(g.y1 * kScale)};
-      if (g.erase == kDisc)
+      return it->second;
+
+    const auto &texture = kTextures[index];
+    const bool background = async && !dump && texture.width * texture.height >= 65536;
+    if (background && task.valid())
+      return {};
+    auto draw = [index, page, caps = std::move(caps), dump](const uint8_t *guest_data) {
+      const auto &t = kTextures[index];
+      auto picture = std::make_shared<Picture>();
+      const auto width = picture->width = t.width * kScale;
+      const auto height = picture->height = t.height * kScale;
+      auto &levels = picture->levels;
+      auto &rgba = levels.emplace_back();
+      std::vector<float> original = DecodeDxt5(guest_data, int(t.width), int(t.height));
+      if (dump)
+        WriteDump(std::string(t.name) + "_original", original.data(), int(t.width), int(t.height));
+      Canvas canvas{int(width), int(height)};
+      Upscale(original, int(t.width), int(t.height), canvas);
+      TextRenderer text;
+      size_t next_cap = 0;
+      for (const Glyph &g : kGlyphs)
       {
-        // The splash around the disc shaped like the key near it: the disc
-        // becomes the key's outline and its dark rim a thin frame around
-        // the key, the spatters further out stay as they were.
-        float r = std::min(cell.W(), cell.H()) * 0.5f;
-        SquareAround(canvas, cell.Cx(), cell.Cy(), r);
-        // The key over the whole disc and a little of its rim.
-        float half = r * 1.04f;
-        cell = {cell.Cx() - half, cell.Cy() - half, cell.Cx() + half, cell.Cy() + half};
-      }
-      else if (g.erase == kBright)
-      {
-        // The light texels and a texel around them.
-        int x0 = int(cell.x0), y0 = int(cell.y0), w = int(cell.W()), h = int(cell.H());
-        std::vector<uint8_t> light(size_t(w) * h);
-        for (int y = 0; y < h; ++y)
+        if (g.texture != page)
+          continue;
+        const Cap &cap = caps[next_cap++];
+        if (g.button == kFeignDeath && cap.Empty())
+          continue;
+        Box cell = {float(g.x0 * kScale), float(g.y0 * kScale), float(g.x1 * kScale), float(g.y1 * kScale)};
+        if (g.erase == kDisc)
         {
-          for (int x = 0; x < w; ++x)
+          // The splash around the disc shaped like the key near it: the disc
+          // becomes the key's outline and its dark rim a thin frame around
+          // the key, the spatters further out stay as they were.
+          float r = std::min(cell.W(), cell.H()) * 0.5f;
+          SquareAround(canvas, cell.Cx(), cell.Cy(), r);
+          // The key over the whole disc and a little of its rim.
+          float half = r * 1.04f;
+          cell = {cell.Cx() - half, cell.Cy() - half, cell.Cx() + half, cell.Cy() + half};
+        }
+        else if (g.erase == kBright)
+        {
+          // The light texels and a texel around them.
+          int x0 = int(cell.x0), y0 = int(cell.y0), w = int(cell.W()), h = int(cell.H());
+          std::vector<uint8_t> light(size_t(w) * h);
+          for (int y = 0; y < h; ++y)
           {
-            const float *p = &canvas.px[(size_t(y0 + y) * canvas.w + x0 + x) * 4];
-            light[size_t(y) * w + x] = p[3] > 0.3f && std::max({p[0], p[1], p[2]}) > 0.45f;
+            for (int x = 0; x < w; ++x)
+            {
+              const float *p = &canvas.px[(size_t(y0 + y) * canvas.w + x0 + x) * 4];
+              light[size_t(y) * w + x] = p[3] > 0.3f && std::max({p[0], p[1], p[2]}) > 0.45f;
+            }
+          }
+          for (int y = 0; y < h; ++y)
+          {
+            for (int x = 0; x < w; ++x)
+            {
+              bool lit = false;
+              for (int dy = -kScale; dy <= kScale && !lit; ++dy)
+                for (int dx = -kScale; dx <= kScale && !lit; ++dx)
+                  lit = x + dx >= 0 && y + dy >= 0 && x + dx < w && y + dy < h && light[size_t(y + dy) * w + x + dx];
+              if (lit)
+                canvas.Erase(x0 + x, y0 + y, 1.0f);
+            }
+          }
+          cell = cell.Inset(float(kScale), float(kScale), float(kScale), float(kScale));
+        }
+        else
+        {
+          for (int y = int(cell.y0); y < int(cell.y1); ++y)
+            for (int x = int(cell.x0); x < int(cell.x1); ++x)
+              canvas.Erase(x, y, 1.0f);
+          // A texel of room around the key.
+          cell = cell.Inset(float(kScale), float(kScale), float(kScale), float(kScale));
+        }
+        float side = float(g.size * kScale);
+        if (!side && page >= kButtonA && g.erase != kDisc)
+        {
+          // A texture of one button: the key as large as the button's longer
+          // side, at most the size of a face button there (a narrow trigger
+          // gets a key as large as the others).
+          side = std::min(std::max(cell.W(), cell.H()), std::min(width, height) * 0.62f);
+        }
+        if (side && cap.kind != Cap::kCluster)
+        {
+          float half = side * 0.5f;
+          cell = {cell.Cx() - half, cell.Cy() - half, cell.Cx() + half, cell.Cy() + half};
+        }
+        DrawCap(canvas, text, cap, cell);
+      }
+      rgba.resize(size_t(width) * height * 4);
+      for (size_t i = 0; i < rgba.size(); ++i)
+        rgba[i] = uint8_t(std::clamp(canvas.px[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+      if (dump)
+        WriteDump(std::string(t.name) + "_keys", canvas.px.data(), canvas.w, canvas.h);
+      std::vector<std::pair<uint32_t, uint32_t>> dims{{width, height}};
+      while (dims.back().first > 1 || dims.back().second > 1)
+      {
+        const std::vector<uint8_t> &src = levels.back();
+        auto [sw, sh] = dims.back();
+        uint32_t dw = std::max(sw / 2, 1u), dh = std::max(sh / 2, 1u);
+        std::vector<uint8_t> dst(size_t(dw) * dh * 4);
+        for (uint32_t y = 0; y < dh; ++y)
+        {
+          for (uint32_t x = 0; x < dw; ++x)
+          {
+            // Premultiplied average of the four texels.
+            float acc[4] = {};
+            for (uint32_t k = 0; k < 4; ++k)
+            {
+              uint32_t sx = std::min(x * 2 + k % 2, sw - 1), sy = std::min(y * 2 + k / 2, sh - 1);
+              const uint8_t *p = &src[(size_t(sy) * sw + sx) * 4];
+              float a = p[3] / 255.0f;
+              acc[0] += p[0] * a;
+              acc[1] += p[1] * a;
+              acc[2] += p[2] * a;
+              acc[3] += a;
+            }
+            uint8_t *o = &dst[(size_t(y) * dw + x) * 4];
+            for (uint32_t c = 0; c < 3; ++c)
+            {
+              o[c] = acc[3] > 0.0f ? uint8_t(std::min(acc[c] / acc[3], 255.0f) + 0.5f) : 0;
+            }
+            o[3] = uint8_t(acc[3] / 4.0f * 255.0f + 0.5f);
           }
         }
-        for (int y = 0; y < h; ++y)
-        {
-          for (int x = 0; x < w; ++x)
-          {
-            bool lit = false;
-            for (int dy = -kScale; dy <= kScale && !lit; ++dy)
-              for (int dx = -kScale; dx <= kScale && !lit; ++dx)
-                lit = x + dx >= 0 && y + dy >= 0 && x + dx < w && y + dy < h && light[size_t(y + dy) * w + x + dx];
-            if (lit)
-              canvas.Erase(x0 + x, y0 + y, 1.0f);
-          }
-        }
-        cell = cell.Inset(float(kScale), float(kScale), float(kScale), float(kScale));
+        levels.push_back(std::move(dst));
+        dims.push_back({dw, dh});
       }
-      else
-      {
-        for (int y = int(cell.y0); y < int(cell.y1); ++y)
-          for (int x = int(cell.x0); x < int(cell.x1); ++x)
-            canvas.Erase(x, y, 1.0f);
-        // A texel of room around the key.
-        cell = cell.Inset(float(kScale), float(kScale), float(kScale), float(kScale));
-      }
-      float side = float(g.size * kScale);
-      if (!side && page >= kButtonA && g.erase != kDisc)
-      {
-        // A texture of one button: the key as large as the button's longer
-        // side, at most the size of a face button there (a narrow trigger
-        // gets a key as large as the others).
-        side = std::min(std::max(cell.W(), cell.H()), std::min(width, height) * 0.62f);
-      }
-      if (side && cap.kind != Cap::kCluster)
-      {
-        float half = side * 0.5f;
-        cell = {cell.Cx() - half, cell.Cy() - half, cell.Cx() + half, cell.Cy() + half};
-      }
-      DrawCap(canvas, text, cap, cell);
-    }
-    rgba.resize(size_t(width) * height * 4);
-    for (size_t i = 0; i < rgba.size(); ++i)
-      rgba[i] = uint8_t(std::clamp(canvas.px[i], 0.0f, 1.0f) * 255.0f + 0.5f);
-    if (dump)
-      WriteDump(std::string(t.name) + "_keys", canvas.px.data(), canvas.w, canvas.h);
-    built[keys] = rgba;
-    built_bytes += rgba.size();
-    REXLOG_INFO("keyboard_prompts: {} drawn with keys", t.name);
-    return true;
+
+      REXLOG_INFO("keyboard_prompts: {} drawn with keys", t.name);
+      return std::shared_ptr<const Picture>(std::move(picture));
+    };
+    if (!background)
+      return store(keys, draw(guest_data));
+    task_key = keys;
+    task = std::async(std::launch::async,
+                      [draw = std::move(draw), data = std::vector<uint8_t>(guest_data, guest_data + texture.bytes)] {
+                        return draw(data.data());
+                      });
+    return {};
   }
+
   std::vector<uint8_t> BuildKeyGlyph(std::string_view key, int width, int height)
   {
     Canvas canvas(width, height);
