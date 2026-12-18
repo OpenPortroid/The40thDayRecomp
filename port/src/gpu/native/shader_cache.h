@@ -38,6 +38,7 @@ namespace ao2::gpu
     HlslShaderTranslator::PositionFetch position_passthrough;
     std::atomic<bool> ready{false};
     mutable std::atomic<uint32_t> requests{0}; // demand while waiting for compilation
+    mutable bool use_logged = false; // command thread only
 
     bool ok() const { return ready.load(std::memory_order_acquire) && !bytecode.empty(); }
     bool pending() const { return !ready.load(std::memory_order_acquire); }

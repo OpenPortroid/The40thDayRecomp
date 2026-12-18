@@ -25,7 +25,8 @@ namespace ao2::ue3
 
   // Offset of property `prop` declared by class `cls` (e.g. "Actor",
   // "Location"), -1 if not found. Cached.
-  int32_t PropertyOffset(const uint8_t *base, const char *cls, const char *prop);
+  // For classes observed during loading, retry a missing property after 5 s.
+  int32_t PropertyOffset(const uint8_t *base, const char *cls, const char *prop, bool retry_missing = false);
 
   // A bool property's word offset and bit (UBoolProperty +0x80); false if not
   // found.
@@ -35,6 +36,9 @@ namespace ao2::ue3
   // GObjObjects slot (+4). A pointer kept by someone across a level change
   // may be neither.
   bool IsLive(const uint8_t *base, uint32_t object);
+
+  // A guest byte range, including ranges spanning adjacent readable regions.
+  bool IsReadableRange(const uint8_t *base, uint32_t address, uint32_t size);
 
   // A pass over many objects on this thread (every object of GObjObjects):
   // within its lifetime the committed regions IsLive / IsA / ObjectName find

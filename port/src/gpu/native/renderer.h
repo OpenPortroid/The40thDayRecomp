@@ -11,9 +11,12 @@ namespace ao2::gpu
   struct DrawPacket;
 
   // Queue cached shader variants before starting the command thread.
-  uint32_t RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog);
+  uint32_t RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog, bool multiplayer);
 
   uint32_t RendererPendingPipelines(bool advance);
+
+  // Game thread: the next campaign load can use spare loading frames.
+  void RendererPrepareCampaignTargets();
 
   // All functions are called on the guest thread that kicks the ring, with the
   // ring mutex held. Initialization is lazy; on failure the renderer stays disabled.

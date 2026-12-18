@@ -47,6 +47,17 @@
 python tools/shader_prewarm.py port/assets/shader_prewarm.bin port/out/build/win-amd64-release/shader_cache/pipelines.bin
 ```
 
+Компилятор разбирает очередь в порядке первого появления шейдеров в записях.
+Если большой каталог уже собран, можно поставить вперёд варианты из короткого
+прогона стартового уровня. Для этого передайте `--priority-capture` с путём
+к его `pipelines.bin`. Ключ можно повторить. Из приоритетной записи берётся
+только порядок совпадающих вариантов. Состав каталога задают позиционные
+аргументы. Выходной файл должен отличаться от исходного.
+
+```powershell
+python tools/shader_prewarm.py work/ordered.bin port/assets/shader_prewarm.bin --priority-capture work/run/shader_cache/pipelines.bin
+```
+
 В сборке Versus с нативным рендерером имя каталога — `shader_prewarm_mp.bin`. Оба файла читаются из
 `game_data_root` (обычно `port/assets` при локальной сборке). Каталог содержит
 записанные варианты, поэтому его покрытие зависит от пройденных уровней и режимов.

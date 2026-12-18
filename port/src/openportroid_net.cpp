@@ -54,7 +54,8 @@
 
 #include <rex/cvar.h>
 
-REXCVAR_DECLARE(uint32_t, ao2_invite_port);
+REXCVAR_DEFINE_UINT32(ao2_invite_port, 18491, "Online",
+                      "UDP port of the invite / presence service (the same for all players).");
 REXCVAR_DEFINE_BOOL(ao2_openportroid_direct, true, "Online",
                     "OpenPortroid: punch through NAT to the other player (straight, the lowest ping). Off: "
                     "everything through the server (a router that breaks the straight way; tests of the relay).");
@@ -164,6 +165,12 @@ namespace
   {
     uint32_t vip = 0;
     std::map<uint16_t, SOCKET> udp; // bound to vip:port (host order)
+    struct Retry
+    {
+      Clock::time_point next;
+      std::chrono::seconds delay{1};
+    };
+    std::map<uint16_t, Retry> failed_binds;
     std::vector<End> ends;          // where to punch (public, then LAN)
     bool have_ends = false;
     End direct;
@@ -189,16 +196,19 @@ namespace
       }
       socket_ = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
       sockaddr_in a = Sockaddr(htonl(INADDR_ANY), 0);
-      if (socket_ == INVALID_SOCKET || bind(socket_, reinterpret_cast<sockaddr *>(&a), sizeof(a)) != 0)
+      int len = sizeof(a);
+      u_long on = 1;
+      // Poll drains the socket, so a failed nonblocking setup would hang the bridge.
+      if (socket_ == INVALID_SOCKET || bind(socket_, reinterpret_cast<sockaddr *>(&a), sizeof(a)) != 0 ||
+          ioctlsocket(socket_, FIONBIO, &on) != 0 || getsockname(socket_, reinterpret_cast<sockaddr *>(&a), &len) != 0)
       {
         Log("no UDP socket (error %d)", WSAGetLastError());
+        if (socket_ != INVALID_SOCKET)
+          closesocket(socket_);
+        socket_ = INVALID_SOCKET;
         return false;
       }
       NoConnReset(socket_);
-      u_long on = 1;
-      ioctlsocket(socket_, FIONBIO, &on); // Poll reads until nothing is left
-      int len = sizeof(a);
-      getsockname(socket_, reinterpret_cast<sockaddr *>(&a), &len);
       for (const auto &l : ao2::ea::LocalAddresses())
       {
         if (local_.size() < 8)
@@ -277,20 +287,36 @@ namespace
       {
         return it->second;
       }
+      auto failed = p.failed_binds.find(port);
+      if (failed != p.failed_binds.end() && Clock::now() < failed->second.next)
+        return INVALID_SOCKET;
       SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+      if (s != INVALID_SOCKET && ao2::opnet::UsesSharedUdpPorts())
+      {
+        BOOL reuse = TRUE;
+        if (setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse)) != 0)
+        {
+          Log("peer %s: cannot share UDP %u (error %d)", IpString(p.vip).c_str(), port, WSAGetLastError());
+        }
+      }
       sockaddr_in a = Sockaddr(p.vip, port);
-      if (s != INVALID_SOCKET && bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a)) != 0)
+      u_long on = 1;
+      if (s == INVALID_SOCKET || bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a)) != 0 ||
+          ioctlsocket(s, FIONBIO, &on) != 0)
       {
-        Log("peer %s: UDP %u not bound (error %d)", IpString(p.vip).c_str(), port, WSAGetLastError());
-        closesocket(s);
-        s = INVALID_SOCKET;
+        const int error = WSAGetLastError();
+        if (s != INVALID_SOCKET)
+          closesocket(s);
+        auto &retry = p.failed_binds[port];
+        Log("peer %s: UDP %u unavailable (error %d), retry in %d s", IpString(p.vip).c_str(), port, error,
+            int(retry.delay.count()));
+        retry.next = Clock::now() + retry.delay;
+        retry.delay = std::min(retry.delay * 2, std::chrono::seconds(30));
+        return INVALID_SOCKET;
       }
-      if (s != INVALID_SOCKET)
-      {
-        u_long on = 1;
-        ioctlsocket(s, FIONBIO, &on);
-        NoConnReset(s);
-      }
+      NoConnReset(s);
+      if (p.failed_binds.erase(port))
+        Log("peer %s: UDP %u recovered", IpString(p.vip).c_str(), port);
       p.udp[port] = s;
       return s;
     }
@@ -335,12 +361,21 @@ namespace
       bool changed = false;
       for (auto &[vip, p] : peers_)
       {
-        if (p.direct_up && now - p.heard > kDirectLost)
+        // Outgoing traffic needs these listeners even if no packet arrives
+        // from the peer to trigger a retry. Other source ports are on demand.
+        if (!p.failed_binds.empty())
+        {
+          for (uint16_t port : {kGamePort, PresencePort()})
+            if (auto it = p.failed_binds.find(port); it != p.failed_binds.end() && now >= it->second.next)
+              Udp(p, port);
+        }
+        if (p.direct_up && (!REXCVAR_GET(ao2_openportroid_direct) || now - p.heard > kDirectLost))
         {
           p.direct_up = false;
           p.punch_until = now + kPunchTime;
+          p.next_introduce = now;
           changed = true;
-          Log("peer %s: the straight way is silent, through the server", IpString(vip).c_str());
+          Log("peer %s: back through the server", IpString(vip).c_str());
         }
         if (p.direct_up && now >= p.next_keepalive)
         {
@@ -505,31 +540,36 @@ namespace
         if (type == 'K')
         {
           Punch(p, from, 'k');
+          return;
         }
-        p.heard = Clock::now();
-        if (!p.direct_up || !(p.direct == from))
+        // An inbound probe alone does not establish that our packets reach this endpoint.
+        if (!p.direct_up || p.direct == from)
         {
-          bool was = p.direct_up;
-          p.direct = from;
-          p.direct_up = true;
-          p.next_keepalive = p.heard + kDirectKeepAlive;
-          if (!was)
+          p.heard = Clock::now();
+          if (!p.direct_up)
           {
+            p.direct = from;
+            p.direct_up = true;
+            p.next_keepalive = p.heard + kDirectKeepAlive;
             Log("peer %s: straight at %s", IpString(vip).c_str(), EndString(from).c_str());
             Publish();
           }
         }
       }
-      else if (type == 'D' && size >= 4)
+      else if (type == 'D' && size >= 4 && REXCVAR_GET(ao2_openportroid_direct))
       {
         uint32_t vip;
         std::memcpy(&vip, d, 4);
         auto it = peers_.find(vip);
-        if (it == peers_.end() || !it->second.direct_up || !(it->second.direct == from))
+        // The peer may confirm this path before we receive our own probe reply.
+        if (it == peers_.end() || !IsEndOf(it->second, from))
         {
           return;
         }
-        it->second.heard = Clock::now();
+        if (it->second.direct_up && it->second.direct == from)
+        {
+          it->second.heard = Clock::now();
+        }
         Deliver(it->second, d + 4, size - 4);
       }
     }
@@ -603,12 +643,18 @@ namespace
 
 namespace ao2::opnet
 {
+  bool UsesSharedUdpPorts()
+  {
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    return g_started && wine;
+  }
+
   void Start(const std::string &server, uint16_t port, const std::string &key_hex)
   {
-    if (g_started.exchange(true))
-    {
+    static std::mutex start_mutex;
+    std::lock_guard lock(start_mutex);
+    if (g_started)
       return;
-    }
     bool valid = key_hex.size() == sizeof(g_key) * 2 &&
                  std::all_of(key_hex.begin(), key_hex.end(), [](char c) { return std::isxdigit(uint8_t(c)) != 0; });
     if (valid)
@@ -627,13 +673,20 @@ namespace ao2::opnet
       }
     }
     WSADATA wsa = {};
-    WSAStartup(MAKEWORD(2, 2), &wsa);
+    if (int error = WSAStartup(MAKEWORD(2, 2), &wsa))
+    {
+      Log("WSAStartup failed (error %d)", error);
+      return;
+    }
+    // KeyHex can run on a lobby thread. Publish only the fully initialized key.
+    g_started = true;
+    if (UsesSharedUdpPorts())
+      rex::cvar::SetFlagByName("net_share_game_udp_port", "true");
     std::thread([server, port]() {
       Bridge bridge;
-      if (bridge.Init(server, port))
-      {
-        bridge.Run();
-      }
+      for (int delay = 1; !bridge.Init(server, port); delay = std::min(delay * 2, 30))
+        std::this_thread::sleep_for(std::chrono::seconds(delay));
+      bridge.Run();
     }).detach();
   }
 

@@ -167,7 +167,7 @@ namespace
 
   std::mutex g_mutex;
   std::map<std::string, std::pair<uint32_t, uint64_t>> g_classes; // class, when looked for
-  std::map<std::string, int32_t> g_offsets;
+  std::map<std::string, std::pair<int32_t, uint64_t>> g_offsets;
   std::map<std::string, uint32_t> g_masks;
 } // namespace
 
@@ -220,14 +220,17 @@ namespace ao2::ue3
     return found;
   }
 
-  int32_t PropertyOffset(const uint8_t *base, const char *cls, const char *prop)
+  int32_t PropertyOffset(const uint8_t *base, const char *cls, const char *prop, bool retry_missing)
   {
     std::string key = std::string(cls) + "." + prop;
     {
       std::lock_guard lock(g_mutex);
-      if (auto it = g_offsets.find(key); it != g_offsets.end())
+      // A class can appear before its properties during level loading.
+      // Keep successful lookups, but let a miss expire like FindClass does.
+      if (auto it = g_offsets.find(key); it != g_offsets.end() &&
+          (!retry_missing || it->second.first >= 0 || GetTickCount64() - it->second.second < 5000))
       {
-        return it->second;
+        return it->second.first;
       }
     }
     uint32_t owner = FindClass(base, cls);
@@ -255,7 +258,10 @@ namespace ao2::ue3
     if (owner)
     {
       std::lock_guard lock(g_mutex);
-      g_offsets[key] = offset; // a class not loaded yet is looked up again
+      auto [it, inserted] = g_offsets.try_emplace(key, offset, GetTickCount64());
+      if (!inserted && it->second.first < 0)
+        it->second = {offset, GetTickCount64()};
+      offset = it->second.first;
     }
     return offset;
   }
@@ -317,6 +323,26 @@ namespace ao2::ue3
     {
       ClearUnlessEpoch();
     }
+  }
+
+  bool IsReadableRange(const uint8_t *base, uint32_t address, uint32_t size)
+  {
+    if (!address || !size || size - 1 > UINT32_MAX - address)
+      return false;
+    if (Readable(base, address, size))
+      return true;
+    // VirtualQuery can split a valid allocation at a protection boundary.
+    while (size)
+    {
+      uint32_t chunk = 4096 - (address & 4095);
+      if (chunk > size)
+        chunk = size;
+      if (!Readable(base, address, chunk))
+        return false;
+      address += chunk;
+      size -= chunk;
+    }
+    return true;
   }
 
   bool IsLive(const uint8_t *base, uint32_t object)

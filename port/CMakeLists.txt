@@ -141,6 +141,9 @@ set(AO40RECOMP_SOURCES
 )
 
 if(WIN32)
+    # RC dependency scanning can miss the configured header on incremental builds.
+    set_source_files_properties(src/ao40recomp.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/version.h")
     list(APPEND AO40RECOMP_SOURCES
         src/ao40recomp.rc
     )
@@ -270,6 +273,8 @@ set(AO40_HAS_MP 0)
 if(AO40_BUILD_MP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/mp/generated/default/sources.cmake")
     add_subdirectory(mp)
     set(AO40_HAS_MP 1)
+elseif(AO40_BUILD_MP AND AO40_RELEASE_TAG)
+    message(FATAL_ERROR "Missing prepared Versus sources. Run build.cmd codegen-mp or set AO40_BUILD_MP=OFF.")
 endif()
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mp_config.h"
     CONTENT "#pragma once\n#define AO40_HAS_MP ${AO40_HAS_MP}\n")

@@ -97,6 +97,19 @@ namespace
     return fn != nullptr;
   }
 
+  void RestoreDevices()
+  {
+    if (g_active.exchange(false))
+    {
+      // Signing player 2 out here would take the front end to the title
+      // screen. Keep the profile signed in on the empty device instead.
+      SplitPlayers(2, 0, 0xFFFFFFFFu, 0);
+      g_diagnose_until = (Clock::now() + std::chrono::seconds(60)).time_since_epoch().count();
+      REXLOG_INFO("split_join: player 1 has every device again (player 2 stays signed in)");
+    }
+    g_inject_from = 0;
+  }
+
   uint32_t PressedPads(uint32_t *back)
   {
     using Fn = uint32_t (*)(uint32_t *);
@@ -158,21 +171,9 @@ namespace
       held_ = held;
       if (done_ < 0.0 && !Input(now, pressed, back))
       {
+        RestoreDevices();
+        REXLOG_INFO("split_join: window closed, nobody in");
         g_window_open = false;
-        if (g_active)
-        {
-          // Devices given by an earlier window: player 1 gets the keyboard and
-          // every gamepad back. Player 2 stays signed in on the NOP stand-in
-          // (in the first game a sign-out right after the sign-in crashed: their
-          // profile was freed while its read was still to come); the main menu
-          // gives everything back.
-          SplitPlayers(2, 0, 0xFFFFFFFFu, 0);
-          REXLOG_INFO("split_join: window closed, nobody in: player 1 has every device again");
-        }
-        else
-        {
-          REXLOG_INFO("split_join: window closed, nobody in");
-        }
         return false;
       }
       if (done_ >= 0.0 && now - done_ >= kDoneShow)
@@ -260,11 +261,18 @@ namespace
       bool ok = SplitPlayers(1, keyboard_user, pads[0], pads[1]);
       REXLOG_INFO("split_join: players in, keyboard user {}, pads {:X} and {:X}{}", int(keyboard_user), pads[0],
                   pads[1], ok ? "" : " (the runtime has no rex_input_split_players)");
+      if (!ok)
+      {
+        RestoreDevices();
+        g_window_open = false;
+        return;
+      }
       g_active = true;
-      g_window_open = false;
       auto from = Clock::now() + kSignInWait;
       g_inject_deadline = (from + std::chrono::seconds(5)).time_since_epoch().count();
       g_inject_from = from.time_since_epoch().count();
+      // Publish readiness only after the assignment and start deadline.
+      g_window_open = false;
     }
 
     void Paint(double now)
@@ -418,11 +426,13 @@ namespace ao2::split
       }
     }
     REXLOG_INFO("split_join: A on Campaign Mode item {}, split-screen item {}; items: {}", selection, split, list);
-    if (!REXCVAR_GET(ao2_split_window) || split < 0 || selection != split || g_window_open ||
-        g_inject_from.load(std::memory_order_relaxed) != 0)
+    if (!REXCVAR_GET(ao2_split_window) || split < 0 || selection != split)
     {
       return false;
     }
+    // Consume a second A during sign-in so the guest cannot start its own join prompt.
+    if (g_window_open || g_inject_from.load(std::memory_order_acquire) != 0)
+      return true;
     g_window_open = true;
     auto window = std::make_shared<JoinWindow>();
     ao2::menu::OpenWindow("split_join", [window]() { return window->Draw(); }, /*own_escape=*/true);
@@ -430,10 +440,18 @@ namespace ao2::split
     return true;
   }
 
-  void OnTopScreen(bool main_menu)
+  void OnTopScreen(bool main_menu, bool save_screen)
   {
     static Clock::time_point since{};
-    if (!main_menu || !g_active || g_window_open || g_inject_from.load(std::memory_order_relaxed) != 0)
+    static bool reached_save = false;
+    if (!g_active || g_window_open || g_inject_from.load(std::memory_order_relaxed) != 0)
+    {
+      reached_save = false;
+      since = {};
+      return;
+    }
+    reached_save |= save_screen;
+    if (!main_menu)
     {
       since = {};
       return;
@@ -443,22 +461,15 @@ namespace ao2::split
     {
       since = now;
     }
-    if (now - since < std::chrono::seconds(3))
+    // Keep the old guard when the save screen was never observed. Once it
+    // opened, a short debounce is sufficient when returning to Campaign.
+    if (now - since < (reached_save ? std::chrono::milliseconds(200) : std::chrono::seconds(3)))
     {
       return;
     }
     since = {};
-    if (g_active.exchange(false))
-    {
-      // Player 1 gets the keyboard and every gamepad. Player 2 is not signed
-      // out: the game takes a profile change for a new player 1 and goes back
-      // to the title screen ("Вы сменили профиль игрока"); they stay signed
-      // in on the NOP stand-in, with nothing to press.
-      SplitPlayers(2, 0, 0xFFFFFFFFu, 0);
-      g_diagnose_until = (Clock::now() + std::chrono::seconds(60)).time_since_epoch().count();
-      g_inject_from = 0;
-      REXLOG_INFO("split_join: main menu, player 1 has every device again (player 2 stays signed in)");
-    }
+    reached_save = false;
+    RestoreDevices();
   }
 
   bool Active() { return g_window_open || g_active; }
@@ -482,20 +493,23 @@ namespace ao2::split
 
   uint32_t LastPresser() { return g_last_presser.load(std::memory_order_relaxed); }
 
-  bool StartDue()
+  bool StartDue(bool campaign)
   {
-    int64_t from = g_inject_from.load(std::memory_order_relaxed);
-    if (!from || Clock::now().time_since_epoch().count() < from)
+    int64_t from = g_inject_from.load(std::memory_order_acquire);
+    if (!from)
+      return false;
+    const auto now = Clock::now().time_since_epoch().count();
+    if (now < from)
     {
       return false;
     }
-    if (Clock::now().time_since_epoch().count() >= g_inject_deadline.load(std::memory_order_relaxed))
+    if (now >= g_inject_deadline.load(std::memory_order_relaxed))
     {
-      g_inject_from = 0;
+      RestoreDevices();
       REXLOG_WARN("split_join: Campaign Mode was not on top within 5 s, the split-screen is not started");
       return false;
     }
-    return true;
+    return campaign;
   }
 
   void Started()

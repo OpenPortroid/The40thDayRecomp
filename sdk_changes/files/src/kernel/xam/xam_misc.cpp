@@ -11,6 +11,26 @@
 #include <rex/kernel/xam/private.h>
 #include <rex/logging.h>
 #include <rex/hook.h>
+#include <rex/system/xtypes.h>
+
+namespace rex::kernel::xam {
+using namespace rex::system;
+
+// There is no Xbox Guide gamercard in the desktop runtime. Removing an
+// action is idempotent. Never retain a title-owned label (the MP caller
+// frees it immediately), invent a press or leave the output pointer in r3.
+u32 XCustomSetAction_entry(u32 index, u32 label, u32 flags) {
+  if (!label && !flags) {
+    return X_ERROR_SUCCESS;
+  }
+  REXKRNL_DEBUG("Guide action {} unavailable (flags={})", uint32_t(index), uint32_t(flags));
+  return X_RESULT_FROM_WIN32(50);  // ERROR_NOT_SUPPORTED
+}
+
+u32 XCustomGetLastActionPressEx_entry() {
+  return X_ERROR_NOT_FOUND;
+}
+}  // namespace rex::kernel::xam
 
 // kinda gross but oh well
 REX_EXPORT_STUB(__imp__CancelWaitableTimer);
@@ -207,8 +227,8 @@ REX_EXPORT_STUB(__imp__XCustomBroadcastGamercardEvent);
 REX_EXPORT_STUB(__imp__XCustomGetBannerImage);
 REX_EXPORT_STUB(__imp__XCustomGetCurrentGamercard);
 REX_EXPORT_STUB(__imp__XCustomGetLastActionPress);
-REX_EXPORT_STUB(__imp__XCustomGetLastActionPressEx);
-REX_EXPORT_STUB(__imp__XCustomSetAction);
+REX_EXPORT(__imp__XCustomGetLastActionPressEx, rex::kernel::xam::XCustomGetLastActionPressEx_entry);
+REX_EXPORT(__imp__XCustomSetAction, rex::kernel::xam::XCustomSetAction_entry);
 REX_EXPORT_STUB(__imp__XCustomSetDynamicActions);
 REX_EXPORT_STUB(__imp__XCustomUnregisterDynamicActions);
 REX_EXPORT_STUB(__imp__XDebugError);

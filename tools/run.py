@@ -5,7 +5,7 @@
 By default the window stays under every other window (tools\\bgwindow.py)
 and the sound is muted, so the user can keep working or playing;
 --foreground leaves it a normal window with sound.
-  python run.py stop                                             -> ends every ao40recomp.exe
+  python run.py stop [--dir work\\run]   -> ends only the recorded test instance
 
 The working directory (logs, native_gpu.log, capture\\, input.script,
 capture.trigger) is <repo>\\work\\run; the profile and cache live inside it,
@@ -17,19 +17,30 @@ import os
 import subprocess
 import sys
 
+import test_instance
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(ROOT, "port", "out", "build", "win-amd64-release", "ao40recomp.exe")
 
 
 def main():
     args = sys.argv[1:]
-    if args[:1] == ["stop"]:
-        subprocess.call(["taskkill", "/f", "/im", "ao40recomp.exe"])
+    if "--help" in args or "-h" in args:
+        print(__doc__)
         return
+    stopping = args[:1] == ["stop"]
+    if stopping:
+        args = args[1:]
     run_dir = os.path.join(ROOT, "work", "run")
-    if args[:1] == ["--dir"]:
-        run_dir = os.path.abspath(args[1])
-        args = args[2:]
+    if "--dir" in args:
+        at = args.index("--dir")
+        run_dir = os.path.abspath(args[at + 1])
+        del args[at:at + 2]
+    if stopping:
+        if args:
+            sys.exit("usage: run.py stop [--dir PATH]")
+        test_instance.stop(run_dir)
+        return
     exe = EXE
     if "--exe" in args:
         i = args.index("--exe")
@@ -51,6 +62,7 @@ def main():
     env = dict(os.environ)
     env["SDL_WINDOW_ACTIVATE_WHEN_SHOWN"] = "0"  # SDL3 hint: do not take the focus when shown
     p = subprocess.Popen(cmd, cwd=run_dir, creationflags=0x00000008 | 0x00000200, startupinfo=si, env=env)
+    test_instance.record(run_dir, p)
     if background:
         # Under every other window for as long as it runs (bgwindow.py).
         subprocess.Popen([sys.executable, os.path.join(ROOT, "tools", "bgwindow.py"), str(p.pid)],
@@ -58,4 +70,5 @@ def main():
     print(p.pid)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -33,17 +33,19 @@
 //
 // Every URL the game travels to goes to console_cmd.log (the travel event).
 //
-// Checkpoint names are the folders of AO3Game\Checkpoints (00_00 ... 07_03;
-// the campaign starts at 01_00).
+// Campaign checkpoint files in AO3Game\Checkpoints start at 01_00.
 //
 // The loaded checkpoint becomes the profile's current one when the game
 // saves it - use a separate --user_data_root to keep a real campaign intact.
 // Not in online co-op (a command on one machine only desyncs the lockstep).
 #include "console_cmd.h"
+#include "campaign_checkpoints.h"
+#include "checkpoint_transition.h"
 
 #include "coop.h"
 #include "cutscene_skip.h"
 #include "guest_call.h"
+#include "gpu/native/renderer.h"
 #include "input_script.h"
 #include "log_files.h"
 #include "menu_mouse.h"
@@ -81,19 +83,17 @@ namespace
   constexpr auto kMenuSettle = std::chrono::seconds(2);
   constexpr auto kLoadLimit = std::chrono::minutes(3);
   constexpr auto kBackStep = std::chrono::milliseconds(1200); // between the B presses
-  constexpr auto kBackLimit = std::chrono::seconds(10);       // then the load goes ahead anyway
+  constexpr auto kBackLimit = std::chrono::seconds(10);       // cancel if the menu is still open
 
   // A checkpoint waiting for the front end to be backed out to its main menu.
-  std::string g_pending_checkpoint;
+  std::string g_pending_command;
   clock::time_point g_pending_since{}, g_pending_press{};
+  bool g_traveled_this_poll = false;
+  constexpr std::string_view kMainMenu = "AO3Screens.F01_MainMenu";
 
-  // A front-end screen past the main menu is on top (its movie is not closed
-  // by the level change).
-  bool DeepFrontEnd()
+  bool DeepFrontEnd(std::string_view top)
   {
-    std::string top = ao2::menumouse::TopScreen();
-    return top.rfind("AO3Screens.F", 0) == 0 && top != "AO3Screens.F00_TitleScreen" &&
-           top != "AO3Screens.F01_MainMenu";
+    return top.starts_with("AO3Screens.F") && top != "AO3Screens.F00_TitleScreen" && top != kMainMenu;
   }
 
   std::mutex g_queue_mutex;
@@ -140,14 +140,33 @@ namespace
     Call(ctx, base, kFStringFromChars, top, string, chars);
   }
 
+  bool InvalidCheckpoint(std::string_view id)
+  {
+    auto *runtime = rex::Runtime::instance();
+    return !runtime || !ao2::checkpoints::Installed(runtime->game_data_root(), runtime->user_data_root(), id);
+  }
+
+  bool ValidTravel(const std::string &url)
+  {
+    const auto option = ao2::checkpoints::FindOption(url);
+    return !url.empty() && url.size() <= 400 && !option.duplicate &&
+           (option.value == std::string::npos ||
+            !InvalidCheckpoint(std::string_view(url).substr(option.value, option.length)));
+  }
+
   // Travels to `url` as the game's own checkpoint loads do.
   bool Travel(PPCContext &ctx, uint8_t *base, const std::string &url)
   {
+    if (!ValidTravel(url))
+    {
+      Logf("travel: invalid, repeated or unavailable campaign checkpoint: %s\n", url.c_str());
+      return false;
+    }
     uint32_t world = LoadU32(base, kWorld);
     uint32_t a = world ? LoadU32(base, world + 80) : 0;
     uint32_t b = a ? LoadU32(base, a + 140) : 0;
     uint32_t target = b ? LoadU32(base, b) : 0;
-    if (!target || url.size() > 400)
+    if (!target)
     {
       Logf("travel: no target (world %08X) or bad URL: %s\n", world, url.c_str());
       return false;
@@ -155,6 +174,7 @@ namespace
     uint32_t top = ScratchStack(ctx);
     uint32_t string = top + 256;
     MakeString(ctx, base, top, string, top + 320, url);
+    g_traveled_this_poll = true;
     Call(ctx, base, kTravelEvent, top, target, string);
     Call(ctx, base, kFStringFree, top, string);
     Logf("travel: %s (target %08X)\n", url.c_str(), target);
@@ -201,19 +221,38 @@ namespace
 
   bool Exec(PPCContext &ctx, uint8_t *base, const std::string &line)
   {
-    char name[64];
-    if (std::sscanf(line.c_str(), "checkpoint %63s", name) == 1)
+    const bool checkpoint = line == "checkpoint" || line.starts_with("checkpoint ") || line.starts_with("checkpoint\t");
+    const bool travel = line.starts_with("travel ");
+    if (checkpoint || travel)
     {
-      if (DeepFrontEnd())
+      size_t first = line.find_first_not_of(" \t", checkpoint ? 10 : 7);
+      const std::string arg = first == std::string::npos ? "" : line.substr(first, line.find_last_not_of(" \t") - first + 1);
+      if (checkpoint ? InvalidCheckpoint(arg) : !ValidTravel(arg))
       {
-        g_pending_checkpoint = name;
-        g_pending_since = clock::now();
-        g_pending_press = {};
-        Logf("checkpoint %s: backing out of %s to the main menu first\n", name, ao2::menumouse::TopScreen().c_str());
-        Remember(line, "back to the main menu first", true);
-        return true;
+        Logf("%s: invalid or unavailable campaign checkpoint or URL\n", line.c_str());
+        Remember(line, "invalid or unavailable campaign checkpoint or URL", false);
+        return false;
       }
-      bool ok = ao2::console::LoadCheckpoint(ctx, base, name);
+      if (!g_pending_command.empty() || g_traveled_this_poll)
+      {
+        Logf("%s: another travel is already pending\n", line.c_str());
+        Remember(line, "another travel is already pending", false);
+        return false;
+      }
+      if (checkpoint || ao2::checkpoints::FindOption(arg).value != std::string::npos)
+      {
+        const auto top = ao2::menumouse::TopScreen();
+        if (DeepFrontEnd(top))
+        {
+          g_pending_command = line;
+          g_pending_since = clock::now();
+          g_pending_press = {};
+          Logf("%s: backing out of %s to the main menu first\n", line.c_str(), top.c_str());
+          Remember(line, "back to the main menu first", true);
+          return true;
+        }
+      }
+      bool ok = checkpoint ? ao2::console::LoadCheckpoint(ctx, base, arg) : Travel(ctx, base, arg);
       Remember(line, ok ? "" : "no travel target", ok);
       return ok;
     }
@@ -223,12 +262,6 @@ namespace
       bool ok = rex::cvar::SetFlagByName(cvar, value);
       Logf("set %s %s%s\n", cvar, value, ok ? "" : " (no such cvar)");
       Remember(line, ok ? "" : "no such cvar", ok);
-      return ok;
-    }
-    if (line.rfind("travel ", 0) == 0)
-    {
-      bool ok = Travel(ctx, base, line.substr(7));
-      Remember(line, ok ? "" : "no travel target", ok);
       return ok;
     }
     float x, y, z;
@@ -269,6 +302,7 @@ namespace
   {
     enum State { kTitle, kMenu, kLoading, kDone };
     static State state = kTitle;
+    static bool initial_brightness_confirmed = false;
     static clock::time_point since{}, next_skip{}, deadline{};
     if (state == kDone)
     {
@@ -276,6 +310,18 @@ namespace
     }
     std::string checkpoint = REXCVAR_GET(ao2_start_checkpoint);
     auto now = clock::now();
+    // Avoid probing the filesystem every frame while the front end loads.
+    static std::string checked;
+    if (!checkpoint.empty() && checkpoint != checked)
+    {
+      if (InvalidCheckpoint(checkpoint))
+      {
+        Logf("start checkpoint: invalid or unavailable: %s\n", checkpoint.c_str());
+        state = kDone;
+        return;
+      }
+      checked = checkpoint;
+    }
     if (checkpoint.empty() || (state == kLoading && now > deadline))
     {
       state = kDone;
@@ -316,9 +362,30 @@ namespace
     }
     else if (state == kMenu)
     {
-      Exec(ctx, base, "checkpoint " + checkpoint);
+      // On a fresh profile the first-run brightness screen has only Confirm.
+      // Back cannot dismiss it, so travel would leave it over the level.
+      // Only direct checkpoint startup accepts the initial value.
+      const auto top = ao2::menumouse::TopScreen();
+      if (initial_brightness_confirmed && top != kMainMenu)
+      {
+        if (now >= deadline)
+        {
+          Logf("start checkpoint: main menu did not open after brightness confirmation\n");
+          state = kDone;
+        }
+        return;
+      }
+      if (top == "AO3Screens.F06_VideoSettings")
+      {
+        initial_brightness_confirmed = true;
+        deadline = now + kLoadLimit;
+        Logf("start checkpoint: confirming initial brightness before travel\n");
+        ao2::input::Run("a");
+        return;
+      }
+      const bool accepted = Exec(ctx, base, "checkpoint " + checkpoint);
       deadline = now + kLoadLimit;
-      state = kLoading;
+      state = accepted ? kLoading : kDone;
     }
   }
 
@@ -354,33 +421,36 @@ namespace ao2::console
 {
   void Poll(PPCContext &ctx, uint8_t *base)
   {
-    if (ao2::coop::InNetworkGame(base))
+    g_traveled_this_poll = false;
+    const bool online = ao2::coop::InNetworkGame(base);
+    if (!g_pending_command.empty())
     {
-      return;
+      const auto now = clock::now();
+      const auto top = ao2::menumouse::TopScreen();
+      const bool ready = top == kMainMenu && now - g_pending_press >= kBackStep;
+      if (online || (!ready && now - g_pending_since >= kBackLimit))
+      {
+        const char *reason = online ? "network session started" : "main menu did not open in time";
+        Logf("%s: cancelled (%s), screen %s\n", g_pending_command.c_str(), reason, top.c_str());
+        Remember(g_pending_command, reason, false);
+        g_pending_command.clear();
+      }
+      else if (ready)
+      {
+        std::string command;
+        command.swap(g_pending_command);
+        Exec(ctx, base, command);
+      }
+      else if (DeepFrontEnd(top) && now - g_pending_press >= kBackStep)
+      {
+        g_pending_press = now;
+        ao2::input::Run("b");
+      }
     }
+    if (online)
+      return;
 
     StartCheckpoint(ctx, base);
-
-    if (!g_pending_checkpoint.empty())
-    {
-      auto now = clock::now();
-      if (DeepFrontEnd() && now - g_pending_since < kBackLimit)
-      {
-        if (now - g_pending_press >= kBackStep)
-        {
-          g_pending_press = now;
-          ao2::input::Run("b");
-        }
-      }
-      else if (now - g_pending_press >= kBackStep || now - g_pending_since >= kBackLimit)
-      {
-        // On the main menu, and its intro under way: the travel after a step.
-        std::string name = std::move(g_pending_checkpoint);
-        g_pending_checkpoint.clear();
-        bool ok = ao2::console::LoadCheckpoint(ctx, base, name);
-        Logf("checkpoint %s: from %s%s\n", name.c_str(), ao2::menumouse::TopScreen().c_str(), ok ? "" : " (no travel target)");
-      }
-    }
 
     std::vector<std::string> queued;
     {
@@ -408,6 +478,8 @@ namespace ao2::console
 
   bool LoadCheckpoint(PPCContext &ctx, uint8_t *base, const std::string &name)
   {
+    if (!ao2::checkpoints::ValidId(name))
+      return false;
     bool ok = Travel(ctx, base, "Checkpoint?LocalPlayers=1?AutoSpawnPAI=1?LoadSaveGame?CheckpointToLoad=" + name);
     if (ok)
     {
@@ -460,6 +532,8 @@ extern "C" REX_FUNC(sub_824A79E0)
   std::string url(chars, strnlen(chars, count));
   uint32_t players = ao2::coop::SessionPlayers(base);
   Logf("travel event (frame %u, %u player(s) in session): %s\n", ao2::coop::SyncFrame(base), players, url.c_str());
+  if (url.starts_with("Checkpoint?"))
+    ao2::gpu::RendererPrepareCampaignTargets();
   {
     std::lock_guard lock(g_queue_mutex);
     g_travels.push_back(url);
@@ -471,27 +545,24 @@ extern "C" REX_FUNC(sub_824A79E0)
 
   static bool coop_start_done = false;
   std::string checkpoint = REXCVAR_GET(ao2_coop_start_checkpoint);
-  constexpr const char *kKey = "CheckpointToLoad=";
-  size_t at = url.find(kKey);
-  if (coop_start_done || checkpoint.empty() || players < 2 || url.rfind("Checkpoint?", 0) != 0)
+  if (coop_start_done || checkpoint.empty() || players < 2 || !url.starts_with("Checkpoint?"))
   {
     __imp__sub_824A79E0(ctx, base);
     return;
   }
   coop_start_done = true;
-  // The lobby's start names no checkpoint (Checkpoint?LoadSaveGame?
-  // UseRiosAsFirst: the save slot's); a restart does.
-  std::string rewritten;
-  if (at == std::string::npos)
+  const auto option = ao2::checkpoints::FindOption(url);
+  if (option.duplicate || InvalidCheckpoint(checkpoint))
   {
-    rewritten = url + "?" + kKey + checkpoint;
+    Logf("co-op start: ignoring unavailable or ambiguous override: %s\n", checkpoint.c_str());
+    __imp__sub_824A79E0(ctx, base);
+    return;
   }
+  std::string rewritten = url;
+  if (option.value == std::string::npos)
+    rewritten.append("?").append(ao2::checkpoints::kKey).append(checkpoint);
   else
-  {
-    size_t value = at + std::strlen(kKey);
-    size_t end = url.find('?', value);
-    rewritten = url.substr(0, value) + checkpoint + (end == std::string::npos ? "" : url.substr(end));
-  }
+    rewritten.replace(option.value, option.length, checkpoint);
   Logf("co-op start: %s -> %s\n", url.c_str(), rewritten.c_str());
   uint32_t top = ScratchStack(ctx);
   uint32_t replacement = top + 256;
@@ -506,4 +577,56 @@ extern "C" REX_FUNC(sub_824A79E0)
   Call(ctx, base, kFStringFree, top, replacement);
   ctx = saved;
   ctx.r3.u64 = result;
+}
+
+REXCVAR_DEFINE_BOOL(ao2_checkpoint_copy_trace, false, "Debug",
+                    "Trace campaign transition metadata without logging profile text");
+
+namespace
+{
+  // The delayed transition survives a fast second travel. Its +32 can
+  // then point into a freed level or even to a different UObject. The
+  // guest already supports a null checkpoint (82DDD9E8 and 82DDDB30).
+  // Discard only the stale reference, never edit the former actor.
+  void ValidateCheckpoint(uint8_t *base, uint32_t owner, const char *phase)
+  {
+    using ao2::guest::LoadU32;
+    const uint32_t actor = LoadU32(base, owner + 32);
+    if (!actor)
+      return;
+    const bool live = ao2::ue3::IsLive(base, actor);
+    const uint32_t cls = live ? ao2::ue3::FindClass(base, "TCCheckpoint") : 0;
+    const bool wrong_class = cls && !ao2::ue3::IsA(base, actor, cls);
+    const char *reason = !live ? "expired" : wrong_class ? "reused" : nullptr;
+    if (!reason && cls)
+      reason = ao2::checkpoints::TransitionError(base, actor, LoadU32, ao2::ue3::IsReadableRange);
+    if (reason)
+      ao2::guest::StoreU32(base, owner + 32, 0);
+    if (reason || REXCVAR_GET(ao2_checkpoint_copy_trace))
+    {
+      if (FILE *log = ao2::OpenLogFile("checkpoint_trace.log", "a"))
+      {
+        std::fprintf(log, "%s owner=%08X actor=%08X class=%08X %s\n", phase, owner, actor, cls,
+                     reason ? reason : cls ? "retained" : "class not loaded");
+        std::fclose(log);
+      }
+    }
+  }
+}
+
+extern "C" REX_FUNC(__imp__sub_82DDD580);
+extern "C" REX_FUNC(sub_82DDD580)
+{
+  ValidateCheckpoint(base, ctx.r3.u32, "tick");
+  __imp__sub_82DDD580(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__sub_829DE8D0);
+extern "C" REX_FUNC(sub_829DE8D0)
+{
+  const bool transition = ctx.lr == 0x82DDDA08;
+  const uint32_t owner = ctx.r24.u32;
+  __imp__sub_829DE8D0(ctx, base);
+  if (transition)
+    ValidateCheckpoint(base, owner, "after callbacks");
 }

@@ -17,9 +17,12 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 
 def main():
     args = sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(__doc__)
+        return
     checkpoint = args.pop(0) if args and not args[0].startswith("--") else "01_00"
-    subprocess.call([sys.executable, os.path.join(TOOLS, "run.py"), "stop"], stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL)
+    directory = ["--dir", args[args.index("--dir") + 1]] if "--dir" in args else []
+    subprocess.check_call([sys.executable, os.path.join(TOOLS, "run.py"), "stop"] + directory)
     time.sleep(2)
     pid = subprocess.check_output([sys.executable, os.path.join(TOOLS, "run.py"), "--ao2_start_checkpoint=" + checkpoint,
                                    "--ao2_auto_skip_cutscenes=true"] + args).decode().strip()

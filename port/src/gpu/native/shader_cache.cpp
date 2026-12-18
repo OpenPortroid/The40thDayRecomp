@@ -324,12 +324,14 @@ namespace ao2::gpu
   void ShaderCache::WorkerMain(bool draws_only)
   {
     SetThreadDescription(GetCurrentThread(), draws_only ? L"Native GPU draw shaders" : L"Native GPU shaders");
-    if (draws_only)
-      SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    // Give visible draws precedence over speculative catalog work.
+    // Shared workers can switch queues, so track priority per job.
+    bool catalog_priority = false;
     HlslShaderTranslator translator;
     for (;;)
     {
       Job job;
+      bool catalog;
       {
         std::unique_lock lock(jobs_mutex_);
         auto &cv = draws_only ? draw_cv_ : jobs_cv_;
@@ -340,7 +342,8 @@ namespace ao2::gpu
         {
           return;
         }
-        if (draw_jobs_.empty())
+        catalog = draw_jobs_.empty();
+        if (catalog)
         {
           job = jobs_.front();
           jobs_.pop_front();
@@ -363,6 +366,11 @@ namespace ao2::gpu
           job = *best;
           draw_jobs_.erase(best);
         }
+      }
+      if (catalog != catalog_priority)
+      {
+        SetThreadPriority(GetCurrentThread(), catalog ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL);
+        catalog_priority = catalog;
       }
       Compile(job, translator);
       // Publish only after Compile has set ready (including cache hits and failures).

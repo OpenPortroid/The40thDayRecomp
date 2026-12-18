@@ -53,6 +53,8 @@ REXCVAR_DEFINE_INT32(net_debug_jitter_ms, 0, "Network",
                      "Testing: hold every outgoing datagram a random 0..N ms longer (uneven arrival, reordering)");
 REXCVAR_DEFINE_BOOL(net_dump_vdp, false, "Network",
                     "Debug: write every VDP datagram (game traffic between consoles) to net.log as hex");
+REXCVAR_DEFINE_BOOL(net_share_game_udp_port, false, "Network",
+                    "Allow a local peer bridge to share the game UDP port (1000) under Wine.");
 
 namespace rex::kernel::xam::live {
 void NetLogLine(const std::string& line);
@@ -394,6 +396,14 @@ X_STATUS XSocket::Connect(const XSOCKADDR_IN* name, int name_len) {
 
 X_STATUS XSocket::Bind(const XSOCKADDR_IN* name, int name_len) {
   sockaddr_in addr = ToHost(name);
+  if (proto_ == X_IPPROTO_UDP && ntohs(addr.sin_port) == 1000 &&
+      REXCVAR_GET(net_share_game_udp_port)) {
+    int reuse = 1;
+    if (setsockopt(native_handle_, SOL_SOCKET, SO_REUSEADDR,
+                   reinterpret_cast<const char*>(&reuse), sizeof(reuse)) != 0) {
+      REXKRNL_WARN("XSocket::Bind: cannot share UDP 1000: {}", LastError());
+    }
+  }
   int ret = bind(native_handle_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
   if (ret < 0) {
     REXKRNL_WARN("XSocket::Bind({:08X}:{}) failed: {}", ntohl(addr.sin_addr.s_addr),

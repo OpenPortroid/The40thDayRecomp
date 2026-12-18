@@ -14,11 +14,9 @@ namespace ao2::split
 
   // Game thread, player 1's every poll: whether the main menu or Campaign
   // Mode is the top screen (out of the split-screen's way: backed out of the
-  // save screen or the character selection). Up for 3 s on end (not the moment between two screens: Campaign
-  // Mode -> the save screen showed it, and signing player 2 out there sent
-  // the game back to the title screen), the devices go back to the usual
-  // assignment.
-  void OnTopScreen(bool main_menu);
+  // save screen or the character selection). Seeing F13 distinguishes a
+  // return from the brief appearance of Campaign Mode during entry.
+  void OnTopScreen(bool main_menu, bool save_screen);
 
   // True while the window is open or the players have their devices.
   bool Active();
@@ -35,9 +33,10 @@ namespace ao2::split
   // split-screen (pause, shop) shows that player's button pictures.
   uint32_t LastPresser();
 
-  // Player 1's poll with Campaign Mode on top: true once both players have
+  // Poll on every screen so a timeout can return the devices even after
+  // leaving Campaign Mode. True only on Campaign Mode once both players have
   // their devices and player 2 had the time to sign in - the split-screen is
   // to be started (Started() then).
-  bool StartDue();
+  bool StartDue(bool campaign);
   void Started();
 } // namespace ao2::split

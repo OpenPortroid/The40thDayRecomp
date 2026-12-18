@@ -265,6 +265,39 @@ namespace AO40Launcher
             return line;
         }
 
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
+
+        [DllImport("kernel32.dll")]
+        static extern IntPtr LocalFree(IntPtr memory);
+
+        static bool StartsVersus(string extra)
+        {
+            if (string.IsNullOrWhiteSpace(extra)) return false;
+            // Parse the same quoted arguments as the game. A path or text
+            // value containing "--versus" must not switch the cache.
+            IntPtr argv = CommandLineToArgvW("game " + extra, out int count);
+            if (argv == IntPtr.Zero) return false;
+            try
+            {
+                bool versus = false;
+                for (int i = 1; i < count; ++i)
+                {
+                    string arg = Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size));
+                    if (arg == "--") break;
+                    if (arg == "--versus") versus = true;
+                    else if (arg == "--no-versus") versus = false;
+                    else if (arg.StartsWith("--versus=", StringComparison.Ordinal))
+                    {
+                        string value = arg.Substring("--versus=".Length).ToLowerInvariant();
+                        versus = value == "1" || value == "true" || value == "on" || value == "yes";
+                    }
+                }
+                return versus;
+            }
+            finally { LocalFree(argv); }
+        }
+
         public static bool OfferShaderPrecompile(string exe, Settings settings)
         {
             string extra = settings["extra_args"];
@@ -289,12 +322,13 @@ namespace AO40Launcher
                 {
                     assets = Path.Combine(game.DirectoryName, assets);
                 }
-                var catalog = new FileInfo(Path.Combine(assets, "shader_prewarm.bin"));
-                var learned = new FileInfo(Path.Combine(cache, "pipelines.bin"));
+                string suffix = StartsVersus(extra) ? "_mp" : "";
+                var catalog = new FileInfo(Path.Combine(assets, "shader_prewarm" + suffix + ".bin"));
+                var learned = new FileInfo(Path.Combine(cache, "pipelines" + suffix + ".bin"));
                 if ((!catalog.Exists || catalog.Length <= 12) && (!learned.Exists || learned.Length <= 12))
                     return false;
 
-                var ready = new FileInfo(Path.Combine(cache, "startup.ready"));
+                var ready = new FileInfo(Path.Combine(cache, "startup" + suffix + ".ready"));
                 return !ready.Exists || ready.Length == 0 || ready.LastWriteTimeUtc < game.LastWriteTimeUtc ||
                     (catalog.Exists && ready.LastWriteTimeUtc < catalog.LastWriteTimeUtc) ||
                     !Directory.EnumerateFiles(cache, "*.dxbc").Any();

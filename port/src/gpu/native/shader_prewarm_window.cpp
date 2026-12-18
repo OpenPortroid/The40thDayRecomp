@@ -202,10 +202,11 @@ namespace ao2::gpu
     }
     if (panel)
       DestroyWindow(panel);
-    if (!multiplayer && shaders.persisted_count() == total)
+    if (shaders.persisted_count() == total)
     {
       // The launcher retries its offer after a build or catalog update.
-      std::ofstream("shader_cache/startup.ready") << total << '\n';
+      std::ofstream(multiplayer ? "shader_cache/startup_mp.ready" : "shader_cache/startup.ready")
+          << total << '\n';
     }
     NativeLog("startup shader compilation: %u ready (%u from disk), %u failed in %.2f s\n",
               shaders.compiled_count(), shaders.disk_hits(), shaders.failed_count(),

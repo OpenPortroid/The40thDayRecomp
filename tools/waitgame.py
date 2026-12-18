@@ -18,6 +18,8 @@ from guestbase import guest_base
 ENGINE = 0x837B7DF4
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 k32.OpenProcess.restype = wt.HANDLE
+k32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+k32.CloseHandle.argtypes = [wt.HANDLE]
 k32.ReadProcessMemory.argtypes = [wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t,
                                   ctypes.POINTER(ctypes.c_size_t)]
 
@@ -25,19 +27,27 @@ k32.ReadProcessMemory.argtypes = [wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p, c
 def u32(h, addr):
     buf = ctypes.create_string_buffer(4)
     n = ctypes.c_size_t()
-    if not addr or not k32.ReadProcessMemory(h, guest_base(h) + addr, buf, 4, ctypes.byref(n)):
-        return 0
+    if not addr or not k32.ReadProcessMemory(h, guest_base(h) + addr, buf, 4, ctypes.byref(n)) or n.value != 4:
+        raise OSError("incomplete guest read")
     return struct.unpack(">I", buf.raw)[0]
 
 
+def gameplay(h):
+    """Return (pawn address, playable), or None for an unreadable sample."""
+    try:
+        engine = u32(h, ENGINE)
+        players = u32(h, engine + 820) if engine else 0
+        player = u32(h, players) if players and u32(h, engine + 824) else 0
+        controller = u32(h, player + 64) if player else 0
+        pawn = u32(h, controller + 528) if controller else 0
+        return pawn, bool(pawn) and not (u32(h, controller + 544) & 0x80)
+    except OSError:
+        return None
+
+
 def playing(h):
-    engine = u32(h, ENGINE)
-    players = u32(h, engine + 820) if engine else 0
-    player = u32(h, players) if players and u32(h, engine + 824) else 0
-    controller = u32(h, player + 64) if player else 0
-    if not controller or not u32(h, controller + 528):
-        return False
-    return not (u32(h, controller + 544) & 0x80)
+    sample = gameplay(h)
+    return sample[1] if sample is not None else None
 
 
 def main():
@@ -52,12 +62,12 @@ def main():
     since = None
     while time.perf_counter() - start < timeout:
         code = wt.DWORD()
-        if k32.GetExitCodeProcess(h, ctypes.byref(code)) and code.value != 259:
+        if not k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:
             print("the game ended (exit code %d)" % code.value)
             sys.exit(2)
         now = playing(h)
         if want_gone:
-            if not now:
+            if now is False:
                 want_gone = False
         elif now:
             since = since or time.perf_counter()
@@ -71,4 +81,5 @@ def main():
     sys.exit(1)
 
 
-main()
+if __name__ == "__main__":
+    main()

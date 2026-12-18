@@ -263,7 +263,7 @@ namespace ao2::gpu
         auto *runtime = rex::Runtime::instance();
         const auto catalog = runtime->game_data_root() /
             (multiplayer_ ? "shader_prewarm_mp.bin" : "shader_prewarm.bin");
-        const auto total = RendererStartShaderPrewarm(shaders_, catalog);
+        const auto total = RendererStartShaderPrewarm(shaders_, catalog, multiplayer_);
         if (REXCVAR_GET(ao2_native_gpu_startup_precompile))
         {
           auto *window = runtime->display_window();

@@ -78,6 +78,7 @@ inline int WSAGetLastError() { return errno; }
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -114,6 +115,7 @@ namespace ao2::ea
     constexpr uint16_t kFeslPort = 18131;
     constexpr uint16_t kTheaterPort = 18485;
     constexpr uint16_t kMessengerPort = 13505;
+    uint16_t advertised_messenger_port = kMessengerPort;
     constexpr uint16_t kDiscoveryPort = 18490;
     constexpr auto kKeepAlive = std::chrono::seconds(30);
 
@@ -576,6 +578,9 @@ namespace ao2::ea
       uint32_t next_pid = 1;
       std::map<uint64_t, std::string> names;                  // userId -> gamertag
       std::map<uint64_t, std::string> xuids;                  // userId -> XUID (decimal)
+      bool data_loaded = false;
+      bool data_dirty = false;
+      bool retry_pending = false;
       // What the game keeps on EA's servers (ea_server_data.txt, see LoadData).
       std::map<uint64_t, std::map<std::string, std::string>> stats; // owner -> stat key -> value
       struct Entitlement
@@ -601,7 +606,19 @@ namespace ao2::ea
 
     void LoadData(State &st)
     {
+      if (st.data_loaded)
+        return;
       std::ifstream in(kDataFile);
+      if (!in)
+      {
+        std::error_code ec;
+        st.data_loaded = !std::filesystem::exists(kDataFile, ec) && !ec;
+        if (!st.data_loaded)
+          Log("ea data: cannot read %s, deferring replacement", kDataFile);
+        return;
+      }
+      decltype(st.stats) stats;
+      decltype(st.entitlements) grants;
       std::string line;
       while (std::getline(in, line))
       {
@@ -614,18 +631,46 @@ namespace ao2::ea
         parts.push_back(line.substr(start));
         if (parts.size() == 4 && parts[0] == "S")
         {
-          st.stats[ToU64(parts[1])][parts[2]] = parts[3];
+          stats[ToU64(parts[1])][parts[2]] = parts[3];
         }
         else if (parts.size() == 7 && parts[0] == "E")
         {
-          st.entitlements[ToU64(parts[1])].push_back({parts[2], parts[3], parts[4], parts[5], parts[6]});
+          grants[ToU64(parts[1])].push_back({parts[2], parts[3], parts[4], parts[5], parts[6]});
         }
       }
+      if (!in.eof() || in.bad())
+      {
+        Log("ea data: incomplete read of %s, deferring replacement", kDataFile);
+        return;
+      }
+      // A locked startup snapshot can become readable after clients sent
+      // absolute totals. Keep the new values and the original grant dates.
+      for (auto &[uid, updates] : st.stats)
+        for (auto &[key, value] : updates)
+          stats[uid][key] = std::move(value);
+      for (auto &[uid, updates] : st.entitlements)
+      {
+        auto &list = grants[uid];
+        for (auto &e : updates)
+          if (std::none_of(list.begin(), list.end(), [&](const auto &old) {
+                return old.group == e.group && old.tag == e.tag;
+              }))
+            list.push_back(std::move(e));
+      }
+      st.stats = std::move(stats);
+      st.entitlements = std::move(grants);
+      st.data_loaded = true;
     }
 
     // Under st.mutex. Written to a temporary file first: a crash mid-write keeps the old data.
-    void SaveData(const State &st)
+    void SaveData(State &st)
     {
+      // Retry an unsuccessful write even on a repeated absolute update.
+      if (!st.data_dirty)
+        return;
+      LoadData(st);
+      if (!st.data_loaded)
+        return;
       std::string tmp = std::string(kDataFile) + ".tmp";
       {
         std::ofstream out(tmp, std::ios::trunc);
@@ -641,13 +686,28 @@ namespace ao2::ea
           for (const auto &e : list)
             out << "E\t" << uid << '\t' << e.group << '\t' << e.tag << '\t' << e.product << '\t' << e.project
                 << '\t' << e.granted << '\n';
-        if (!out.flush())
+        out.close();
+        if (!out)
         {
+          Log("ea data: failed to finish %s", tmp.c_str());
           return;
         }
       }
-      std::remove(kDataFile);
-      std::rename(tmp.c_str(), kDataFile);
+      // Never unlink the last good snapshot before replacing it.
+#ifdef _WIN32
+      if (!MoveFileExA(tmp.c_str(), kDataFile, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+      {
+        Log("ea data: cannot replace %s (error %lu)", kDataFile, GetLastError());
+        return;
+      }
+#else
+      if (std::rename(tmp.c_str(), kDataFile) != 0)
+      {
+        Log("ea data: cannot replace %s (errno %d)", kDataFile, errno);
+        return;
+      }
+#endif
+      st.data_dirty = false;
     }
 
     // A field value from the game without the file's separators.
@@ -670,12 +730,40 @@ namespace ao2::ea
       return buf;
     }
 
-    State &state()
+    const std::shared_ptr<State> &ServerState()
     {
-      static State s;
-      static bool loaded = (LoadData(s), true); // once, thread-safe (a static's initialization)
-      (void)loaded;
-      return s;
+      static const auto instance = [] {
+        auto st = std::make_shared<State>();
+        LoadData(*st);
+        return st;
+      }();
+      return instance;
+    }
+
+    State &state() { return *ServerState(); }
+
+    // Under the same mutex as the update. If the file is temporarily locked,
+    // persist the latest snapshot even if both players have disconnected.
+    void SaveOrRetry()
+    {
+      auto &st = state();
+      SaveData(st);
+      if (!st.data_dirty || st.retry_pending)
+        return;
+      st.retry_pending = true;
+      std::thread([pending = ServerState()] {
+        for (int delay = 1;; delay = std::min(delay * 2, 60))
+        {
+          std::this_thread::sleep_for(std::chrono::seconds(delay));
+          std::lock_guard lock(pending->mutex);
+          SaveData(*pending);
+          if (!pending->data_dirty)
+          {
+            pending->retry_pending = false;
+            return;
+          }
+        }
+      }).detach();
     }
 
     // ---------------------------------------------------------------------
@@ -707,7 +795,7 @@ namespace ao2::ea
                 {"domainPartition.domain", "eagames"},
                 {"domainPartition.subDomain", "AO2"},
                 {"messengerIp", ip},
-                {"messengerPort", std::to_string(kMessengerPort)},
+                {"messengerPort", std::to_string(advertised_messenger_port)},
                 {"activityTimeoutSecs", "0"},
                 {"curTime", now},
                 {"theaterIp", ip},
@@ -794,6 +882,7 @@ namespace ao2::ea
           size_t n = 0;
           {
             std::lock_guard lock(state().mutex);
+            LoadData(state());
             auto it = state().entitlements.find(uid_);
             std::vector<State::Entitlement> available;
             if (it != state().entitlements.end()) available = it->second;
@@ -838,15 +927,17 @@ namespace ao2::ea
           if (uid_ && !e.tag.empty())
           {
             std::lock_guard lock(state().mutex);
+            LoadData(state());
             auto &list = state().entitlements[uid_];
             if (std::none_of(list.begin(), list.end(),
                              [&](const auto &x) { return x.group == e.group && x.tag == e.tag; }))
             {
               list.push_back(e);
-              SaveData(state());
+              state().data_dirty = true;
               Log("FESL[\"%s\"]: entitlement %s/%s granted (%zu)", name_.c_str(), e.group.c_str(), e.tag.c_str(),
                   list.size());
             }
+            SaveOrRetry();
           }
           Send("acct", reply, {{"TXN", txn}});
         }
@@ -856,6 +947,7 @@ namespace ao2::ea
           size_t changed = 0;
           {
             std::lock_guard lock(state().mutex);
+            LoadData(state());
             uint64_t owners = ToU64(Get(p.fields, "u.[]"));
             for (uint64_t u = 0; u < owners && u < 16; ++u)
             {
@@ -889,9 +981,8 @@ namespace ao2::ea
               }
             }
             if (changed)
-            {
-              SaveData(state());
-            }
+              state().data_dirty = true;
+            SaveOrRetry();
           }
           Log("FESL[\"%s\"]: %zu stats changed", name_.c_str(), changed);
           Send("rank", reply, {{"TXN", txn}});
@@ -904,6 +995,7 @@ namespace ao2::ea
           Fields out = {{"TXN", txn}, {"stats.[]", std::to_string(keys)}};
           {
             std::lock_guard lock(state().mutex);
+            LoadData(state());
             const auto &stats = state().stats[owner];
             for (uint64_t i = 0; i < keys; ++i)
             {
@@ -945,23 +1037,48 @@ namespace ao2::ea
     protected:
       void KeepAlive() override { Send("PING", 0, {{"TID", "0"}}, true); }
 
+      // A Theater connection hosts at most one room. Detach it under
+      // the lobby lock, then answer outstanding requests without that lock.
+      void RemoveHostedGame(uint32_t gid)
+      {
+        if (!gid || gid != gid_)
+          return;
+        auto &st = state();
+        Game removed;
+        {
+          std::lock_guard lock(st.mutex);
+          auto it = st.games.find(gid);
+          if (it == st.games.end() || it->second.host.get() != this)
+            return;
+          removed = std::move(it->second);
+          st.games.erase(it);
+          gid_ = 0;
+        }
+        Log("removing game %u (%zu pending)", gid, removed.pending.size());
+        for (auto &[pid, weak] : removed.pending)
+        {
+          auto client = weak.lock();
+          if (client && client.get() != this && !client->closed())
+            client->SendT("EGEG", {{"TID", "0"}, {"LID", "1"}, {"GID", std::to_string(gid)}, {"REASON", "0"}},
+                          "jden");
+        }
+      }
+
+      void CancelEntry(Game &game, uint32_t pid = 0)
+      {
+        std::erase_if(game.pending, [&](const auto &entry) {
+          return (!pid || entry.first == pid) && entry.second.lock().get() == this;
+        });
+      }
+
       void OnClose() override
       {
+        RemoveHostedGame(gid_);
         std::lock_guard lock(state().mutex);
-        auto &games = state().games;
-        for (auto it = games.begin(); it != games.end();)
+        for (auto &[gid, game] : state().games)
         {
-          if (it->second.host.get() == this)
-          {
-            Log("removing game %u (host left)", it->first);
-            it = games.erase(it);
-          }
-          else
-          {
-            std::erase_if(it->second.players, [&](const Player &pl) { return pl.connection.lock().get() == this; });
-            std::erase_if(it->second.pending, [&](const auto &entry) { return entry.second.lock().get() == this; });
-            ++it;
-          }
+          std::erase_if(game.players, [&](const Player &pl) { return pl.connection.lock().get() == this; });
+          CancelEntry(game);
         }
       }
 
@@ -983,9 +1100,10 @@ namespace ao2::ea
         {
           return viewer.server_ip();
         }
-        if (ip == viewer.peer_ip() && player.own_ip_ && &player != &viewer)
+        const auto own_ip = player.own_ip_.load();
+        if (ip == viewer.peer_ip() && own_ip && &player != &viewer)
         {
-          return player.own_ip_;
+          return own_ip;
         }
         return ip;
       }
@@ -1089,6 +1207,7 @@ namespace ao2::ea
         }
         else if (t == "CGAM")
         {
+          RemoveHostedGame(gid_);
           Game game;
           game.host = self();
           game.fields = f;
@@ -1130,10 +1249,7 @@ namespace ao2::ea
         }
         else if (t == "RGAM")
         {
-          {
-            std::lock_guard lock(st.mutex);
-            st.games.erase(gid_);
-          }
+          RemoveHostedGame(uint32_t(ToU64(Get(f, "GID"), gid_)));
           Send("RGAM", 0, {{"TID", tid}});
         }
         else if (t == "GLST")
@@ -1220,6 +1336,14 @@ namespace ao2::ea
         }
         else if (t == "ECNL")
         {
+          {
+            const auto gid = ToU64(Get(f, "GID"));
+            const auto pid = uint32_t(ToU64(Get(f, "PID")));
+            std::lock_guard lock(st.mutex);
+            for (auto &[id, game] : st.games)
+              if (!gid || gid == id)
+                CancelEntry(game, pid);
+          }
           Send("ECNL", 0, {{"TID", tid}, {"LID", Get(f, "LID", "1")}, {"GID", Get(f, "GID", "0")}});
         }
         else if (t == "PENT")
@@ -1230,11 +1354,14 @@ namespace ao2::ea
         {
           {
             std::lock_guard lock(st.mutex);
-            auto it = st.games.find(gid_);
+            auto it = st.games.find(uint32_t(ToU64(Get(f, "GID"), gid_)));
             if (it != st.games.end())
             {
-              uint32_t pid = uint32_t(ToU64(Get(f, "PID")));
-              std::erase_if(it->second.players, [&](const Player &pl) { return pl.pid == pid; });
+              const auto pid = ToU64(Get(f, "PID"));
+              const bool host = it->second.host.get() == this;
+              std::erase_if(it->second.players, [&](const Player &pl) {
+                return pl.pid == pid && (host || pl.connection.lock().get() == this);
+              });
             }
           }
           Send("PLVT", 0, {{"TID", tid}});
@@ -1274,7 +1401,9 @@ namespace ao2::ea
           std::vector<uint8_t> own = Base64Decode(Get(f, "R-XNADDR"));
           if (own.size() == 36)
           {
-            std::memcpy(&own_ip_, own.data(), 4);
+            uint32_t ip;
+            std::memcpy(&ip, own.data(), sizeof(ip));
+            own_ip_ = ip;
           }
           std::lock_guard lock(st.mutex);
           if (!gid && !Get(f, "XUID").empty())
@@ -1296,6 +1425,7 @@ namespace ao2::ea
             {
               it->second.xnaddr = Get(f, "R-XNADDR");
             }
+            CancelEntry(it->second);
             pid = st.next_pid++;
             it->second.pending[pid] = self();
           }
@@ -1418,7 +1548,7 @@ namespace ao2::ea
     private:
       uint64_t uid_ = 0;
       uint32_t gid_ = 0;
-      uint32_t own_ip_ = 0; // the address in the player's own XNADDR (EGAM)
+      std::atomic<uint32_t> own_ip_{0}; // the address in the player's own XNADDR (EGAM)
     };
 
     // ---------------------------------------------------------------------
@@ -1448,8 +1578,7 @@ namespace ao2::ea
     // Listeners
     // ---------------------------------------------------------------------
 
-    template <typename T>
-    bool Listen(uint16_t port)
+    SOCKET OpenListener(uint16_t port, uint16_t *assigned = nullptr)
     {
       SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
       sockaddr_in addr = {};
@@ -1471,9 +1600,25 @@ namespace ao2::ea
         {
           closesocket(s);
         }
-        return false;
+        return INVALID_SOCKET;
+      }
+      if (assigned)
+      {
+        socklen_t len = sizeof(addr);
+        if (getsockname(s, reinterpret_cast<sockaddr *>(&addr), &len) != 0)
+        {
+          closesocket(s);
+          return INVALID_SOCKET;
+        }
+        *assigned = port = ntohs(addr.sin_port);
       }
       Log("listening on TCP %u", port);
+      return s;
+    }
+
+    template <typename T>
+    void AcceptClients(SOCKET s)
+    {
       std::thread([s]() {
         while (true)
         {
@@ -1488,8 +1633,8 @@ namespace ao2::ea
           auto conn = std::make_shared<T>(c);
           std::thread([conn]() { conn->Run(); }).detach();
         }
+        closesocket(s);
       }).detach();
-      return true;
     }
 
     // LAN discovery: a launcher (the first game's) broadcasts a 16-byte query (magic "AO2D", version, type, nonce, all
@@ -2026,14 +2171,34 @@ namespace ao2::ea
     {
       Log("this computer: %s (%s)%s", a.ip.c_str(), a.adapter.c_str(), a.radmin ? "  <- Radmin VPN" : "");
     }
-    bool ok = Listen<FeslConn>(kFeslPort);
-    ok = Listen<TheaterConn>(kTheaterPort) && ok;
-    ok = Listen<MessengerConn>(kMessengerPort) && ok;
-    if (ok)
+    // FESL advertises the presence port in Hello. Publish it before
+    // accepting clients. Steam and tunnel relays require fixed ports.
+    // A failed startup must leave no orphan listeners in the game process.
+    SOCKET theater = OpenListener(kTheaterPort);
+    if (theater == INVALID_SOCKET)
+      return false;
+    SOCKET fesl = OpenListener(kFeslPort);
+    if (fesl == INVALID_SOCKET)
     {
-      StartDiscoveryResponder();
+      closesocket(theater);
+      return false;
     }
-    return ok;
+    uint16_t port = kMessengerPort;
+    SOCKET messenger = OpenListener(port);
+    if (messenger == INVALID_SOCKET && !log_to_console && REXCVAR_GET(ao2_net_mode) == "lan")
+      messenger = OpenListener(0, &port);
+    if (messenger == INVALID_SOCKET)
+    {
+      closesocket(fesl);
+      closesocket(theater);
+      return false;
+    }
+    advertised_messenger_port = port;
+    AcceptClients<TheaterConn>(theater);
+    AcceptClients<MessengerConn>(messenger);
+    AcceptClients<FeslConn>(fesl);
+    StartDiscoveryResponder();
+    return true;
   }
 
   void LogMessage(const std::string &text) { Log("%s", text.c_str()); }

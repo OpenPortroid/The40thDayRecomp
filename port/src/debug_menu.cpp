@@ -40,7 +40,9 @@
 #include "achievements.h"
 #include "coop.h"
 #include "coop_invite.h"
+#include "steam_net.h"
 #include "console_cmd.h"
+#include "campaign_checkpoints.h"
 #include "game_language.h"
 #include "guest_call.h"
 #include "perf_host.h"
@@ -197,15 +199,11 @@ namespace
   {
     std::map<std::string, std::string> titles = CheckpointTitles();
     std::map<std::string, Chapter> chapters;
-    std::error_code ec;
-    for (const auto &entry : std::filesystem::directory_iterator(g_data_root / "AO3Game" / "Checkpoints", ec))
+    auto *runtime = rex::Runtime::instance();
+    if (!runtime)
+      return {};
+    for (const auto &id : ao2::checkpoints::List(g_data_root, runtime->user_data_root()))
     {
-      std::string id = entry.path().filename().string();
-      if (!entry.is_regular_file(ec) || id.size() < 5 || id[2] != '_' ||
-          !std::all_of(id.begin(), id.end(), [](char c) { return std::isdigit(uint8_t(c)) || c == '_'; }))
-      {
-        continue;
-      }
       Checkpoint cp;
       cp.id = id;
       if (auto it = titles.find(id); it != titles.end())
@@ -2052,6 +2050,65 @@ namespace
       }
     }
 
+    void SteamInvites(uint32_t players)
+    {
+      FlowSection(L("STEAM INVITATIONS", "ПРИГЛАШЕНИЯ STEAM"));
+      if (!ao2::steam::Running())
+      {
+        Hint(L("Sign in to Steam before starting the game.", "Войдите в Steam перед запуском игры."));
+        return;
+      }
+      if (players >= 2)
+        return;
+
+      static bool lobby_pending = false;
+      if (players == 1)
+      {
+        if (ImGui::Button(L("Invite a Steam friend", "Пригласить друга из Steam")))
+          lobby_pending = !ao2::steam::InviteFriends();
+        if (lobby_pending)
+          Hint(L("Lobby is getting ready. Try again shortly.", "Лобби создаётся. Попробуйте ещё раз через несколько секунд."));
+        auto code = ao2::steam::JoinCode();
+        if (!code.empty())
+        {
+          ImGui::Text(L("Your invite code: %s", "Ваш код приглашения: %s"), code.c_str());
+          if (ImGui::Button(L("Copy invite code", "Скопировать код приглашения")))
+            ImGui::SetClipboardText(code.c_str());
+        }
+        return;
+      }
+      lobby_pending = false;
+      Hint(L("Create an online co-op lobby to invite a friend, or enter the host's code to join.",
+             "Создайте лобби онлайн-кооператива, чтобы пригласить друга, или введите код хозяина для подключения."));
+      using ao2::steam::CodeJoin;
+      static char code[32] = {};
+      static bool invalid = false;
+      auto state = ao2::steam::CodeJoinState();
+      ImGui::BeginDisabled(state == CodeJoin::kKnocking);
+      bool enter = ImGui::InputTextWithHint("##hostcode", "ABC-DEFG", code, sizeof(code), ImGuiInputTextFlags_EnterReturnsTrue);
+      if (ImGui::IsItemEdited())
+        invalid = false;
+      if (ImGui::Button(L("Join by code", "Подключиться по коду")) || enter)
+        invalid = !ao2::steam::JoinByCode(code);
+      ImGui::EndDisabled();
+      if (invalid)
+        Hint(L("Check the seven characters of the code.", "Проверьте семь символов кода."));
+      else
+      {
+        switch (ao2::steam::CodeJoinState())
+        {
+        case CodeJoin::kKnocking: Hint(L("Waiting for the host…", "Ждём ответа хозяина…")); break;
+        case CodeJoin::kInvited: Hint(L("Invitation received. Joining…", "Приглашение получено. Подключаемся…")); break;
+        case CodeJoin::kNoGame: Hint(L("Ask the host to create a lobby.", "Попросите хозяина создать лобби.")); break;
+        case CodeJoin::kFull: Hint(L("The lobby is full.", "В лобби нет мест.")); break;
+        case CodeJoin::kStarted: Hint(L("The match has started.", "Матч уже начался.")); break;
+        case CodeJoin::kNoAnswer: Hint(L("No reply. Check the code with the host and retry.", "Нет ответа. Сверьте код с хозяином и повторите попытку.")); break;
+        case CodeJoin::kOwnCode: Hint(L("Enter the host's code.", "Это ваш код. Введите код хозяина.")); break;
+        case CodeJoin::kNone: break;
+        }
+      }
+    }
+
     // --- Co-op: the session as the port sees it.
     void Coop(const uint8_t *base, bool network)
     {
@@ -2063,6 +2120,7 @@ namespace
                                          : L("not in an online game", "не в онлайн-игре");
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(network ? ui::kGreen : ui::kMuted), "%s", state);
       ImGui::TextDisabled(L("Players in the session: %u", "Игроков в сессии: %u"), players);
+      SteamInvites(players);
       std::string players_key = REXCVAR_GET(ao2_players_key);
       std::string open_label =
           std::string(L("Players window", "Окно игроков")) + (players_key.empty() ? "" : "  (" + players_key + ")");

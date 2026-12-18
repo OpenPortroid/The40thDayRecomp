@@ -57,7 +57,7 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
     std::lock_guard<std::mutex> trace_lock(trace_mutex);
     count = ++trace_counts[message];
   }
-  // Versus polls 0x58009 every frame. Keep the first calls and then report
+  // Some requests retry every frame on failure. Keep the first calls and then report
   // cumulative counts at powers of two, without logging under the map lock.
   const bool sample = (count & (count - 1)) == 0;
   if (count <= 4 || sample) {
@@ -99,6 +99,22 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
                                          static_cast<uint16_t>(REXCVAR_GET(net_title_server_port)));
         memory::store_and_swap<uint16_t>(info + 10, 0);
       }
+      return X_E_SUCCESS;
+    }
+    case 0x00058009: {
+      // XContentGetMarketplaceCounts: user, title, categories, result pointer.
+      // No marketplace is connected. Report an empty offer list, leaving
+      // installed content alone. XMsgStartIORequest completes the overlapped.
+      if (!buffer_ptr || buffer_length != 16) {
+        return X_E_INVALIDARG;
+      }
+      const auto output = memory::load_and_swap<uint32_t>(buffer + 12);
+      if (!output || output > 0xFFFFFFF8u) {
+        return X_E_INVALIDARG;
+      }
+      auto counts = memory_->TranslateVirtual<uint8_t*>(output);
+      memory::store_and_swap<uint32_t>(counts, 0);      // NewDownloadCount
+      memory::store_and_swap<uint32_t>(counts + 4, 0);  // TotalDownloadCount
       return X_E_SUCCESS;
     }
     case 0x00058020: {

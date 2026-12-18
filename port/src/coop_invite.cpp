@@ -96,8 +96,7 @@
 REXCVAR_DEFINE_BOOL(ao2_invites, true, "Online",
                     "Invites to a co-op game (Private Co-op): the game's invite / friends buttons open the "
                     "players window; other players on the LAN / VPN and in ao2_friends are found automatically.");
-REXCVAR_DEFINE_UINT32(ao2_invite_port, 18491, "Online",
-                      "UDP port of the invite / presence service (the same for all players).");
+REXCVAR_DECLARE(uint32_t, ao2_invite_port);
 REXCVAR_DEFINE_STRING(ao2_friends, "", "Online",
                       "Players to look for besides the local networks: IP addresses (or ip:port), comma "
                       "separated - e.g. a friend's Radmin VPN / public address.");
@@ -3115,6 +3114,11 @@ namespace ao2::invite
       return;
     }
     BOOL on = TRUE;
+    if (ao2::opnet::UsesSharedUdpPorts() &&
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&on), sizeof(on)) != 0)
+    {
+      Log("cannot share UDP %u (error %d)", unsigned(Port()), WSAGetLastError());
+    }
     setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char *>(&on), sizeof(on));
     // A partner's mask arrives in bursts of kMaskBurst packets.
     int rcvbuf = 1 << 20;

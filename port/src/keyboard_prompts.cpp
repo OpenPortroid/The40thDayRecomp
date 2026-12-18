@@ -383,17 +383,21 @@ namespace ao2::prompts
                                           "ao2_menu_key_y",  "ao2_menu_key_lb", "ao2_menu_key_rb",
                                           "ao2_menu_key_lt", "ao2_menu_key_rt"};
 
+    // Command-thread snapshot shared by all glyphs of a prompt generation.
+    // The game thread can change menu state while a page is being sampled.
+    bool g_prompt_menu = false, g_prompt_layer = false;
+
     Cap CapOf(int button, int dir)
     {
       const ButtonBind &b = kBinds[button];
       // Any menu screen (pause and statistics too): Enter confirms and Esc
       // goes back there whatever the menus' keys - Enter is A's bind and the
       // menus' A, menu_mouse.cpp turns Esc into B.
-      if ((button == kA || button == kB) && ao2::menumouse::MenuUp())
+      if ((button == kA || button == kB) && g_prompt_menu)
       {
         return *CapForToken(button == kA ? "Return" : "Escape");
       }
-      if (button < int(std::size(kMenuBinds)) && ao2::shooterkeys::MenuLayer())
+      if (button < int(std::size(kMenuBinds)) && g_prompt_layer)
       {
         std::optional<Cap> cap = CapForToken(FirstToken(kMenuBinds[button]));
         if (cap)
@@ -444,9 +448,10 @@ namespace ao2::prompts
     struct Texture
     {
       uint64_t hash;
-      uint32_t format, width, height, bytes;
+      uint32_t format, width, height, bytes; // full tiled mip, including padding
       const char *name; // for the log and the dumps
       int glyphs = -1;  // the buttons of another of them (the same picture, larger), -1 its own
+      uint32_t hash_prefix = 0; // zero hashes the full mip
     };
     constexpr int kPage = 0, kIcons = 1, kButtonA = 2, kButtonB = 3, kButtonX = 4, kButtonLB = 5, kButtonRB = 6,
                   kFeignDeathPage = 7, kExtra = 8;
@@ -517,8 +522,15 @@ namespace ao2::prompts
         // The font page with the Cyrillic letters (cyrillic_fonts.cpp, the
         // Russian text): 1024x512, its first 256 rows the disc's page as
         // it was, the tutorials' and hints' buttons in them.
-        {0x93F1C75762AF0572ull, kDxt45, 1024, 512, 0x40000, "font_page_ru", kPage},
+        {0x93F1C75762AF0572ull, kDxt45, 1024, 512, 0x80000, "font_page_ru", kPage, 0x40000},
     };
+    // DXT5 stores 16 bytes per 4x4 block, tiled in 32x32 blocks.
+    static_assert([] {
+      for (const auto &t : kTextures)
+        if (t.bytes < ((t.width + 127) & ~127u) * ((t.height + 127) & ~127u) || t.hash_prefix > t.bytes)
+          return false;
+      return true;
+    }(), "Prompt decoder needs the entire tiled mip");
 
     // A button picture: x0..y1 in texels, cleared; the key goes in the
     // middle, a square as high as the picture (or as wide, if narrower), or
@@ -1570,6 +1582,30 @@ namespace ao2::prompts
     // ---------------------------------------------------------------------
 
     std::atomic<bool> g_keys{true};
+    // Registry callbacks can run on a different thread, under the registry
+    // lock. Only mark the layout dirty. Sample keys on the command thread.
+    std::atomic<bool> g_bindings_changed{false};
+
+    void WatchBindings()
+    {
+      auto watch = [](const char *name) {
+        rex::cvar::RegisterChangeCallback(name, [](std::string_view, std::string_view) {
+          g_bindings_changed.store(true, std::memory_order_release);
+        });
+      };
+      for (const auto &bind : kBinds)
+        if (bind.cvar)
+          watch(bind.cvar);
+      for (auto name : kMenuBinds)
+        watch(name);
+      for (const auto &directions : {kLeftStick, kRightStick, kDpad})
+        for (auto name : directions.cvars)
+          watch(name);
+      watch("keybind_a");
+      watch("ao2_mouse_aim");
+      watch("ao2_keyboard_prompts");
+    }
+
     std::atomic<uint32_t> g_generation{0};
 
     bool KeysShown()
@@ -1651,6 +1687,8 @@ namespace ao2::prompts
 
   void Tick()
   {
+    static const bool watching = (WatchBindings(), true);
+    (void)watching;
     static bool sheet = false;
     if (!sheet && REXCVAR_GET(ao2_keyboard_prompts_dump))
     {
@@ -1689,21 +1727,21 @@ namespace ao2::prompts
     // Split-screen, a menu on the whole screen (pause, the shop): the button
     // pictures of the player who opened it - who pressed last when it came
     // up - until it goes.
-    static bool menu_was = false, menu_keys = false;
+    static bool menu_was = false;
+    static uint32_t opener = 0;
     bool menu_now = !split && ao2::split::Playing() && ao2::menumouse::MenuUp();
     if (menu_now && !menu_was)
     {
-      menu_keys = ao2::split::LastPresser() == ao2::mouse::KeyboardUser();
-      REXLOG_INFO("keyboard_prompts: split-screen menu opened, last press player {}, keyboard user {}: {}",
-                  ao2::split::LastPresser() + 1, ao2::mouse::KeyboardUser(), menu_keys ? "keys" : "gamepad");
+      opener = ao2::split::LastPresser();
+      REXLOG_INFO("keyboard_prompts: split-screen menu opened, last press player {}, keyboard user {}",
+                  opener + 1, ao2::mouse::KeyboardUser());
     }
-    // The shop: whose it is, as the game has it (the last press can be the
-    // other player's).
-    int shop_owner = menu_now ? ao2::menumouse::ShopOwner() : -1;
-    if (shop_owner >= 0 && menu_keys != (uint32_t(shop_owner) == ao2::mouse::KeyboardUser()))
+    // A shop can temporarily cover another menu. Preserve that menu's
+    // opener and resolve their current device again after the shop closes.
+    if (menu_now)
     {
-      menu_keys = !menu_keys;
-      REXLOG_INFO("keyboard_prompts: the shop is player {}'s: {}", shop_owner + 1, menu_keys ? "keys" : "gamepad");
+      int owner = ao2::menumouse::ShopOwner();
+      keys = (owner >= 0 ? uint32_t(owner) : opener) == ao2::mouse::KeyboardUser();
     }
     static bool split_logged = false;
     if (ao2::split::Playing() && (split != split_logged))
@@ -1713,32 +1751,17 @@ namespace ao2::prompts
     }
     split_logged = split;
     menu_was = menu_now;
-    if (menu_now)
-    {
-      keys = menu_keys;
-    }
     static bool was_split = false;
     bool changed = keys != g_keys.exchange(keys, std::memory_order_relaxed) || split != was_split;
     was_split = split;
     // The menus' keys came or went, or a menu screen (Enter / Esc): other
     // keys on the same buttons.
-    static bool layer = false, menu = false;
     bool now_layer = ao2::shooterkeys::MenuLayer();
     bool now_menu = ao2::menumouse::MenuUp();
-    changed = changed || ((now_layer != layer || now_menu != menu) && keys);
-    layer = now_layer;
-    menu = now_menu;
-    static std::string feign_death_key;
-    std::string current_key = keys ? FirstToken(kBinds[kFeignDeath].cvar) : std::string{};
-    if (current_key != feign_death_key)
-    {
-      feign_death_key = std::move(current_key);
-      changed = true;
-    }
-    static std::string last_roll;
-    std::string roll = keys ? FirstToken("ao2_key_roll") : std::string{};
-    changed |= roll != last_roll;
-    last_roll = std::move(roll);
+    changed = changed || ((now_layer != g_prompt_layer || now_menu != g_prompt_menu) && keys);
+    g_prompt_layer = now_layer;
+    g_prompt_menu = now_menu;
+    changed |= g_bindings_changed.exchange(false, std::memory_order_acquire);
     if (changed)
     {
       g_generation.fetch_add(1, std::memory_order_release);
@@ -1780,13 +1803,18 @@ namespace ao2::prompts
     if (!KeysShown() || !guest_data)
       return -1;
     std::optional<uint64_t> hash;
+    uint32_t hashed_bytes = 0;
     for (size_t i = 0; i < std::size(kTextures); ++i)
     {
       const Texture &t = kTextures[i];
       if (t.format != format || t.width != width || t.height != height || size < t.bytes)
         continue;
-      if (!hash)
-        hash = XXH3_64bits(guest_data, t.bytes);
+      const uint32_t length = t.hash_prefix ? t.hash_prefix : t.bytes;
+      if (!hash || hashed_bytes != length)
+      {
+        hash = XXH3_64bits(guest_data, length);
+        hashed_bytes = length;
+      }
       if (*hash == t.hash)
         return int(i);
     }
@@ -1810,6 +1838,10 @@ namespace ao2::prompts
       caps.push_back(CapOf(g.button, g.dir));
       keys += caps.back().Signature();
     }
+    // A rebind during CapOf can mix two layouts. Tick will consume the
+    // notification and request a consistent page on the next frame.
+    if (async && g_bindings_changed.load(std::memory_order_acquire))
+      return {};
     // Cache access and input sampling stay on the command thread. Only one
     // large canvas is built at a time, from a private copy of the guest mip.
     static std::map<std::string, std::shared_ptr<const Picture>> built;

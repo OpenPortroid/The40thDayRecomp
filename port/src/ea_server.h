@@ -13,8 +13,8 @@ namespace ao2::ea
   void Start();
 
   // The server alone (the standalone server is in ArmyOfTwoOpenPortroid, ao2/lobby/):
-  // listens on TCP 18131, 18485 and 13505 on all interfaces. False when a
-  // port is taken (another server running).
+  // listens on TCP 18131, 18485 and 13505 on all interfaces. Embedded LAN can
+  // advertise an alternate Messenger port. Failure releases all TCP listeners.
   bool StartServer(bool log_to_console);
 
   // The server's address on the internet ("1.2.3.4" or a host name), for a

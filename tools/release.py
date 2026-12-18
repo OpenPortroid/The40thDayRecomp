@@ -99,6 +99,16 @@ def marker(tag, isa):
     return f'release_version = {tag}\nchannel = {version(tag)[1]}\nisa = {isa}\norigin = release\n'.encode('ascii')
 
 
+def write_game_archive(path, build_dir, allowed, installation):
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+        for name in sorted(allowed):
+            archive.write((ROOT / 'port' if name in SETTINGS else build_dir) / name, name)
+        for name in sorted(OPTIONAL_FILES):
+            if (build_dir / name).is_file():
+                archive.write(build_dir / name, name)
+        archive.writestr(MARKER, installation)
+
+
 def build(tag, variants, staging, allowed):
     products = staging / 'assets'
     products.mkdir()
@@ -106,20 +116,14 @@ def build(tag, variants, staging, allowed):
     codegen = port / 'rexglue/win-amd64/bin/rexglue.exe'
     run(str(codegen), 'codegen', 'ao40recomp_manifest.toml', cwd=port)
     run(sys.executable, 'tools/stack_access.py')
-    if (port / 'mp/generated/default/sources.cmake').is_file():
-        run(str(codegen), 'codegen', 'ao40mp_manifest.toml', cwd=port / 'mp')
-        run(sys.executable, 'tools/stack_access.py', '--mp')
+    # sources.cmake is an output of codegen and absent on a clean checkout.
+    run(str(codegen), 'codegen', 'ao40mp_manifest.toml', cwd=port / 'mp')
+    run(sys.executable, 'tools/stack_access.py', '--mp')
     run('cmd.exe', '/d', '/c', 'build.cmd', 'release-sdk')
     for isa in variants:
         build_dir = staging / isa
         run('cmd.exe', '/d', '/c', 'build.cmd', 'release', tag, isa, str(build_dir))
-        with zipfile.ZipFile(products / game_zip(tag, isa), 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-            for name in sorted(allowed):
-                archive.write((ROOT / 'port' if name in SETTINGS else build_dir) / name, name)
-            for name in sorted(OPTIONAL_FILES):
-                if (build_dir / name).is_file():
-                    archive.write(build_dir / name, name)
-            archive.writestr(MARKER, marker(tag, isa))
+        write_game_archive(products / game_zip(tag, isa), build_dir, allowed, marker(tag, isa))
     # Keep both archives readable by launchers that predate the Wine compiler.
     compiler = staging / variants[0] / SHADER_COMPILER
     if not compiler.is_file():

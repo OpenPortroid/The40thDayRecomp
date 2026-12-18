@@ -45,6 +45,22 @@ def main():
     print(f"worst frame {worst[0]}: command idle {worst[2]:.2f} ms, present wait {worst[3]:.2f} ms, "
           f"fence {worst[4]:.2f} ms, shaders+PSO+uploads {worst[5]:.2f} ms")
 
+    commands = args.csv.with_name("native_commands.csv")
+    if args.csv.name == "native_frames.csv" and commands.exists():
+        with commands.open(encoding="ascii") as stream:
+            rows = {int(row["frame"]): row for row in csv.DictReader(
+                line for line in stream if line.endswith("\n"))}
+        if worst[0] in rows:
+            row = rows[worst[0]]
+            print(f"worst frame inclusive CPU times: draw {row['draw_ms']} ms, resolve {row['resolve_ms']} ms")
+        matched = [rows[f[0]] for f in frames if f[0] in rows]
+        if matched:
+            pending = sum(int(r["pending"]) for r in matched)
+            blocked = sum(int(r["pending"]) > 0 for r in matched)
+            adopted = sum(int(r["mid_frame_psos"]) for r in matched)
+            print(f"{len(matched)} command samples: {pending} pending draws in {blocked} frames, "
+                  f"{adopted} mid-frame PSO adoptions")
+
 
 if __name__ == "__main__":
     main()

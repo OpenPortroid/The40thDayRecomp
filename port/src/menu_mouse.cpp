@@ -248,6 +248,24 @@ namespace
     return top;
   }
 
+  struct MenuViewport
+  {
+    int32_t left = 0, top = 0;
+    uint32_t width = 0, height = 0;
+
+    bool operator==(const MenuViewport &) const = default;
+    bool Contains(float x, float y) const
+    {
+      return x >= left && y >= top && x - left < width && y - top < height;
+    }
+  };
+
+  MenuViewport ReadMenuViewport(const uint8_t *base, uint32_t view)
+  {
+    return {int32_t(LoadU32(base, view + kViewportLeft)), int32_t(LoadU32(base, view + kViewportTop)),
+            LoadU32(base, view + kViewportWidth), LoadU32(base, view + kViewportHeight)};
+  }
+
   void SendMouse(PPCContext &ctx, uint8_t *base, const Movie &m, uint32_t type, float x, float y)
   {
     if (LoadU32(base, m.view + kMouseCount) == 0)
@@ -2036,9 +2054,11 @@ namespace
     float sw = float(r.right), sh = float(r.bottom);
     float scale = std::min(sw / gw, sh / gh);
     float vw = std::floor(gw * scale), vh = std::floor(gh * scale);
+    if (vw < 1 || vh < 1)
+      return false;
     c.u = (float(p.x) - std::floor((sw - vw) * 0.5f)) / vw;
     c.v = (float(p.y) - std::floor((sh - vh) * 0.5f)) / vh;
-    return c.u >= 0.0f && c.u <= 1.0f && c.v >= 0.0f && c.v <= 1.0f;
+    return c.u >= 0.0f && c.u < 1.0f && c.v >= 0.0f && c.v < 1.0f;
   }
 
   // ao2_menu_mouse_test_file: the cursor from that file (read every 200 ms);
@@ -2088,7 +2108,6 @@ namespace
   }
 
   bool g_menu = false; // the cursor is the menus'
-  std::atomic<bool> g_menu_up{false}; // a menu screen is up and the player is not playing
   std::atomic<int> g_shop_owner{-1};  // the player (0 or 1) whose shop is up, -1 none / not known
 
   // The player (ControllerId 0 or 1) whose shop is up: the local player whose
@@ -2102,8 +2121,14 @@ namespace
     if (!pc_class)
     {
       pc_class = ao2::ue3::FindClass(base, "AO2PlayerController");
-      manager_at = ao2::ue3::PropertyOffset(base, "AO2PlayerController", "WeaponCustomizationManager");
-      movie_at = ao2::ue3::PropertyOffset(base, "AO3WeaponCustomizationManager", "CustomizationMovie");
+    }
+    if (manager_at < 0)
+    {
+      manager_at = ao2::ue3::PropertyOffset(base, "AO2PlayerController", "WeaponCustomizationManager", true);
+    }
+    if (movie_at < 0)
+    {
+      movie_at = ao2::ue3::PropertyOffset(base, "AO3WeaponCustomizationManager", "CustomizationMovie", true);
     }
     if (!pc_class || manager_at < 0 || movie_at < 0)
     {
@@ -2112,12 +2137,14 @@ namespace
     uint32_t engine = LoadU32(base, ao2::guest::kEngine);
     uint32_t players = engine ? LoadU32(base, engine + 820) : 0;
     int32_t count = players ? std::min(int32_t(LoadU32(base, engine + 824)), 4) : 0;
-    int owner = -1, exact = -1, owners = 0;
+    int owner = -1, exact = -1, owners = 0, matches = 0;
     for (int32_t i = 0; i < count; ++i)
     {
       uint32_t player = LoadU32(base, players + i * 4);
-      uint32_t id = player ? LoadU32(base, player + 96) : 0xFFFFFFFFu;
-      uint32_t pc = player ? LoadU32(base, player + 64) : 0;
+      if (!ao2::ue3::IsLive(base, player))
+        continue;
+      uint32_t id = LoadU32(base, player + 96);
+      uint32_t pc = LoadU32(base, player + 64);
       if (id > 1 || !pc || !ao2::ue3::IsLive(base, pc) || !ao2::ue3::IsA(base, pc, pc_class))
       {
         continue;
@@ -2128,10 +2155,14 @@ namespace
       {
         owner = int(id);
         ++owners;
-        exact = movie == shop_object ? int(id) : exact;
+        if (movie == shop_object)
+        {
+          exact = int(id);
+          ++matches;
+        }
       }
     }
-    return exact >= 0 ? exact : owners == 1 ? owner : -1;
+    return matches == 1 ? exact : owners == 1 ? owner : -1;
   }
   void SetMenuMode(bool menu)
   {
@@ -2174,7 +2205,7 @@ namespace
   float g_last_u = -1.0f, g_last_v = -1.0f;
   std::string g_last_movies;
   constexpr uint32_t kClickHoldMs = 50;
-  uint32_t g_back_until = 0;
+  uint32_t g_back_until = 0, g_back_owner = 0;
   uint32_t g_click_until = 0;
   uint32_t g_click_owner = 0;
   uint32_t g_click_buttons = 0; // and kLeftTrigger / kRightTrigger
@@ -2209,7 +2240,7 @@ namespace ao2::menumouse
 {
   void Attach(rex::ui::Window *window) { g_window = window; }
 
-  bool MenuUp() { return ao2::mp::IsVersus() ? mp_ui::MenuVisible() : g_menu_up.load(std::memory_order_relaxed); }
+  bool MenuUp() { return ao2::mp::IsVersus() ? mp_ui::MenuVisible() : g_screen_up.load(std::memory_order_acquire); }
 
   int ShopOwner() { return g_shop_owner.load(std::memory_order_relaxed); }
 
@@ -2261,7 +2292,16 @@ namespace ao2::menumouse
     const Movie *top = TopMenu(movies);
     bool campaign = top && top->name == kCampaignMenu;
     g_campaign_top.store(campaign, std::memory_order_relaxed);
-    g_screen_up.store(top != nullptr, std::memory_order_relaxed);
+    // Player 1 is polled even with two gamepads or an idle player 2.
+    // Publish the owner before the renderer sees the new menu.
+    {
+      const int owner = top && IsShop(*top) && ao2::split::Playing() ? FindShopOwner(base, top->object) : -1;
+      if (owner != g_shop_owner.exchange(owner, std::memory_order_relaxed) && owner >= 0)
+      {
+        REXLOG_INFO("split_join: the shop is player {}'s", owner + 1);
+      }
+    }
+    g_screen_up.store(top != nullptr, std::memory_order_release);
     g_screen_polled.store(GetTickCount64(), std::memory_order_relaxed);
     {
       std::lock_guard lock(g_top_mutex);
@@ -2275,13 +2315,14 @@ namespace ao2::menumouse
       ao2::subs::RadioPlaybackStopped();
     radio_screen = in_radio_screen;
     radio_playing = playing_radio;
-    ao2::split::OnTopScreen(top && (top->name == kMainMenu || top->name == kCampaignMenu));
+    ao2::split::OnTopScreen(top && (top->name == kMainMenu || top->name == kCampaignMenu),
+                            top && top->name == "AO3Screens.F13_Save");
     // Both players have their devices and player 2 is signed in: what
     // F02_Campaign's AssignP2ControllerInputHandler does on player 2's A
     // (the screen's ASSIGN_P2_CONTROLLER state, its "Player 2, press A to
     // join" prompt, is never entered): player 2's controller to the game,
     // split-screen mode, on to the save screen.
-    if (campaign && ao2::split::StartDue())
+    if (ao2::split::StartDue(campaign))
     {
       uint32_t view = top->view;
       // SetControllerId(player 1 = the second player, controller id): the
@@ -2378,23 +2419,6 @@ namespace ao2::menumouse
     // even if the game continues to update the camera under it.
     if (!shop) pending_tab = -1;
     bool split_shop = shop && ao2::split::Playing();
-    {
-      int owner = -1;
-      if (split_shop)
-      {
-        for (const Movie &m : movies)
-        {
-          if (IsMenu(m) && IsShop(m))
-          {
-            owner = FindShopOwner(base, m.object);
-          }
-        }
-      }
-      if (owner != g_shop_owner.exchange(owner, std::memory_order_relaxed) && owner >= 0)
-      {
-        REXLOG_INFO("split_join: the shop is player {}'s", owner + 1);
-      }
-    }
     bool playing = ao2::mouse::PlayerInControl() && !menu;
     if (ao2::split::Playing())
     {
@@ -2415,7 +2439,6 @@ namespace ao2::menumouse
         logged_playing = playing;
       }
     }
-    g_menu_up.store(menu && !playing, std::memory_order_relaxed);
     menu = menu && !playing && REXCVAR_GET(ao2_menu_mouse);
     if (REXCVAR_GET(ao2_menu_mouse_debug))
     {
@@ -2488,7 +2511,7 @@ namespace ao2::menumouse
     bool right = front && ao2::menu::KeyHeld(VK_RBUTTON);
     // The port's settings in the options menu (menu_settings.cpp).
     {
-      bool up = g_menu_up.load(std::memory_order_relaxed) && top_menu;
+      bool up = top_menu != nullptr;
       ao2::menusettings::Tick(ctx, base, up ? top_menu->object : 0, up ? top_menu->view : 0,
                               up ? top_menu->name : std::string(), left);
     }
@@ -2502,13 +2525,22 @@ namespace ao2::menumouse
       bool on = test || CursorOnPicture(cursor);
       // F01 fits a centered 16:9 movie inside the presented frame. Reject
       // clicks in its bars before consulting the movie's delayed _xmouse.
-      if (on && top_menu && top_menu->name == kMainMenu)
+      static MenuViewport previous_viewport;
+      const auto viewport = ReadMenuViewport(base, top_menu->view);
+      const bool changed_viewport = previous_viewport != viewport;
+      previous_viewport = viewport;
+      if (on && top_menu->name == kMainMenu)
+        on = viewport.Contains(cursor.u * top_menu->width, cursor.v * top_menu->height);
+      // A click awaiting Scaleform belongs to the old movie and geometry.
+      static uint32_t previous_movie = 0;
+      const bool changed_movie = previous_movie != top_menu->object;
+      if (changed_viewport || changed_movie)
       {
-        const uint32_t view = top_menu->view;
-        const float x = cursor.u * top_menu->width - float(int32_t(LoadU32(base, view + kViewportLeft)));
-        const float y = cursor.v * top_menu->height - float(int32_t(LoadU32(base, view + kViewportTop)));
-        on = x >= 0 && y >= 0 && x < LoadU32(base, view + kViewportWidth) &&
-             y < LoadU32(base, view + kViewportHeight);
+        previous_movie = top_menu->object;
+        g_back_until = g_click_until = 0;
+        g_last_u = g_last_v = -1.0f;
+        g_click_deferred = false;
+        g_last_click_item = -1;
       }
       if (test)
       {
@@ -2528,7 +2560,7 @@ namespace ao2::menumouse
       const bool changed_frame = width != last_width || height != last_height;
       last_width = width;
       last_height = height;
-      bool moved = on && (changed_frame || (top_menu && top_menu->object != g_seen_movie) ||
+      bool moved = on && (changed_frame || changed_viewport || top_menu->object != g_seen_movie ||
                           std::fabs(cursor.u - g_last_u) + std::fabs(cursor.v - g_last_v) > 0.0005f);
       float drag_u = on && g_last_u >= 0.0f ? cursor.u - g_last_u : 0.0f;
       float drag_v = on && g_last_u >= 0.0f ? cursor.v - g_last_v : 0.0f;
@@ -2746,8 +2778,9 @@ namespace ao2::menumouse
         g_zoom_notches = 0;
         g_zooming = false;
       }
-      if (right && !g_right)
+      if (screen && right && !g_right)
       {
+        g_back_owner = screen->object;
         g_back_until = GetTickCount() + kClickHoldMs;
       }
       // The mouse buttons are bound to the triggers (fire, aim): not here.
@@ -2760,6 +2793,9 @@ namespace ao2::menumouse
     {
       g_last_u = g_last_v = -1.0f;
       g_back_until = g_click_until = 0;
+      g_move_pending = g_click_deferred = false;
+      g_last_click_item = -1;
+      g_seen_movie = 0;
       g_click_owner = 0;
       g_hover = -1;
       g_hover_movie = 0;
@@ -2778,7 +2814,7 @@ namespace ao2::menumouse
     g_left = left;
     g_right = right;
     const uint32_t now = GetTickCount();
-    if (g_back_until && int32_t(g_back_until - now) > 0)
+    if (top_menu && top_menu->object == g_back_owner && g_back_until && int32_t(g_back_until - now) > 0)
     {
       buttons |= kButtonB;
       changed = true;

@@ -7,7 +7,9 @@ from contextlib import ExitStack
 
 class Client:
     def __init__(self, stack, uid):
-        self.socket = stack.enter_context(socket.create_connection(("127.0.0.1", 18485), timeout=3))
+        # The LAN server binds all interfaces. Avoid the public server's
+        # loopback bridge, which listens specifically on 127.0.0.1.
+        self.socket = stack.enter_context(socket.create_connection(("127.0.0.2", 18485), timeout=3))
         self.reader = stack.enter_context(self.socket.makefile("rb"))
         self.tid = 0
         self.request("CONN", PROT=2, PROD="ao3-360")
@@ -34,10 +36,10 @@ class Client:
         return self.receive(kind)
 
 
-def test_lobby():
+def test_lobby(mode="VERSUS"):
     with ExitStack() as stack:
         host, guest, extra = (Client(stack, uid) for uid in (901, 902, 903))
-        gid = host.request("CGAM", LID=1, **{"MAX-PLAYERS": 2, "B-U-Mode": "VERSUS",
+        gid = host.request("CGAM", LID=1, **{"MAX-PLAYERS": 2, "B-U-Mode": mode,
                                             "B-version": "AO3MP", "B-U-Private": "true"})["GID"]
 
         def join(client, denied=False):
@@ -69,10 +71,94 @@ def test_lobby():
         for _ in range(2):
             host.request("PLVT", GID=gid, PID=pid)
             count(1)
+
+        guest = Client(stack, 902)
+
+        def pending():
+            guest.request("EGAM", LID=1, GID=gid, PORT=1000)
+            return host.receive("EGRQ")["PID"]
+
+        def answer(pid):
+            host.request("EGRS", GID=gid, PID=pid, ALLOWED=1)
+
+        # A late approval after cancellation must not occupy the free slot.
+        cancelled = pending()
+        guest.request("ECNL", GID=gid)
+        answer(cancelled)
+        count(1)
+        # Replacing a pending request invalidates the first host prompt.
+        first, second = pending(), pending()
+        answer(first)
+        count(1)
+        answer(second)
+        assert guest.receive("EGEG")["PID"] == second
+        count(2)
+        host.request("PLVT", GID=gid, PID=second)
+        count(1)
+        # A guest can leave its own slot without waiting for the host.
+        pid = join(guest)
+        extra.request("PLVT", GID=gid, PID=pid)
+        count(2)
+        guest.request("PLVT", GID=gid, PID=pid)
+        count(1)
+        pending()
         host.request("RGAM", GID=gid)
+        guest.receive("EGEG", int.from_bytes(b"jden", "big"))
         count(0)
-        print("PASS: capacity, duplicate join, disconnect, slot reuse, duplicate leave, removal")
+
+        def create():
+            return host.request("CGAM", LID=1, **{"MAX-PLAYERS": 2, "B-U-Mode": mode})["GID"]
+
+        old = gid = create()
+        pending()
+        gid = create()
+        guest.receive("EGEG", int.from_bytes(b"jden", "big"))
+        count(1)
+        host.request("RGAM", GID=old)
+        count(1)
+        join(host)
+        pending()
+        host.close()
+        guest.receive("EGEG", int.from_bytes(b"jden", "big"))
+        assert guest.request("PCNT", LID=1)["COUNT"] == "0"
+        print(mode, "PASS: capacity, rejoin, cancel, late approval, leave, replacement, host loss")
+
+
+def test_capacity(mode, capacity):
+    """Check a reserved host slot and pending joins answered in reverse order."""
+    with ExitStack() as stack:
+        host = Client(stack, 910)
+        guests = [Client(stack, 911 + i) for i in range(capacity)]
+        gid = host.request("CGAM", LID=1, **{"MAX-PLAYERS": capacity, "B-U-Mode": mode})["GID"]
+        pending = []
+        for client in guests:
+            client.request("EGAM", LID=1, GID=gid, PORT=1000)
+            pending.append((client, host.receive("EGRQ")["PID"]))
+        for index, (client, pid) in enumerate(reversed(pending)):
+            host.request("EGRS", GID=gid, PID=pid, ALLOWED=1)
+            denied = index == capacity - 1
+            reply = client.receive("EGEG", int.from_bytes(b"jden", "big") if denied else 0)
+            if not denied:
+                assert reply["PID"] == pid
+        assert int(host.request("PCNT", LID=1)["COUNT"]) == capacity
+        host.request("EGAM", LID=1, GID=gid, PORT=1000)
+        pid = host.receive("EGRQ")["PID"]
+        host.request("EGRS", GID=gid, PID=pid, ALLOWED=1)
+        host.receive("EGEG")
+        observer = guests[0]
+        assert observer.request("GLST", LID=1)["NUM-GAMES"] == "0"
+        info = observer.request("GDAT", GID=gid)
+        assert int(info["AP"]) == int(info["MP"]) == capacity
+        observer.receive("GDET")
+        users = [int(observer.receive("PDAT")["UID"]) for _ in range(capacity)]
+        assert sorted(users) == [910] + list(range(912, 911 + capacity)), users
+        host.request("RGAM", GID=gid)
+        assert host.request("PCNT", LID=1)["COUNT"] == "0"
+        print(mode, "PASS: reserved host slot, reverse approvals, full lobby, roster", capacity)
 
 
 if __name__ == "__main__":
     test_lobby()
+    test_lobby("EXTRACTION")
+    test_capacity("EXTRACTION", 4)
+    test_capacity("VERSUS", 12)

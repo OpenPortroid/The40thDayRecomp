@@ -9,6 +9,9 @@
 
 namespace ao2::opnet
 {
+  // Wine uses Linux UDP binding rules for the local bridge sockets.
+  bool UsesSharedUdpPorts();
+
   // Signs in to the server's UDP port with this key (32 hex digits; empty or
   // invalid: a random one) and starts the bridge's thread. Call once
   // (ea::Start, network mode "openportroid").

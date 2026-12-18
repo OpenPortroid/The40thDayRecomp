@@ -1,5 +1,18 @@
 # Split-screen (campaign)
 
+## Update 2026-12-18
+
+Player 1's poll checks the join deadline on every screen. After the 700 ms sign-in delay, the campaign
+screen has five seconds to trigger the start. A timeout restores all devices to player 1 and leaves player 2
+signed in. On normal return to the menu the delay is 200 ms if F13 was seen, otherwise three seconds.
+
+The same poll now reads the top menu and shop owner even when neither player has a keyboard. A missing
+shop property is queried again after five seconds. The shop temporarily overrides the underlying menu's
+opener for button prompts. Synthetic checks passed. Physical input and in-game prompts still need verification.
+See [S1 and S2](open_issues.md#input) for the test matrix.
+
+## Earlier investigation
+
 State on 2026-11-15. Split-screen works through to a level: the device window, the game's own flow without
 its "Player 2, press A" prompt, each player on their own device, per-player button pictures in the level.
 Two problems are still open (see "Open").

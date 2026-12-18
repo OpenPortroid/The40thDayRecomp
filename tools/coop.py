@@ -1,6 +1,6 @@
 """Online co-op test bench on one PC: two game instances, A hosts, B joins.
 
-  python coop.py start [game flags...]   -> stops every instance, starts A and B
+  python coop.py start [game flags...]   -> restarts the two test instances A and B
   python coop.py boot [game flags...]    -> start, then both to the main menu
                                             (signed in to the EA server)
   python coop.py private                 -> from the main menu: A opens a private
@@ -30,6 +30,12 @@ import subprocess
 import sys
 import time
 
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from campaign_check import check, k32
+import test_instance
+
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TOOLS)
 IPS = {"A": "127.0.0.1", "B": "127.0.0.2"}
@@ -49,13 +55,7 @@ def pid_of(name):
 
 def stop():
     for name in IPS:
-        pid = pid_of(name)
-        out = subprocess.run(["tasklist", "/fi", "pid eq %d" % pid, "/fo", "csv", "/nh"], capture_output=True,
-                             text=True, errors="replace").stdout if pid else ""
-        if "ao40recomp" in out:
-            subprocess.call(["taskkill", "/f", "/pid", str(pid)], stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
-            print(name, "stopped (pid %d)" % pid)
+        test_instance.stop(run_dir(name))
 
 
 def start(flags):
@@ -77,8 +77,6 @@ def start(flags):
         given = {f.split("=")[0] for f in flags}
         args = [a for a in args if a.split("=")[0] not in given]
         out = subprocess.check_output([sys.executable, os.path.join(TOOLS, "run.py"), "--dir", d] + args + flags)
-        with open(os.path.join(d, "game.pid"), "w") as f:
-            f.write(out.decode().strip())
         print(name, "pid", out.decode().strip(), ip, d)
 
 
@@ -184,44 +182,51 @@ def play():
     script("A", "a wait3000 a", 6)
 
 
+def wait_checkpoint(name, checkpoint, offset):
+    handle = k32.OpenProcess(0x1410, False, pid_of(name))
+    if not handle:
+        return False, "cannot open test process"
+    try:
+        result = check(handle, Path(run_dir(name)), checkpoint, True, timeout=420, coop_offset=offset)
+        return True, result
+    except SystemExit as error:
+        return False, str(error)
+    finally:
+        k32.CloseHandle(handle)
+
+
 def mission(checkpoint, flags):
     """Boot, private lobby, start: both play from `checkpoint`."""
     global SLOW
     SLOW = 2 if any(f.startswith("--ao2_fps_target=") and int(f.split("=")[1]) <= 30 for f in flags) else 1
-    if not os.path.isfile(os.path.join(ROOT, "port", "assets", "AO3Game", "Checkpoints", checkpoint)):
+    if not re.fullmatch(r"0[1-7]_[0-9]{2,3}", checkpoint) or not os.path.isfile(
+            os.path.join(ROOT, "port", "assets", "AO3Game", "Checkpoints", checkpoint)):
         sys.exit("no checkpoint %s in port/assets/AO3Game/Checkpoints" % checkpoint)
     boot(["--ao2_coop_start_checkpoint=" + checkpoint, "--ao2_auto_skip_cutscenes=true"] + flags)
     if not private():
         sys.exit("not both in A's lobby - see work/runA/ea_server.log, coop.py A|B NAME for pictures")
-    play()
-    # The front end has a pawn too: first each game's travel to the level
-    # (console_cmd.log), then the old level gone and the new one playable.
-    codes = []
-    for name in IPS:
-        log = os.path.join(run_dir(name), "console_cmd.log")
-        deadline = time.time() + 120
-        while time.time() < deadline:
-            try:
-                if "travel event" in open(log, encoding="utf-8", errors="replace").read():
-                    break
-            except OSError:
-                pass
-            time.sleep(0.5)
-        print(name, end=": ", flush=True)
-        codes.append(subprocess.call([sys.executable, os.path.join(TOOLS, "waitgame.py"), str(pid_of(name)), "300",
-                                      "--gone"]))
-    for name in IPS:
-        try:
-            log = open(os.path.join(run_dir(name), "console_cmd.log"), encoding="utf-8", errors="replace").read()
-        except OSError:
-            log = ""
-        start_line = [l for l in log.splitlines() if l.startswith("co-op start:")]
-        print(name, start_line[-1] if start_line else "no co-op start rewrite in console_cmd.log")
-    sys.exit(max(codes))
+    # Monitor both clients before starting the round. Waiting for one to
+    # finish first can miss the entire loading interval on the other.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        waits = {}
+        for name in IPS:
+            log = Path(run_dir(name)) / "console_cmd.log"
+            offset = log.stat().st_size if log.exists() else 0
+            waits[name] = pool.submit(wait_checkpoint, name, checkpoint, offset)
+        play()
+        passed = True
+        for name, result in waits.items():
+            ok, message = result.result()
+            print(name, message, flush=True)
+            passed &= ok
+    sys.exit(0 if passed else 1)
 
 
 def main():
     args = sys.argv[1:]
+    if "--help" in args or "-h" in args:
+        print(__doc__)
+        return
     if args[0] == "stop":
         stop()
         return
@@ -242,4 +247,5 @@ def main():
                              args[2:]))
 
 
-main()
+if __name__ == "__main__":
+    main()

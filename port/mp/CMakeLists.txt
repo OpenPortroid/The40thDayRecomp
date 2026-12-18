@@ -1,6 +1,20 @@
 # Versus is a second guest image inside the campaign executable. Both images
 # use many of the same PowerPC addresses, including their save/restore thunks.
-include(generated/rexglue.cmake)
+if(AO40_RELEASE_TAG)
+    # Use the campaign's SDK settings and the prepared, stack-patched MP
+    # sources. Regenerating rexglue.cmake must not enable release codegen.
+    set(GENERATED_SOURCES "")
+    include(generated/default/sources.cmake)
+    if(NOT GENERATED_SOURCES)
+        message(FATAL_ERROR "Prepare the Versus sources before building release ${AO40_RELEASE_TAG}")
+    endif()
+    set(REXGLUE_ENTRYPOINT_GENERATED_SOURCES ${GENERATED_SOURCES})
+    set(REXGLUE_ENTRYPOINT_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated/default")
+    set_source_files_properties(${GENERATED_SOURCES} PROPERTIES COMPILE_OPTIONS "${REXGLUE_RECOMP_OPTIONS}")
+    add_custom_target(ao40mp_codegen)
+else()
+    include(generated/rexglue.cmake)
+endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(mp_symbols "${CMAKE_CURRENT_BINARY_DIR}/mp_symbols.h")
 add_custom_command(OUTPUT "${mp_symbols}"

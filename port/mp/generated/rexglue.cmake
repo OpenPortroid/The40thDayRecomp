@@ -114,24 +114,17 @@ endmacro()
 # codegen, including one a project assembles itself rather than taking the
 # library rexglue_setup_target() builds. The stamp comes first: the DEPFILE
 # names it.
-if(AO40_RELEASE_TAG)
-    if(NOT REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
-        message(FATAL_ERROR "Prepare the Versus sources before building release ${AO40_RELEASE_TAG}")
-    endif()
-    add_custom_target(ao40mp_codegen)
-else()
-    add_custom_command(
-        OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp"
-               ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES}
-        COMMAND $<TARGET_FILE:rex::rexglue> codegen ${CMAKE_CURRENT_SOURCE_DIR}/ao40mp_manifest.toml
-        DEPFILE "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.d"
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-        COMMENT "Generating recompiled code for ao40mp"
-        VERBATIM
-    )
-    add_custom_target(ao40mp_codegen
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp")
-endif()
+add_custom_command(
+    OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp"
+           ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES}
+    COMMAND $<TARGET_FILE:rex::rexglue> codegen ${CMAKE_CURRENT_SOURCE_DIR}/ao40mp_manifest.toml
+    DEPFILE "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.d"
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    COMMENT "Generating recompiled code for ao40mp"
+    VERBATIM
+)
+add_custom_target(ao40mp_codegen
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp")
 
 # Include DLL module shared library targets if codegen has generated them
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/dll_targets.cmake")
