@@ -72,6 +72,7 @@ set(AO40RECOMP_SOURCES
     src/aspect_ratio.cpp
     src/midasm_hooks.cpp
     src/limiter_wait.cpp
+    src/package_lzx.cpp
     src/frame_time.cpp
     src/decouple.cpp
     src/shadow_skip.cpp

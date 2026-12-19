@@ -1060,6 +1060,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     // returns false (the list must not be executed).
     bool CloseList();
     void WaitConversions();
+    bool ConversionsPending();
 
     bool InitResolvePipelines();
     void StartPostPasses();
@@ -3478,6 +3479,10 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         return;
       }
       bool ended = !g.occlusion_ended.empty();
+      // Recheck at the next eight draws instead of blocking the command
+      // thread on an optional submit during a burst of texture uploads.
+      if (!ended && g.frame_uploads >= 32 && g.draws_since_submit < 512 && ConversionsPending())
+        return;
       if (ended || g.fence->GetCompletedValue() >= g.fence_value)
       {
         SubmitOpenList();
@@ -4938,6 +4943,35 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       return XXH3_64bits(&k, sizeof(k));
     }
 
+    // Empty allocations only. The normal upload/resolve path still supplies
+    // all content, views and barriers on first use.
+    struct LoadingResource
+    {
+      D3D12_RESOURCE_DESC desc;
+      ComPtr<ID3D12Resource> resource;
+    };
+    std::vector<LoadingResource> loading_resources;
+
+    ComPtr<ID3D12Resource> TakeLoadingResource(const D3D12_RESOURCE_DESC &desc)
+    {
+      if (desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.DepthOrArraySize != 1)
+        return {};
+      for (auto &entry : loading_resources)
+      {
+        const auto &d = entry.desc;
+        if (d.Width == desc.Width && d.Height == desc.Height && d.MipLevels == desc.MipLevels &&
+            d.Format == desc.Format && d.Flags == desc.Flags)
+        {
+          auto result = std::move(entry.resource);
+          if (&entry != &loading_resources.back())
+            entry = std::move(loading_resources.back());
+          loading_resources.pop_back();
+          return result;
+        }
+      }
+      return {};
+    }
+
     bool CreateTextureResource(CachedTexture &t)
     {
       const GuestTextureDesc &d = t.desc;
@@ -4961,7 +4995,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       HRESULT hr = S_OK;
       if (REXCVAR_GET(ao2_native_gpu_placed_textures))
       {
-        t.resource = CreatePlacedTexture(rd, t.state);
+        t.resource = TakeLoadingResource(rd);
+        if (!t.resource)
+          t.resource = CreatePlacedTexture(rd, t.state);
       }
       if (!t.resource)
       {
@@ -5071,6 +5107,12 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       ++g_convert.busy;
       g_convert.queue.push_back(std::move(job));
       g_convert.work.notify_one();
+    }
+
+    bool ConversionsPending()
+    {
+      std::lock_guard lock(g_convert.mutex);
+      return g_convert.busy != 0;
     }
 
     // Before the GPU may read the upload memory: every queued conversion done.
@@ -9954,7 +9996,8 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         D3D12_HEAP_PROPERTIES hp = {D3D12_HEAP_TYPE_DEFAULT};
         tex->state = D3D12_RESOURCE_STATE_COPY_DEST;
         ++g.resources_created;
-        if (FAILED(g.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, tex->state, nullptr,
+        tex->resource = TakeLoadingResource(td);
+        if (!tex->resource && FAILED(g.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, tex->state, nullptr,
                                                      IID_PPV_ARGS(&tex->resource))))
         {
           NativeLog("resolve destination creation failed (%ux%u fmt %u)\n", w, h, unsigned(rf.resource));
@@ -10518,11 +10561,13 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     }
   } // namespace
 
-  static std::atomic<bool> campaign_travel{false};
+  enum class CampaignLoad { None, Standard, LargeShadows };
+  static std::atomic<CampaignLoad> campaign_travel{CampaignLoad::None};
 
-  void RendererPrepareCampaignTargets()
+  void RendererPrepareCampaignTargets(bool largeShadowMaps)
   {
-    campaign_travel.store(true, std::memory_order_relaxed);
+    campaign_travel.store(largeShadowMaps ? CampaignLoad::LargeShadows : CampaignLoad::Standard,
+                          std::memory_order_relaxed);
   }
 
   // Common resolve and EDRAM transfer variants observed on campaign
@@ -10587,11 +10632,94 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
                            : (debug ? PostPass::kApplyDebug : PostPass::kApply), DXGI_FORMAT_R16G16B16A16_FLOAT);
   }
 
+  // Allocate at most one resource per movie frame. Resolve destinations
+  // are reused across maps. Streaming BC1 textures are mostly map-specific.
+  static void PrepareLoadingResource(bool reset, bool large_shadows)
+  {
+    struct Layout { uint32_t width, height; DXGI_FORMAT format; uint32_t count; };
+    static constexpr Layout layouts[] = {
+        {1280, 720, DXGI_FORMAT_R16G16B16A16_FLOAT, 1},
+        {1280, 720, DXGI_FORMAT_R32_FLOAT, 1},
+        {1280, 720, DXGI_FORMAT_R8G8B8A8_TYPELESS, 1},
+        {864, 864, DXGI_FORMAT_R32_FLOAT, 1},
+        {640, 360, DXGI_FORMAT_R8G8B8A8_TYPELESS, 2},
+        {640, 360, DXGI_FORMAT_R16G16B16A16_FLOAT, 1},
+        {640, 360, DXGI_FORMAT_R16_TYPELESS, 1},
+        {3200, 800, DXGI_FORMAT_R32_FLOAT, 1},
+        {512, 512, DXGI_FORMAT_BC1_UNORM, 32},
+        {256, 256, DXGI_FORMAT_BC1_UNORM, 24},
+        {128, 128, DXGI_FORMAT_BC1_UNORM, 24},
+        {64, 64, DXGI_FORMAT_BC1_UNORM, 24},
+        {256, 512, DXGI_FORMAT_BC1_UNORM, 16},
+        {1024, 1024, DXGI_FORMAT_BC1_UNORM, 12}};
+    static size_t index = std::size(layouts);
+    static uint32_t copies = 0;
+    static bool first = true, shadows = false, started = false;
+    if (reset || g.draws > 250)
+    {
+      for (auto &entry : loading_resources)
+        DeferRelease(std::move(entry.resource));
+      loading_resources.clear();
+      if (reset)
+      {
+        index = first ? 0 : 8;
+        first = false;
+        started = false;
+        copies = 0;
+        shadows = large_shadows;
+      }
+      else if (started)
+        index = std::size(layouts);
+      return;
+    }
+    if (g.target_prewarm_limit4 < 9 || g.scale4 > g.target_prewarm_limit4)
+      return;
+    if (index == 8 && !shadows)
+      ++index;
+    if (index >= std::size(layouts))
+      return;
+    started = true;
+    const auto &layout = layouts[index];
+    if (++copies == layout.count)
+    {
+      ++index;
+      copies = 0;
+    }
+    bool placed = layout.format == DXGI_FORMAT_BC1_UNORM;
+    D3D12_RESOURCE_DESC d = {};
+    d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    d.Width = placed ? layout.width : ScaleSize(layout.width, g.scale4);
+    d.Height = placed ? layout.height : ScaleSize(layout.height, g.scale4);
+    d.DepthOrArraySize = 1;
+    d.MipLevels = placed ? uint16_t(std::bit_width(std::max(layout.width, layout.height))) : 1;
+    d.SampleDesc.Count = 1;
+    d.Format = layout.format;
+    ComPtr<ID3D12Resource> resource;
+    if (placed)
+    {
+      if (REXCVAR_GET(ao2_native_gpu_placed_textures))
+        resource = CreatePlacedTexture(d, D3D12_RESOURCE_STATE_COPY_DEST);
+    }
+    else
+    {
+      d.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+      D3D12_HEAP_PROPERTIES hp = {D3D12_HEAP_TYPE_DEFAULT};
+      g.device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST,
+                                        nullptr, IID_PPV_ARGS(&resource));
+    }
+    if (resource)
+      loading_resources.push_back({d, std::move(resource)});
+  }
+
   static void PrepareCampaignTarget()
   {
     static uint64_t previous_load = 0;
-    if (campaign_travel.load(std::memory_order_relaxed) && campaign_travel.exchange(false))
+    static int shadow_targets = 0;
+    if (campaign_travel.load(std::memory_order_relaxed) != CampaignLoad::None)
     {
+      auto load = campaign_travel.exchange(CampaignLoad::None, std::memory_order_relaxed);
+      shadow_targets = load == CampaignLoad::LargeShadows ? 2 : 0;
+      PrepareLoadingResource(true, shadow_targets != 0);
       // The texture key includes the guest address. Streaming a new map
       // rarely replaces the previous entry even if its memory was reused.
       // Keep everything used since the previous travel (including shared
@@ -10627,6 +10755,17 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     static size_t next = 0;
     if (!previous_load || !REXCVAR_GET(ao2_native_gpu_prewarm_targets))
       return;
+    PrepareLoadingResource(false, false);
+    // Travel can be announced while the previous scene is still drawing.
+    if (g.draws > 250)
+      return;
+    if (shadow_targets && g.scale4 <= g.target_prewarm_limit4)
+    {
+      bool msaa = --shadow_targets == 0;
+      GetRenderTarget(0, 0, true, msaa ? 560 : 1120,
+                      msaa ? xenos::MsaaSamples::k4X : xenos::MsaaSamples::k1X);
+      return;
+    }
     if (next == std::size(layouts))
     {
       if (g.draws <= 250 && !PrepareCampaignCopies())

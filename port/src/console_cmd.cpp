@@ -80,7 +80,7 @@ namespace
   constexpr uint32_t kTravelEvent = 0x824A79E0;      // (object, const FString *url)
   constexpr uint32_t kConsoleCommandSlot = 304;      // PlayerController vtable
   constexpr uint32_t kTitleScreenShown = 0x824D5BF0; // (): AO3Screens.F00_TitleScreen is among the shown screens
-  constexpr auto kMenuSettle = std::chrono::seconds(2);
+  constexpr auto kMenuSettle = std::chrono::milliseconds(2000);
   constexpr auto kLoadLimit = std::chrono::minutes(3);
   constexpr auto kBackStep = std::chrono::milliseconds(1200); // between the B presses
   constexpr auto kBackLimit = std::chrono::seconds(10);       // cancel if the menu is still open
@@ -352,8 +352,12 @@ namespace
     // through the gap between the title, brightness and main movies.
     // F06 is visible before it accepts Confirm. Keep the normal delay
     // there and on the title. Once confirmed, F01 itself gates travel.
-    const auto settle = initial_brightness_confirmed && state == kMenu && !title
-                            ? std::chrono::milliseconds(200) : kMenuSettle;
+    auto settle = kMenuSettle;
+    if (state == kMenu && !title &&
+        (initial_brightness_confirmed || ao2::menumouse::TopScreen() == kMainMenu))
+      settle = std::chrono::milliseconds(200);
+    if (title && state == kMenu)
+      settle = std::chrono::milliseconds(500);
     if (now - since <= settle)
     {
       return;
@@ -541,7 +545,11 @@ extern "C" REX_FUNC(sub_824A79E0)
   uint32_t players = ao2::coop::SessionPlayers(base);
   Logf("travel event (frame %u, %u player(s) in session): %s\n", ao2::coop::SyncFrame(base), players, url.c_str());
   if (url.starts_with("Checkpoint?"))
-    ao2::gpu::RendererPrepareCampaignTargets();
+  {
+    const auto target = ao2::checkpoints::FindOption(url);
+    ao2::gpu::RendererPrepareCampaignTargets(!target.duplicate && target.value != std::string::npos &&
+                                            url.compare(target.value, target.length, "02_051") == 0);
+  }
   {
     std::lock_guard lock(g_queue_mutex);
     g_travels.push_back(url);

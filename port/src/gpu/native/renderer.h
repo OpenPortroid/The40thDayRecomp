@@ -16,7 +16,7 @@ namespace ao2::gpu
   uint32_t RendererPendingPipelines(bool advance);
 
   // Game thread: the next campaign load can use spare loading frames.
-  void RendererPrepareCampaignTargets();
+  void RendererPrepareCampaignTargets(bool largeShadowMaps);
 
   // All functions are called on the guest thread that kicks the ring, with the
   // ring mutex held. Initialization is lazy; on failure the renderer stays disabled.
