@@ -587,6 +587,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       bool storage_loaded = false;
       std::unordered_set<uint64_t> stored_shaders, stored_pipelines;
       std::vector<StoredPipeline> prewarm_pipelines;
+      std::vector<uint32_t> waiting_pipelines;
       std::unordered_map<uint64_t, const CompiledShader *> prewarm_compiled;
       uint64_t prewarm_frame = ~0ull;
       uint32_t prewarm_created = 0;
@@ -625,6 +626,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       // much larger, guest-space rectangles are scaled when recorded. Small
       // render targets (at most `small_width` guest pixels wide, see
       // SmallTarget) use `small_scale4`, the next whole scale.
+      uint32_t target_prewarm_limit4 = 8;
       uint32_t scale4 = 4, small_scale4 = 4, small_width = 0;
       // Command list state set by the last draw: redundant calls are skipped.
       // `valid` is cleared by anything else that sets state on the list.
@@ -739,6 +741,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       uint64_t frame_fence_ns = 0, frame_rt_ns = 0, frame_internal_pso_ns = 0;
       double frame_gpu_max_ms = 0;
       std::chrono::steady_clock::time_point last_present;
+      uint64_t frame_phase_tsc[10] = {};
       uint64_t phase_tsc[10] = {}; // TSC ticks (NsPerTsc)
       uint64_t time_fence_ns = 0;
       std::atomic<uint64_t> time_present_ns = 0;
@@ -1123,7 +1126,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
 
     struct PhaseTimer
     {
-      bool on = ++g_phase_timers % kPhaseSampling == 0;
+      bool sampled = ++g_phase_timers % kPhaseSampling == 0;
+      bool on = sampled || g.measure_commands;
       uint64_t t = on ? __rdtsc() : 0;
       void Mark(uint32_t phase)
       {
@@ -1132,7 +1136,10 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           return;
         }
         uint64_t now = __rdtsc();
-        g.phase_tsc[phase] += now - t;
+        if (sampled)
+          g.phase_tsc[phase] += now - t;
+        if (g.measure_commands)
+          g.frame_phase_tsc[phase] += now - t;
         t = now;
       }
     };
@@ -2629,6 +2636,10 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       adapter->GetDesc1(&ad);
       char name[128] = {};
       WideCharToMultiByte(CP_UTF8, 0, ad.Description, -1, name, sizeof(name) - 1, nullptr, nullptr);
+      // At 2.25x small targets already round up to 3x. Allow the
+      // additional loading-time allocations only on larger adapters.
+      if (ad.DedicatedVideoMemory >= (7ull << 30))
+        g.target_prewarm_limit4 = 9;
       NativeLog("native renderer adapter: %s\n", name);
       LUID luid = g.device->GetAdapterLuid();
       ao2::perf::SetAdapter(luid.LowPart, luid.HighPart);
@@ -3457,6 +3468,11 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     void MaybeSubmitEarly()
     {
       uint32_t every = uint32_t(std::max(REXCVAR_GET(ao2_native_gpu_submit_draws), 0));
+      // A fresh scene may upload hundreds of textures. Each speculative
+      // close waits for all conversion jobs. Batch those draws more widely
+      // while preserving explicit flushes and the idle query drain.
+      if (every == 48 && g.frame_uploads >= 32)
+        every = 192;
       if (!every || ++g.draws_since_submit < every || (g.draws_since_submit & 7))
       {
         return;
@@ -4396,7 +4412,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       }
       g.prewarm_frame = g.frame_number;
       CollectPipelines();
-      if (g.prewarm_pipelines.empty())
+      if (g.waiting_pipelines.empty())
       {
         if (!g.prewarm_logged && g.pso_queued.empty() && !g.prewarm_compiled.empty() &&
             std::none_of(g.prewarm_compiled.begin(), g.prewarm_compiled.end(),
@@ -4419,41 +4435,25 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           return;
         g.prewarm_scanned_jobs = finished;
       }
-      // Pipelines whose shaders are translated and compiled.
+      // Compact only indices. Keep the resolved keys stable, even while
+      // most shaders are still compiling on a cold cache.
       size_t kept = 0;
-      for (size_t i = 0; i < g.prewarm_pipelines.size(); ++i)
+      for (uint32_t index : g.waiting_pipelines)
       {
-        const auto &sp = g.prewarm_pipelines[i];
-        auto vs_it = g.prewarm_compiled.find(StoredShaderId(uint8_t(xenos::ShaderType::kVertex), sp.vs_hash,
-                                                            sp.vs_modification));
-        auto ps_it = sp.ps_hash ? g.prewarm_compiled.find(StoredShaderId(uint8_t(xenos::ShaderType::kPixel),
-                                                                         sp.ps_hash, sp.ps_modification))
-                                : g.prewarm_compiled.end();
-        bool shaders_known = vs_it != g.prewarm_compiled.end() && (!sp.ps_hash || ps_it != g.prewarm_compiled.end());
-        if (!shaders_known)
-        {
-          continue;
-        }
-        const CompiledShader *vs = vs_it->second;
-        const CompiledShader *ps = sp.ps_hash ? ps_it->second : nullptr;
+        const PipelineKey &key = g.prewarm_pipelines[index].key;
+        auto *vs = static_cast<const CompiledShader *>(key.vs);
+        auto *ps = static_cast<const CompiledShader *>(key.ps);
         if (vs->pending() || (ps && ps->pending()))
         {
-          g.prewarm_pipelines[kept++] = sp;
+          g.waiting_pipelines[kept++] = index;
           continue;
         }
-        if (!vs->ok() || (ps && !ps->ok()))
-        {
-          continue;
-        }
-        PipelineKey key = sp.key;
-        key.vs = vs;
-        key.ps = ps;
-        if (g.pipelines.find(key) == g.pipelines.end())
-        {
+        if (vs->ok() && (!ps || ps->ok()) && !g.pipelines.contains(key))
           QueuePipeline(key, vs, ps, false);
-        }
       }
-      g.prewarm_pipelines.resize(kept);
+      g.waiting_pipelines.resize(kept);
+      if (!kept)
+        g.prewarm_pipelines.clear();
     }
 
     // Hands a pipeline to the background thread (once).
@@ -4481,6 +4481,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       {
         g.pso_thread_started = true;
         std::thread(PsoThreadMain).detach();
+        if (std::thread::hardware_concurrency() >= 8)
+          std::thread(PsoThreadMain).detach();
       }
       State::PsoJob job;
       job.key = key;
@@ -5164,6 +5166,33 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       t.host = &GetHostTextureFormat(xenos::TextureFormat::k_8_8_8_8);
       const auto &levels = picture.levels;
       const auto width = picture.width, height = picture.height;
+      // The title, menu and HUD use the same immutable key sheets at
+      // different guest addresses. Keep just two large variants (menu and
+      // gameplay). Original guest textures are never written into these.
+      struct Sheet
+      {
+        std::weak_ptr<const ao2::prompts::Picture> picture;
+        ComPtr<ID3D12Resource> resource;
+      };
+      static Sheet sheets[2];
+      const bool large = width == 4096 && height == 2048;
+      if (large)
+      {
+        for (auto &sheet : sheets)
+        {
+          if (sheet.picture.lock() != source)
+            continue;
+          t.resource = sheet.resource;
+          t.state = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+          t.mip_levels = uint32_t(levels.size());
+          t.array_size = t.depth = 1;
+          t.replaced = t.loaded = true;
+          t.uploaded_prompt = source;
+          if (&sheet != &sheets[0])
+            std::swap(sheets[0], sheets[1]);
+          return true;
+        }
+      }
       D3D12_RESOURCE_DESC rd = {};
       rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
       rd.Width = width;
@@ -5225,6 +5254,12 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         g.list->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
       }
       Transition(t.resource.Get(), t.state, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);
+      if (large)
+      {
+        DeferRelease(std::move(sheets[1].resource));
+        sheets[1] = std::move(sheets[0]);
+        sheets[0] = {source, t.resource};
+      }
       t.replaced = true;
       t.uploaded_prompt = source;
       t.loaded = true;
@@ -8854,6 +8889,22 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     {
       LoadStorage(shaders, catalog, false);
     }
+    // Resolve only after both files are loaded. Never trust pointer
+    // fields from disk, including those from truncated learned caches.
+    g.waiting_pipelines.reserve(g.prewarm_pipelines.size());
+    for (uint32_t i = 0; i < g.prewarm_pipelines.size(); ++i)
+    {
+      auto &sp = g.prewarm_pipelines[i];
+      auto vs = g.prewarm_compiled.find(StoredShaderId(uint8_t(xenos::ShaderType::kVertex), sp.vs_hash,
+                                                      sp.vs_modification));
+      auto ps = g.prewarm_compiled.find(StoredShaderId(uint8_t(xenos::ShaderType::kPixel), sp.ps_hash,
+                                                      sp.ps_modification));
+      if (vs == g.prewarm_compiled.end() || (sp.ps_hash && ps == g.prewarm_compiled.end()))
+        continue;
+      sp.key.vs = vs->second;
+      sp.key.ps = sp.ps_hash ? ps->second : nullptr;
+      g.waiting_pipelines.push_back(i);
+    }
     g.storage_loaded = true;
     NativeLog("pipeline storage: %zu shaders, %zu pipelines to prepare\n", g.prewarm_compiled.size(),
               g.prewarm_pipelines.size());
@@ -8864,13 +8915,13 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
   // completion queue as RendererDraw, without advancing the frame counter.
   uint32_t RendererPendingPipelines(bool advance)
   {
-    if (advance && (!g.prewarm_pipelines.empty() || !g.pso_queued.empty()))
+    if (advance && (!g.waiting_pipelines.empty() || !g.pso_queued.empty()))
     {
       if (!Ready())
         return 0;
       PrewarmStep(nullptr);
     }
-    return uint32_t(g.prewarm_pipelines.size() + g.pso_queued.size());
+    return uint32_t(g.waiting_pipelines.size() + g.pso_queued.size());
   }
 
   static FILE *PendingDrawLog()
@@ -10474,6 +10525,68 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     campaign_travel.store(true, std::memory_order_relaxed);
   }
 
+  // Common resolve and EDRAM transfer variants observed on campaign
+  // loads. These use the renderer's own shaders, outside pipeline storage.
+  // Preparing a PSO here never binds a target or writes guest memory.
+  static bool PrepareCampaignCopies()
+  {
+    struct CopyPass { unsigned variant; DXGI_FORMAT format; unsigned samples; };
+    // Zero samples selects the single-sample resolve destination.
+    static constexpr CopyPass passes[] = {
+        {0, DXGI_FORMAT_R16G16B16A16_FLOAT, 0}, {2, DXGI_FORMAT_R32_FLOAT, 0},
+        {6, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, 4}, {6, DXGI_FORMAT_D24_UNORM_S8_UINT, 4},
+        {7, DXGI_FORMAT_D24_UNORM_S8_UINT, 1}, {0, DXGI_FORMAT_R16G16B16A16_FLOAT, 1},
+        {6, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, 1}, {3, DXGI_FORMAT_R16G16_SNORM, 1},
+        {0, DXGI_FORMAT_R16_UNORM, 0}, {4, DXGI_FORMAT_R16G16B16A16_FLOAT, 0},
+        {1, DXGI_FORMAT_R16G16B16A16_SNORM, 1}, {0, DXGI_FORMAT_R16G16B16A16_UNORM, 0},
+        {4, DXGI_FORMAT_R16G16B16A16_UNORM, 0}, {0, DXGI_FORMAT_R16G16B16A16_SNORM, 1},
+        {0, DXGI_FORMAT_R8G8B8A8_UNORM, 1}, {6, DXGI_FORMAT_D24_UNORM_S8_UINT, 1}};
+    static size_t next = 0;
+    if (next == std::size(passes))
+      return false;
+    const auto &pass = passes[next++];
+    if (pass.samples)
+      GetTransferPipeline(pass.variant, pass.format, pass.samples, 0);
+    else
+      GetResolvePipeline(pass.variant, pass.format);
+    return true;
+  }
+
+  // Create at most one post-processing pipeline per loading frame. Only
+  // consume the compiler future when ready, even in synchronous draw mode.
+  static void PrepareCampaignPostPass()
+  {
+    static unsigned step = 0;
+    if (step >= 4 || !g_post.tried ||
+        (g_post.preparation.valid() &&
+         g_post.preparation.wait_for(std::chrono::seconds(0)) != std::future_status::ready))
+      return;
+    if (!InitPostPasses())
+    {
+      step = 4;
+      return;
+    }
+    const auto pass = step++;
+    if (pass == 0)
+    {
+      if (REXCVAR_GET(ao2_antialiasing) == 2)
+        GetPostPipeline(PostPass::kFxaa, DXGI_FORMAT_R8G8B8A8_UNORM);
+      return;
+    }
+    if (REXCVAR_GET(ao2_ambient_occlusion) <= 0)
+      return;
+    const bool half = REXCVAR_GET(ao2_ambient_occlusion_half);
+    const bool debug = REXCVAR_GET(ao2_ambient_occlusion_debug);
+    if (pass == 1)
+      GetPostPipeline(half ? PostPass::kOcclusionHalf : PostPass::kOcclusion,
+                      half ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8_UNORM);
+    else if (pass == 2 && half)
+      GetPostPipeline(PostPass::kBlurHalf, DXGI_FORMAT_R16G16_FLOAT);
+    else if (pass == 3)
+      GetPostPipeline(half ? (debug ? PostPass::kUpsampleDebug : PostPass::kUpsample)
+                           : (debug ? PostPass::kApplyDebug : PostPass::kApply), DXGI_FORMAT_R16G16B16A16_FLOAT);
+  }
+
   static void PrepareCampaignTarget()
   {
     static uint64_t previous_load = 0;
@@ -10498,6 +10611,8 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         NativeLog("campaign travel: retired %zu textures, retained %zu\n", count, g.textures.size());
       }
       previous_load = g.frame_number;
+      if (g.measure_commands)
+        NativeLog("campaign load begins at frame %llu\n", (unsigned long long)previous_load);
     }
     // Guest EDRAM layouts shared by the first gameplay frames of 01_03
     // and 02_051. Use the normal cache, format mapping and resolution scale.
@@ -10510,12 +10625,17 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         {1624, 5, 400, false, false}, {1624, 5, 200, false, true}, {1624, 5, 240, false, false},
         {1624, 5, 120, false, true}, {1624, 5, 80, false, false}, {1624, 5, 40, false, true}};
     static size_t next = 0;
-    if (next == std::size(layouts) || !previous_load ||
-        !REXCVAR_GET(ao2_native_gpu_prewarm_targets))
+    if (!previous_load || !REXCVAR_GET(ao2_native_gpu_prewarm_targets))
       return;
+    if (next == std::size(layouts))
+    {
+      if (g.draws <= 250 && !PrepareCampaignCopies())
+        PrepareCampaignPostPass();
+      return;
+    }
     // Limit speculative memory use on high resolution settings and stop
     // when the game has already started drawing the level.
-    if (g.scale4 > 8 || g.draws > 250)
+    if (g.scale4 > g.target_prewarm_limit4 || g.draws > 250)
     {
       next = std::size(layouts);
       return;
@@ -10702,6 +10822,16 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       // Draw/resolve times include nested uploads, waits and PSO work.
       if (g.measure_commands)
       {
+        if (g.frame_draw_ticks * NsPerTsc() > 30000000)
+        {
+          char phases[384] = {};
+          size_t n = 0;
+          for (int i = 0; i < 10; ++i)
+            n += std::snprintf(phases + n, sizeof(phases) - n, " %s %.2f", kPhaseNames[i],
+                               g.frame_phase_tsc[i] * NsPerTsc() / 1e6);
+          NativeLog("long draw frame %llu ms:%s\n", (unsigned long long)g.frame_number, phases);
+        }
+        std::fill_n(g.frame_phase_tsc, 10, 0);
         static FILE *commands = ao2::OpenLogFile("native_commands.csv");
         if (commands)
         {

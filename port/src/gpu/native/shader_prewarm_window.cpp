@@ -160,13 +160,14 @@ namespace ao2::gpu
       return;
 
     const auto start = std::chrono::steady_clock::now();
+    shaders.UseAllWorkersForStartup(true);
     Progress progress{0, total + RendererPendingPipelines(false), GetProgressText(lang::Code())};
     HWND panel = nullptr;
     bool tried_panel = false;
     for (;;)
     {
       const uint32_t compiling = shaders.pending_count();
-      const uint32_t pending = compiling + RendererPendingPipelines(!compiling);
+      const uint32_t pending = compiling + RendererPendingPipelines(true);
       if (!pending)
         break;
       if (progress.done != progress.total - pending)
@@ -200,6 +201,7 @@ namespace ao2::gpu
       else
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
+    shaders.UseAllWorkersForStartup(false);
     if (panel)
       DestroyWindow(panel);
     if (shaders.persisted_count() == total)

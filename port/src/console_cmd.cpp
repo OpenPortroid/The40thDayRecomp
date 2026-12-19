@@ -348,7 +348,13 @@ namespace
       since = now;
       return;
     }
-    if (now - since <= kMenuSettle)
+    // Only the direct-start path drives the front end. Never travel
+    // through the gap between the title, brightness and main movies.
+    // F06 is visible before it accepts Confirm. Keep the normal delay
+    // there and on the title. Once confirmed, F01 itself gates travel.
+    const auto settle = initial_brightness_confirmed && state == kMenu && !title
+                            ? std::chrono::milliseconds(200) : kMenuSettle;
+    if (now - since <= settle)
     {
       return;
     }
@@ -358,6 +364,8 @@ namespace
       // Pressed again if the title screen stays (kMenu).
       Logf("start checkpoint: START on the title screen%s\n", state == kLoading ? " over the level" : "");
       ao2::input::Run("start");
+      if (state == kTitle)
+        deadline = now + kLoadLimit;
       state = state == kLoading ? kDone : kMenu;
     }
     else if (state == kMenu)
@@ -366,11 +374,11 @@ namespace
       // Back cannot dismiss it, so travel would leave it over the level.
       // Only direct checkpoint startup accepts the initial value.
       const auto top = ao2::menumouse::TopScreen();
-      if (initial_brightness_confirmed && top != kMainMenu)
+      if (top != kMainMenu && (initial_brightness_confirmed || top != "AO3Screens.F06_VideoSettings"))
       {
         if (now >= deadline)
         {
-          Logf("start checkpoint: main menu did not open after brightness confirmation\n");
+          Logf("start checkpoint: main menu did not open before travel\n");
           state = kDone;
         }
         return;

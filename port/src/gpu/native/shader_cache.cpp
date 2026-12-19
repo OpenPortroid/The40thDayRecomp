@@ -336,7 +336,7 @@ namespace ao2::gpu
         std::unique_lock lock(jobs_mutex_);
         auto &cv = draws_only ? draw_cv_ : jobs_cv_;
         cv.wait(lock, [this, draws_only] {
-          return stop_ || !draw_jobs_.empty() || (!draws_only && !jobs_.empty());
+          return stop_ || !draw_jobs_.empty() || ((!draws_only || startup_) && !jobs_.empty());
         });
         if (stop_)
         {
@@ -381,6 +381,17 @@ namespace ao2::gpu
       }
       idle_cv_.notify_all();
     }
+  }
+
+  void ShaderCache::UseAllWorkersForStartup(bool enabled)
+  {
+    // No guest draws can arrive during blocking precompilation.
+    {
+      std::lock_guard lock(jobs_mutex_);
+      startup_ = enabled;
+    }
+    if (enabled)
+      draw_cv_.notify_all();
   }
 
   void ShaderCache::WaitIdle()

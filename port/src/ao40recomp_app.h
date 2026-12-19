@@ -60,6 +60,10 @@ public:
 
   void OnPreSetup(rex::RuntimeConfig &config) override
   {
+    // The SDK reloaded hardware.toml after OnConfigurePaths. Restore the
+    // graphics overrides before blocking precompile initializes D3D12.
+    // The SDK keeps explicit command-line values above config files.
+    rex::cvar::LoadConfig(utils::SettingsDir() / "graphics.toml");
     REXLOG_INFO("Army of Two: The 40th Day port {}", AO40_VERSION);
     if (REXCVAR_GET(ao2_native_gpu) == "on")
     {

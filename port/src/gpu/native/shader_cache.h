@@ -55,6 +55,7 @@ namespace ao2::gpu
     const CompiledShader *Get(rex::graphics::xenos::ShaderType type, const uint32_t *dwords,
                               uint32_t dword_count, uint64_t hash, uint64_t modification);
 
+    void UseAllWorkersForStartup(bool enabled);
     // Blocks until all queued compilations are done.
     void WaitIdle();
     void WaitIdleFor(std::chrono::milliseconds timeout);
@@ -113,6 +114,7 @@ namespace ao2::gpu
     std::condition_variable jobs_cv_, draw_cv_, idle_cv_;
     std::deque<Job> jobs_, draw_jobs_;
     std::vector<std::thread> workers_;
+    bool startup_ = false;
     bool stop_ = false;
   };
 } // namespace ao2::gpu
