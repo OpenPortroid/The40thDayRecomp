@@ -25,6 +25,7 @@
 
 #include <rex/cvar.h>
 #include <rex/thread.h>
+#include <rex/system/xenumerator.h>
 
 #include "../xlive_net.h"
 
@@ -64,6 +65,14 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
     live::NetLog("XLiveBaseApp message {:08X} (buf={:08X} len={}, calls={})", message,
                  buffer_ptr, buffer_length, count);
   }
+  auto accessible = [&](uint32_t addr, uint32_t size, bool write) {
+    if (!addr || (addr & 3) || addr > UINT32_MAX - (size - 1)) return false;
+    auto heap = memory_->LookupHeap(addr);
+    if (!heap) return false;
+    const auto access = heap->QueryRangeAccess(addr, addr + size - 1);
+    return access == memory::PageAccess::kReadWrite ||
+           (!write && access == memory::PageAccess::kReadOnly);
+  };
   switch (message) {
     case 0x00058004: {
       // Called on startup, seems to just return a bool in the buffer.
@@ -105,11 +114,11 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
       // XContentGetMarketplaceCounts: user, title, categories, result pointer.
       // No marketplace is connected. Report an empty offer list, leaving
       // installed content alone. XMsgStartIORequest completes the overlapped.
-      if (!buffer_ptr || buffer_length != 16) {
+      if (buffer_length != 16 || !accessible(buffer_ptr, 16, false)) {
         return X_E_INVALIDARG;
       }
       const auto output = memory::load_and_swap<uint32_t>(buffer + 12);
-      if (!output || output > 0xFFFFFFF8u) {
+      if (!accessible(output, 8, true)) {
         return X_E_INVALIDARG;
       }
       auto counts = memory_->TranslateVirtual<uint8_t*>(output);
@@ -118,13 +127,40 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
       return X_E_SUCCESS;
     }
     case 0x00058020: {
-      // 0x00058004 is called right before this.
-      // We should create a XamEnumerate-able empty list here, but I'm not
-      // sure of the format.
-      // buffer_length seems to be the same ptr sent to 0x00058004.
-      REXKRNL_DEBUG("CXLiveFriends::Enumerate({:08X}, {:08X}) unimplemented", buffer_ptr,
-                    buffer_length);
-      return X_E_FAIL;
+      // sub_82FCCC60 / MP sub_826E3438 append five 16-byte descriptors.
+      // arg2 is their address, not a byte count. Each contains a signed
+      // pointer in its last eight bytes. The wrapper owns and frees arg1.
+      if (!buffer_ptr || !accessible(buffer_length, 516, false)) {
+        return X_E_INVALIDARG;
+      }
+      auto args = memory_->TranslateVirtual<uint8_t*>(buffer_length);
+      auto load = [](const uint8_t* p) { return memory::load_and_swap<uint32_t>(p); };
+      if (load(args + 512) != 5) return X_E_INVALIDARG;
+      uint32_t ptr[5];
+      for (unsigned i = 0; i < 5; ++i) {
+        auto slot = args + i * 16;
+        ptr[i] = load(slot + 12);
+        if (load(slot) != 4 || !accessible(ptr[i], 4, i >= 3)) return X_E_INVALIDARG;
+      }
+      auto value = [&](unsigned i) { return load(memory_->TranslateVirtual<uint8_t*>(ptr[i])); };
+      const auto user = value(0), start = value(1), count_requested = value(2);
+      if (user >= 4 || start >= 100 || !count_requested || count_requested > 100 ||
+          ptr[3] == ptr[4]) {
+        return X_E_INVALIDARG;
+      }
+      // Both titles reserve 19600 bytes for 100 friends. With no Live
+      // roster, the first XamEnumerate completes with NO_MORE_FILES.
+      constexpr uint32_t stride = 196;
+      auto e = make_object<XStaticUntypedEnumerator>(kernel_state_, count_requested, stride);
+      auto status = e->Initialize(user, app_id(), message, 0, 0);
+      if (XFAILED(status)) {
+        e->ReleaseHandle();
+        return status;
+      }
+      memory::store_and_swap<uint32_t>(memory_->TranslateVirtual<uint8_t*>(ptr[3]),
+                                       stride * count_requested);
+      memory::store_and_swap<uint32_t>(memory_->TranslateVirtual<uint8_t*>(ptr[4]), e->handle());
+      return X_E_SUCCESS;
     }
     case 0x00058023: {
       REXKRNL_DEBUG(
@@ -145,8 +181,14 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
       return X_E_SUCCESS;
     }
     case 0x0005800E: {
-      // XUserMuteListQuery: nobody is muted (the result buffer is left as
-      // the title cleared it). Army of Two asks for its co-op partner.
+      // MP sub_826E3920 reads status at +16 and passes BOOL* as arg2.
+      if (!accessible(buffer_ptr, 20, true)) return X_E_INVALIDARG;
+      const bool valid = accessible(buffer_length, 4, true) &&
+                         memory::load_and_swap<uint32_t>(buffer) < 4;
+      memory::store_and_swap<uint32_t>(buffer + 16, valid ? 0 : X_ERROR_INVALID_PARAMETER);
+      if (!valid) return X_E_INVALIDARG;
+      // No local mute entries. Always overwrite the caller's previous result.
+      memory::store_and_swap<uint32_t>(memory_->TranslateVirtual<uint8_t*>(buffer_length), 0);
       return X_E_SUCCESS;
     }
   }

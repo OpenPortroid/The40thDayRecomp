@@ -71,6 +71,15 @@ constexpr uint32_t kWsaNotSock = 0x2736;
 constexpr uint32_t kWsaEFault = 0x271E;
 constexpr uint32_t kWsaEInval = 0x2726;
 
+// LAN sockets use real IPv4 addresses. Keep the most recent session per
+// address, separately from discovery (which also caches unregistered peers).
+struct XNetRegistrations {
+  std::map<uint64_t, XNKEY> keys;
+  std::map<uint32_t, uint64_t> sessions;
+};
+std::mutex registration_mutex;
+std::map<uint32_t, XNetRegistrations> registrations;
+
 void SetSocketError() {
   XThread::SetLastError(XSocket::LastError());
 }
@@ -226,6 +235,8 @@ u32 NetDll_XNetStartup_entry(u32 caller, ppc_ptr_t<XNetStartupParams> params) {
 
 u32 NetDll_XNetCleanup_entry(u32 caller, mapped_void params) {
   NET_TRACE();
+  std::lock_guard lock(registration_mutex);
+  registrations.erase(caller);
   return 0;
 }
 
@@ -515,7 +526,7 @@ u32 NetDll_XNetInAddrToString_entry(u32 caller, u32 in_addr, mapped_string strin
 
 // Converts an XNADDR into the IN_ADDR the title then uses with sockets. For
 // peers this is simply their real (or VPN) IPv4 address.
-u32 NetDll_XNetXnAddrToInAddr_entry(u32 caller, ppc_ptr_t<XNADDR> xn_addr, mapped_void xid,
+u32 NetDll_XNetXnAddrToInAddr_entry(u32 caller, ppc_ptr_t<XNADDR> xn_addr, ppc_ptr_t<XNKID> xid,
                                     mapped_u32 in_addr_ptr) {
   NET_TRACE();
   if (!xn_addr || !in_addr_ptr) {
@@ -530,6 +541,10 @@ u32 NetDll_XNetXnAddrToInAddr_entry(u32 caller, ppc_ptr_t<XNADDR> xn_addr, mappe
     if (!live::LookupPeer(ip, &known)) {
       live::RememberPeer(ip, *xn_addr, 0);
     }
+  }
+  if (xid) {
+    std::lock_guard lock(registration_mutex);
+    registrations[caller].sessions[ip] = live::XnkidToU64(*xid);
   }
   std::memcpy(static_cast<void*>(in_addr_ptr), &ip, 4);
   live::NetLog("XNetXnAddrToInAddr -> {}", IpString(ip));
@@ -557,7 +572,10 @@ u32 NetDll_XNetInAddrToXnAddr_entry(u32 caller, u32 in_addr, ppc_ptr_t<XNADDR> x
   }
   live::NetLog("XNetInAddrToXnAddr({})", IpString(ip));
   if (xid) {
-    std::memset(xid, 0, sizeof(XNKID));
+    std::lock_guard lock(registration_mutex);
+    const auto& sessions = registrations[caller].sessions;
+    auto it = sessions.find(ip);
+    live::U64ToXnkid(it == sessions.end() ? 0 : it->second, xid);
   }
   return 0;
 }
@@ -587,7 +605,7 @@ u32 NetDll_XNetGetConnectStatus_entry(u32 caller, u32 in_addr) {
 u32 NetDll_XNetCreateKey_entry(u32 caller, ppc_ptr_t<XNKID> xnkid, ppc_ptr_t<XNKEY> xnkey) {
   NET_TRACE();
   live::NetLog("XNetCreateKey");
-  static std::mt19937_64 rng{std::random_device{}()};
+  static thread_local std::mt19937_64 rng{std::random_device{}()};
   if (xnkid) {
     uint64_t id;
     do {
@@ -603,16 +621,32 @@ u32 NetDll_XNetCreateKey_entry(u32 caller, ppc_ptr_t<XNKID> xnkid, ppc_ptr_t<XNK
 
 u32 NetDll_XNetRegisterKey_entry(u32 caller, ppc_ptr_t<XNKID> xnkid, ppc_ptr_t<XNKEY> xnkey) {
   NET_TRACE();
+  if (!xnkid || !xnkey) return kWsaEInval;
+  std::lock_guard lock(registration_mutex);
+  auto& state = registrations[caller];
+  const auto id = live::XnkidToU64(*xnkid);
+  auto [it, inserted] = state.keys.emplace(id, *xnkey);
+  if (!inserted && std::memcmp(it->second.ab, xnkey->ab, sizeof(XNKEY))) {
+    return kWsaEInval;
+  }
   return 0;
 }
 
 u32 NetDll_XNetUnregisterKey_entry(u32 caller, ppc_ptr_t<XNKID> xnkid) {
   NET_TRACE();
+  if (!xnkid) return kWsaEInval;
+  std::lock_guard lock(registration_mutex);
+  auto& state = registrations[caller];
+  const auto id = live::XnkidToU64(*xnkid);
+  state.keys.erase(id);
+  std::erase_if(state.sessions, [id](const auto& pair) { return pair.second == id; });
   return 0;
 }
 
 u32 NetDll_XNetUnregisterInAddr_entry(u32 caller, u32 in_addr) {
   NET_TRACE();
+  std::lock_guard lock(registration_mutex);
+  registrations[caller].sessions.erase(RegisterToNetworkIp(in_addr));
   return 0;
 }
 
