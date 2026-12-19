@@ -18,6 +18,8 @@
 #include <rex/hook.h>
 #include <rex/types.h>
 #include <rex/system/kernel_state.h>
+#include <rex/system/flags.h>
+#include <cstring>
 #include <rex/system/xevent.h>
 #include <rex/system/xio.h>
 #include <rex/system/xthread.h>
@@ -51,22 +53,72 @@ struct XMSGSTARTIOREQUEST_UNKNOWNARG {
   be<uint32_t> unk_1;
 };
 
+// The title's xnfo selector exposes a packed account record. Campaign
+// 823218C4 and MP 82527040 return its address. Optional UTF-16 fields
+// (pointers at +2, +8, ... +50) are absent for a local profile.
+static X_HRESULT LocalAccountInfo(uint32_t request, uint32_t size, uint32_t overlapped) {
+  constexpr uint32_t kAccountSize = 1502;
+  auto mem = REX_KERNEL_MEMORY();
+  auto writable = [&](uint32_t addr, uint32_t bytes) {
+    if (!addr || addr > UINT32_MAX - (bytes - 1)) return false;
+    auto heap = mem->LookupHeap(addr);
+    return heap && heap->QueryRangeAccess(addr, addr + bytes - 1) == memory::PageAccess::kReadWrite;
+  };
+  if (size != 40 || !writable(request, size) ||
+      (overlapped && !writable(overlapped, sizeof(XAM_OVERLAPPED)))) {
+    return X_E_INVALIDARG;
+  }
+
+  // sub_82FCE448 / sub_826E4248 build the same XamAlloc-backed header.
+  const auto block = memory::load_and_swap<uint32_t>(mem->TranslateVirtual(request));
+  auto heap = mem->LookupHeapByType(false, 4096);
+  memory::HeapAllocationInfo info{};
+  if (!heap || !writable(block, 76) || mem->LookupHeap(block) != heap ||
+      !heap->QueryRegionInfo(block, &info) || info.allocation_base != block ||
+      info.allocation_size < 11884) {
+    return X_E_INVALIDARG;
+  }
+  auto header = mem->TranslateVirtual<uint8_t*>(block);
+  auto field = [&](unsigned offset) { return memory::load_and_swap<uint32_t>(header + offset); };
+  if (field(0) != 0x604 || field(8) != 14) return X_HRESULT_FROM_WIN32(50);
+  const auto output = field(44);
+  auto overlaps = [](uint32_t a, uint32_t n, uint32_t b, uint32_t m) {
+    return a < uint64_t(b) + m && b < uint64_t(a) + n;
+  };
+  auto aliases = [&](uint32_t addr, uint32_t bytes) {
+    return overlaps(addr, bytes, block, info.allocation_size) ||
+           overlaps(addr, bytes, request, size);
+  };
+  if (field(24) != block + 7788 || field(28) > field(32) ||
+      field(32) > info.allocation_size - 11884 || field(48) != kAccountSize ||
+      field(72) != overlapped || !writable(output, kAccountSize) || aliases(output, kAccountSize) ||
+      (overlapped && (aliases(overlapped, sizeof(XAM_OVERLAPPED)) ||
+                      overlaps(output, kAccountSize, overlapped, sizeof(XAM_OVERLAPPED))))) {
+    return X_E_INVALIDARG;
+  }
+
+  auto account = mem->TranslateVirtual<uint8_t*>(output);
+  std::memset(account, 0, kAccountSize);
+  const uint32_t country = REXCVAR_GET(user_country);
+  account[56] = country < 111 ? static_cast<uint8_t>(country) : 0;
+  // A negative submission leaves ownership with the guest. On success
+  // release before signalling, since the callback may re-enter XAM.
+  mem->SystemHeapFree(block);
+  REXKRNL_DEBUG("XLIVEBASE xnfo: local account returned, country={}", account[56]);
+  return X_E_SUCCESS;
+}
+
 X_HRESULT xeXMsgStartIORequestEx(uint32_t app, uint32_t message, uint32_t overlapped_ptr,
                                  uint32_t buffer_ptr, uint32_t buffer_length,
                                  XMSGSTARTIOREQUEST_UNKNOWNARG* unknown) {
-  // XLIVEBASE operation 0x604 has no local provider. Reject submission before
-  // taking ownership of the nested XamAlloc block. Both title wrappers
-  // (82FCCF20 and 826E36F8) free it only on a negative submission result.
-  // Completing an overlapped with failure and returning 997 leaks that block.
+  X_HRESULT result;
   if (app == 0xFC && message == 0x0005000E) {
-    if (!buffer_ptr || buffer_length != 40) {
-      return X_E_INVALIDARG;
-    }
-    REXKRNL_DEBUG("XLIVEBASE 0x5000E unavailable, request not queued");
-    return X_HRESULT_FROM_WIN32(50);  // ERROR_NOT_SUPPORTED
+    result = LocalAccountInfo(buffer_ptr, buffer_length, overlapped_ptr);
+    if (result != X_E_SUCCESS) return result;
+  } else {
+    result = REX_KERNEL_STATE()->app_manager()->DispatchMessageAsync(app, message, buffer_ptr,
+                                                                     buffer_length);
   }
-  auto result = REX_KERNEL_STATE()->app_manager()->DispatchMessageAsync(app, message, buffer_ptr,
-                                                                        buffer_length);
   if (result == X_E_NOTFOUND) {
     REXKRNL_ERROR("XMsgStartIORequestEx: app {:08X} undefined", app);
     result = X_E_INVALIDARG;

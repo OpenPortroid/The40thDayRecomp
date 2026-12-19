@@ -28,6 +28,7 @@
 #include <rex/system/xenumerator.h>
 
 #include "../xlive_net.h"
+#include "../local_contacts.h"
 
 REXCVAR_DEFINE_STRING(net_title_server_ip, "", "Network",
                       "IPv4 of an emulated title (XLSP) server, e.g. an EA server emulator. "
@@ -148,8 +149,8 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
           ptr[3] == ptr[4]) {
         return X_E_INVALIDARG;
       }
-      // Both titles reserve 19600 bytes for 100 friends. With no Live
-      // roster, the first XamEnumerate completes with NO_MORE_FILES.
+      // Both titles reserve 19600 bytes for 100 friends. XUID at +0,
+      // gamertag at +8, state at +24 (82321708). Report offline friends.
       constexpr uint32_t stride = 196;
       auto e = make_object<XStaticUntypedEnumerator>(kernel_state_, count_requested, stride);
       auto status = e->Initialize(user, app_id(), message, 0, 0);
@@ -157,17 +158,22 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
         e->ReleaseHandle();
         return status;
       }
+      const auto contacts = live::LocalFriends(user);
+      for (size_t i = start; i < contacts.size() && i < start + count_requested; ++i) {
+        auto row = e->AppendItem();
+        std::memset(row, 0, stride);
+        memory::store_and_swap<uint64_t>(row, contacts[i].xuid);
+        std::memcpy(row + 8, contacts[i].name.data(), contacts[i].name.size());
+      }
       memory::store_and_swap<uint32_t>(memory_->TranslateVirtual<uint8_t*>(ptr[3]),
                                        stride * count_requested);
       memory::store_and_swap<uint32_t>(memory_->TranslateVirtual<uint8_t*>(ptr[4]), e->handle());
       return X_E_SUCCESS;
     }
     case 0x00058023: {
-      REXKRNL_DEBUG(
-          "CXLiveMessaging::XMessageGameInviteGetAcceptedInfo({:08X}, {:08X}) "
-          "unimplemented",
-          buffer_ptr, buffer_length);
-      return X_E_FAIL;
+      // Campaign handles accepted co-op invites before XAM. There is
+      // no pending system invite here. Do not write a fictitious session.
+      return X_HRESULT_FROM_WIN32(X_ERROR_NOT_FOUND);
     }
     case 0x00058046: {
       // Required to be successful for 4D530910 to detect signed-in profile
@@ -187,8 +193,9 @@ X_HRESULT XLiveBaseApp::DispatchMessageSync(uint32_t message, uint32_t buffer_pt
                          memory::load_and_swap<uint32_t>(buffer) < 4;
       memory::store_and_swap<uint32_t>(buffer + 16, valid ? 0 : X_ERROR_INVALID_PARAMETER);
       if (!valid) return X_E_INVALIDARG;
-      // No local mute entries. Always overwrite the caller's previous result.
-      memory::store_and_swap<uint32_t>(memory_->TranslateVirtual<uint8_t*>(buffer_length), 0);
+      const auto muted = live::IsMuted(memory::load_and_swap<uint32_t>(buffer),
+                                       memory::load_and_swap<uint64_t>(buffer + 8));
+      memory::store_and_swap<uint32_t>(memory_->TranslateVirtual<uint8_t*>(buffer_length), muted);
       return X_E_SUCCESS;
     }
   }

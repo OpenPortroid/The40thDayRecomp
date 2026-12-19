@@ -16,6 +16,7 @@
 
 #include <chrono>
 #include <memory>
+#include <map>
 #include <mutex>
 
 #include <rex/cvar.h>
@@ -35,6 +36,7 @@
 #include <rex/system/xtypes.h>
 
 #include "xlive_net.h"
+#include "local_contacts.h"
 
 REXCVAR_DEFINE_UINT32(user_language, 1, "Kernel", "User's language ID");
 REXCVAR_DEFINE_UINT32(max_local_users, 2, "Kernel",
@@ -44,11 +46,64 @@ REXCVAR_DEFINE_STRING(user_gamertag_2, "", "Kernel",
                       "Gamertag of the second local player (split-screen); empty: the first "
                       "player's with (1) after it");
 
+REXCVAR_DEFINE_STRING(net_live_friends, "", "Network",
+                      "Local friends, comma-separated slot:hex-XUID:gamertag (up to 15 bytes).");
+REXCVAR_DEFINE_STRING(net_live_muted, "", "Network",
+                      "Local mute list, comma-separated slot:hex-XUID.");
+
 namespace rex {
 namespace kernel {
 namespace xam {
 using namespace rex::system;
 using namespace rex::system::xam;
+
+namespace {
+std::mutex contacts_mutex;
+std::vector<live::Contact> session_friends[4];
+
+std::vector<live::Contact> FriendsLocked(uint32_t slot) {
+  auto friends = live::ParseContacts(REXCVAR_GET(net_live_friends), slot);
+  for (const auto& extra : session_friends[slot]) {
+    if (friends.size() >= 100) break;
+    if (!live::HasContact(friends, extra.xuid)) friends.push_back(extra);
+  }
+  return friends;
+}
+}  // namespace
+
+std::vector<live::Contact> live::LocalFriends(uint32_t slot) {
+  if (slot >= 4) return {};
+  std::lock_guard lock(contacts_mutex);
+  return FriendsLocked(slot);
+}
+
+bool live::AddSessionFriend(uint32_t slot, uint64_t xuid) {
+  if (slot >= 4 || !xuid) return false;
+  std::lock_guard lock(contacts_mutex);
+  const auto friends = FriendsLocked(slot);
+  if (HasContact(friends, xuid)) return true;
+  if (friends.size() >= 100) return false;
+  session_friends[slot].push_back({xuid, fmt::format("User {:08X}", uint32_t(xuid))});
+  return true;
+}
+
+namespace {
+std::map<uint64_t, bool> session_mutes[4];
+}
+
+void live::SetSessionMute(uint32_t slot, uint64_t xuid, bool muted) {
+  if (slot >= 4 || !xuid) return;
+  std::lock_guard lock(contacts_mutex);
+  session_mutes[slot][xuid] = muted;
+}
+
+bool live::IsMuted(uint32_t slot, uint64_t xuid) {
+  if (slot >= 4 || !xuid) return false;
+  std::lock_guard lock(contacts_mutex);
+  auto it = session_mutes[slot].find(xuid);
+  if (it != session_mutes[slot].end()) return it->second;
+  return HasContact(ParseContacts(REXCVAR_GET(net_live_muted), slot), xuid);
+}
 
 namespace {
 
@@ -521,27 +576,32 @@ u32 XamUserGetMembershipTier_entry(u32 user_index) {
   return 6 /* 6 appears to be Gold */;
 }
 
-u32 XamUserAreUsersFriends_entry(u32 user_index, u32 unk1, u32 unk2, mapped_u32 out_value,
+u32 XamUserAreUsersFriends_entry(u32 user_index, u32 xuids, u32 count, mapped_u32 out_value,
                                  u32 overlapped_ptr) {
   uint32_t are_friends = 0;
   X_RESULT result;
 
-  if (user_index >= 4) {
+  auto mem = REX_KERNEL_MEMORY();
+  auto heap = mem->LookupHeap(xuids);
+  if (user_index >= 4 || !xuids || !count || count > 100 || !heap ||
+      xuids > UINT32_MAX - (count * 8 - 1) ||
+      heap->QueryRangeAccess(xuids, xuids + count * 8 - 1) == memory::PageAccess::kNoAccess) {
     result = X_ERROR_INVALID_PARAMETER;
+  } else if (!IsLocalUserSignedIn(user_index)) {
+    result = X_ERROR_NO_SUCH_USER;
+  } else if (!ProfileForUser(user_index)->signin_state()) {
+    result = X_ERROR_NOT_LOGGED_ON;
   } else {
-    if (IsLocalUserSignedIn(user_index)) {
-      const auto& user_profile = ProfileForUser(user_index);
-      if (user_profile->signin_state() == 0) {
-        result = X_ERROR_NOT_LOGGED_ON;
-      } else {
-        // No friends!
+    const auto friends = live::LocalFriends(user_index);
+    auto ids = mem->TranslateVirtual<uint8_t*>(xuids);
+    are_friends = 1;
+    for (uint32_t i = 0; i < count; ++i) {
+      if (!live::HasContact(friends, memory::load_and_swap<uint64_t>(ids + i * 8))) {
         are_friends = 0;
-        result = X_ERROR_SUCCESS;
+        break;
       }
-    } else {
-      // Only support user 0.
-      result = X_ERROR_NO_SUCH_USER;  // if user is local -> X_ERROR_NOT_LOGGED_ON
     }
+    result = X_ERROR_SUCCESS;
   }
 
   if (out_value) {
@@ -592,6 +652,24 @@ struct X_ACHIEVEMENT_DETAILS {
   static const size_t kStringBufferSize = 464;
 };
 static_assert_size(X_ACHIEVEMENT_DETAILS, 36);
+
+// The campaign and MP leaderboard wrappers pass size and handle in r9/r10.
+// No remote leaderboard is connected. Return a valid empty enumeration
+// so the caller can follow its normal NO_MORE_FILES and close path.
+u32 XamUserCreateStatsEnumerator_entry(u32 title, u32 mode, u64 pivot, u32 rows,
+                                       u32 views, u32 specs, mapped_u32 size, mapped_u32 handle) {
+  if (!size || !handle || !rows || !views || !specs || mode > 1) return X_ERROR_INVALID_PARAMETER;
+  constexpr uint32_t header_size = 8;  // view count and pointer
+  auto e = make_object<XStaticUntypedEnumerator>(REX_KERNEL_STATE(), 1, header_size);
+  auto status = e->Initialize(0xFF, 0xFB, 0, 0, 0);
+  if (XFAILED(status)) {
+    e->ReleaseHandle();
+    return status;
+  }
+  *size = header_size;
+  *handle = e->handle();
+  return X_ERROR_SUCCESS;
+}
 
 class XStaticAchievementEnumerator : public XEnumerator {
  public:
@@ -853,7 +931,7 @@ REX_EXPORT_STUB(__imp__XamUserAddRecentPlayer);
 REX_EXPORT_STUB(__imp__XamUserAllowedToPostToSocialNetwork);
 REX_EXPORT_STUB(__imp__XamUserCreateAvatarAssetEnumerator);
 REX_EXPORT_STUB(__imp__XamUserCreatePlayerEnumerator);
-REX_EXPORT_STUB(__imp__XamUserCreateStatsEnumerator);
+REX_EXPORT(__imp__XamUserCreateStatsEnumerator, rex::kernel::xam::XamUserCreateStatsEnumerator_entry)
 REX_EXPORT_STUB(__imp__XamUserCreateTitlesPlayedEnumerator);
 REX_EXPORT_STUB(__imp__XamUserFlushLogonQueue);
 REX_EXPORT_STUB(__imp__XamUserGetAge);

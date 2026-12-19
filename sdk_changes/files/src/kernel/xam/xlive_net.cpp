@@ -8,6 +8,7 @@
  */
 
 #include "xlive_net.h"
+#include "local_contacts.h"
 
 #include <algorithm>
 #include <atomic>
@@ -662,6 +663,20 @@ void RememberPeer(uint32_t ip, const XNADDR& addr, uint64_t xuid) {
   if (is_new) {
     NetLog("Peer {} xuid={:016X}", IpToString(ip), xuid);
   }
+}
+
+std::vector<uint64_t> RecentPeers() {
+  std::vector<uint64_t> ids;
+  auto& st = state();
+  std::lock_guard lock(st.mutex);
+  for (const auto& [ip, peer] : st.peers) {
+    if (peer.xuid && ip != st.local_ip &&
+        std::find(ids.begin(), ids.end(), peer.xuid) == ids.end()) {
+      ids.push_back(peer.xuid);
+      if (ids.size() == 100) break;
+    }
+  }
+  return ids;
 }
 
 bool LookupPeer(uint32_t ip, XNADDR* out_addr) {
