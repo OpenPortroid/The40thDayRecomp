@@ -308,7 +308,6 @@ namespace
       }
       if (ao2::mp::IsVersus())
       {
-        mp_ui::DrawMenu();
         return;
       }
       DrawNetworkStats();

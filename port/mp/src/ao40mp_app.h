@@ -21,6 +21,8 @@
 #include "shooter_keys.h"
 #include "perf_host.h"
 #include "mp_ui.h"
+#include "audio_settings.h"
+#include "game_language.h"
 #include "log_retention.h"
 #include "utils.h"
 #include "utility_drive.h"
@@ -54,7 +56,17 @@ public:
     utils::LoadSettingsFiles();
     auto settings = utils::SettingsDir() / "versus.toml";
     if (std::filesystem::exists(settings)) rex::cvar::LoadConfig(settings);
-    if (REXCVAR_GET(ao2_audio_mute)) rex::cvar::SetFlagByName("audio_mute", "true");
+    // Older versions stored the SDK mute switch in versus.toml.
+    if (rex::cvar::Query<bool>("audio_mute")) {
+      REXCVAR_SET(ao2_audio_mute, true);
+      rex::cvar::SetFlagByName("audio_mute", "false");
+    }
+    ao2::audio::Attach(window());
+    if (ao2::lang::Russian()) {
+      bool fonts = ao2::lang::InstallVersusFonts(runtime());
+      REXLOG_INFO("MP options: Cyrillic fonts {}", fonts);
+      if (!fonts) rex::cvar::SetFlagByName("ao2_game_language", "en");
+    }
     ao2::mp::SetGameRoot(game_data_root());
     ao2::MountUtilityDrive(runtime());
     ao2::ea::Start();

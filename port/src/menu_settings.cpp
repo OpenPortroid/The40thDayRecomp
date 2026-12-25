@@ -60,6 +60,10 @@
 // and the scripts have gone into it.
 
 #include "menu_settings.h"
+#include "audio_settings.h"
+#include "gpu/native/renderer.h"
+#include "perf_overlay.h"
+#include "ue3_reflect.h"
 
 #include "game_language.h"
 #include "gfx_script.h"
@@ -1803,3 +1807,259 @@ namespace ao2::menusettings
     }
   }
 } // namespace ao2::menusettings
+
+namespace
+{
+  // MP TU3 GFxMovieRoot constructor sub_8297B488. Never dispatch through
+  // a campaign vtable or a stale movie player during a screen transition.
+  uint32_t OptionsView(uint8_t *base)
+  {
+    using namespace ao2::ue3;
+    using ao2::guest::LoadU32;
+    static uint32_t movie = 0;
+    static uint64_t nextScan = 0;
+    auto playerOf = [&](uint32_t object) -> uint32_t {
+      if (!IsLive(base, object) || !IsReadableRange(base, object, 72)) return 0;
+      uint32_t player = LoadU32(base, object + 68);
+      if (!player || !IsReadableRange(base, player, 56)) return 0;
+      uint32_t path = LoadU32(base, player), length = LoadU32(base, player + 4);
+      if (!length || length > 128 || !IsReadableRange(base, path, length)) return 0;
+      std::string_view name(reinterpret_cast<const char *>(base + path), length - 1);
+      return name.ends_with("/Ao3Options") || name.ends_with("/Ao3OptionsIngame") ? player : 0;
+    };
+    uint32_t player = movie ? playerOf(movie) : 0;
+    if (!player)
+    {
+      if (GetTickCount64() < nextScan) return 0;
+      nextScan = GetTickCount64() + 500;
+      uint32_t cls = FindClass(base, "GFxMovie");
+      if (!cls) return 0;
+      ScanScope scan;
+      for (uint32_t i = 0, n = ObjectCount(base); i < n; ++i)
+      {
+        auto obj = ObjectAt(base, i);
+        if (obj && IsLive(base, obj) && LoadU32(base, obj + 52) == cls && (player = playerOf(obj)))
+        {
+          movie = obj;
+          break;
+        }
+      }
+    }
+    // The frontend preloads every submenu. An inactive player still has a
+    // valid GFxMovieRoot. Read the playing flag and current view each poll.
+    if (!player || !(LoadU32(base, player + 40) & 0x1000)) return 0;
+    uint32_t view = LoadU32(base, player + 52);
+    return view && IsReadableRange(base, view, 40) && LoadU32(base, view) == 0x82080D30 ? view : 0;
+  }
+
+  const auto &VersusPages()
+  {
+    static const auto pages = [] {
+      auto result = Pages();
+      auto flag = [](const char *key, const char *en, const char *ru) {
+        return Toggle(en, ru, "", "", [key] { return rex::cvar::Query<bool>(key); },
+                      [key](bool on) { rex::cvar::SetFlagByName(key, on ? "true" : "false"); });
+      };
+      result[kEffects].rows.push_back(flag("ao2_ambient_occlusion_half", "HALF RESOLUTION SSAO", "SSAO В ПОЛОВИННОМ РАЗРЕШЕНИИ"));
+      auto &rows = result[kMouse].rows;
+      rows.push_back(flag("ao2_walk_toggle", "TOGGLE WALK", "ХОДЬБА ПО НАЖАТИЮ"));
+      rows.push_back(Slider("WALK SPEED", "СКОРОСТЬ ХОДЬБЫ", "", "",
+          [] { return rex::cvar::Query<double>("ao2_walk_speed"); },
+          [](double v) { rex::cvar::SetFlagByName("ao2_walk_speed", Num(v)); }, .1, 1, .05));
+      rows.push_back(flag("ao2_keyboard_circle", "NORMALIZE DIAGONALS", "ОДИНАКОВАЯ СКОРОСТЬ ПО ДИАГОНАЛИ"));
+      rows.push_back(flag("ao2_menu_keys", "SEPARATE MENU KEYS", "ОТДЕЛЬНЫЕ КЛАВИШИ МЕНЮ"));
+      return result;
+    }();
+    return pages;
+  }
+
+  portsettings::Values VersusValues(int page)
+  {
+    auto values = PageValues(page);
+    if (page == kGameplay)
+      for (auto &entry : PageValues(page, true)) values.push_back(entry);
+    if (page == kSound) values.emplace_back("audio_mute", "false");
+    if (page == kMouse)
+      for (auto key : {"ao2_walk_toggle", "ao2_walk_speed", "ao2_keyboard_circle", "ao2_menu_keys"})
+        values.emplace_back(key, rex::cvar::GetFlagByName(key));
+    if (page == kEffects)
+      values.emplace_back("ao2_ambient_occlusion_half", rex::cvar::GetFlagByName("ao2_ambient_occlusion_half"));
+    return values;
+  }
+
+  void ApplyVersus(PPCContext &ctx, uint8_t *base, int page)
+  {
+    if (page == kDisplay)
+    {
+      ao2::gpu::RendererSetResolutionScale(REXCVAR_GET(ao2_native_gpu_resolution_scale));
+      ao2::perf::SetMode(REXCVAR_GET(ao2_fps_overlay));
+    }
+    if (page == kGameplay)
+      rex::cvar::SetFlagByName("mnk_mouse_to_stick", REXCVAR_GET(ao2_mouse_aim) ? "false" : "true");
+    if (page == kSound) ao2::audio::GameThreadTick(ctx, base);
+  }
+
+  struct VersusOptions
+  {
+    uint32_t view = 0;
+    int page = -1, row = 0;
+    bool original = false, failed = false;
+    Presses keys;
+    std::vector<double> saved;
+    void Restore(PPCContext &ctx, uint8_t *base)
+    {
+      if (page < 0) return;
+      const auto &rows = VersusPages()[page].rows;
+      for (size_t i = 0; i < saved.size(); ++i)
+        if (rows[i].get() != saved[i]) rows[i].set(saved[i]);
+      ApplyVersus(ctx, base, page);
+    }
+  };
+
+  constexpr int kListTop = 220, kPitch = 27;
+  // Both options movies place their controls directly on the first frame.
+  // Leave the background and ScriptClip running for native transitions.
+  void ShowNativeOptions(PPCContext &ctx, uint8_t *base, uint32_t view, bool show)
+  {
+    for (auto name : {"Selector", "Setup_Option1", "Setup_Option2", "Setup_Option3",
+                      "Setup_Option4", "Setup_Option5", "Setup_Option6", "Btn_Select",
+                      "Btn_Cancel", "Lobby_AButton", "Lobby_BButton"})
+      SetBool(ctx, base, view, std::string("_root.") + name + "._visible", show);
+  }
+  const std::string mpList = "_root.portOptions";
+
+  bool DrawVersus(PPCContext &ctx, uint8_t *base, const VersusOptions &s)
+  {
+    auto view = s.view;
+    Invoke(ctx, base, view, mpList + ".removeMovieClip", {});
+    Invoke(ctx, base, view, "_root.createEmptyMovieClip", {"portOptions", 3100});
+    auto field = [&](int id, int x, int y, int width, int size, int color, const std::string &text) {
+      MakeField(ctx, base, view, mpList, "line" + std::to_string(id), 3200 + id, x, y, width, 42,
+                size, color, "left", text);
+    };
+    const auto &pages = VersusPages();
+    const Page *page = s.page < 0 ? nullptr : &pages[s.page];
+    if (page) field(0, 455, 143, 540, 25, 0xFEDE5F, Utf8(page->title_en, page->title_ru));
+    int count = page ? int(page->rows.size()) : kPageCount + 1;
+    for (int i = 0; i < count; ++i)
+    {
+      int y = kListTop + i * (page ? kPitch : 42);
+      int color = i == s.row ? 0xFEDE5F : 0xEEEEEE;
+      std::string label = i == s.row ? ">  " : "    ";
+      if (page)
+      {
+        const Row &r = page->rows[i];
+        label += Utf8(r.en, r.ru);
+        field(30 + i, 740, y, 260, 20, color, "<  " + ValueText(r) + "  >");
+      }
+      else if (i == kPageCount) label += Utf8("ORIGINAL OPTIONS", "ИСХОДНЫЕ НАСТРОЙКИ");
+      else if (i == kGraphics) label += Utf8("VIDEO", "ВИДЕО");
+      else label += Utf8(pages[i].item_en, pages[i].item_ru);
+      field(i + 1, 300, y, 435, page ? 20 : 28, color, label);
+    }
+    if (Number(ctx, base, view, mpList + ".line1._width") <= 0) return false;
+    field(60, 300, 555, 670, 20, 0xFEDE5F, s.failed ? Utf8("SAVE FAILED", "ОШИБКА ЗАПИСИ") :
+          page ? Utf8("A / ENTER    SAVE                 B / ESC    CANCEL", "A / ENTER    СОХРАНИТЬ                 B / ESC    ОТМЕНА")
+               : Utf8("A / ENTER    SELECT              B / ESC    BACK", "A / ENTER    ВЫБРАТЬ                 B / ESC    НАЗАД"));
+    ShowNativeOptions(ctx, base, view, false);
+    return true;
+  }
+}
+
+bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad, int x, int y, bool click,
+                                    int wheel, bool &active)
+{
+  static VersusOptions s;
+  static uint16_t suppress = 0;
+  uint16_t buttons = uint16_t(pad[4] << 8 | pad[5]);
+  suppress &= buttons;
+  buttons &= ~suppress;
+  pad[4] = uint8_t(buttons >> 8);
+  pad[5] = uint8_t(buttons);
+  auto view = OptionsView(base);
+  bool open = view && Number(ctx, base, view, "_root.Setup_Option1._width") > 0;
+  if (!open || view != s.view)
+  {
+    if (active)
+    {
+      s.Restore(ctx, base);
+      if (view && s.view == view)
+      {
+        Invoke(ctx, base, view, mpList + ".removeMovieClip", {});
+        ShowNativeOptions(ctx, base, view, true);
+      }
+    }
+    s = {};
+    s.view = view;
+    active = false;
+  }
+  if (!open || s.original) return false;
+  int lx = LoadS16(pad + 8), ly = LoadS16(pad + 10);
+  auto pressed = s.keys.Update(buttons | (lx > kStickDeadzone ? kRight : lx < -kStickDeadzone ? kLeft : 0) |
+                               (ly > kStickDeadzone ? kUp : ly < -kStickDeadzone ? kDown : 0));
+  bool redraw = !active;
+  if (!active) pressed = 0;
+  const Page *page = s.page < 0 ? nullptr : &VersusPages()[s.page];
+  int count = page ? int(page->rows.size()) : kPageCount + 1;
+  int pitch = page ? kPitch : 42;
+  bool hit = x >= 285 && x < 1015 && y >= kListTop && y < kListTop + count * pitch;
+  int old = s.row;
+  if (hit) s.row = (y - kListTop) / pitch;
+  if (pressed & kUp) s.row = (s.row + count - 1) % count;
+  if (pressed & kDown) s.row = (s.row + 1) % count;
+  if (!page && wheel) s.row = (s.row + count - wheel) % count;
+  redraw |= old != s.row;
+  bool accept = (pressed & kA) || (click && y >= 550 && y < 593 && x >= 290 && x < 490);
+  bool back = (pressed & kB) || (click && y >= 550 && y < 593 && x >= 490 && x < 850);
+  if (!page && (back || ((accept || (hit && click)) && s.row == kPageCount)))
+  {
+    Invoke(ctx, base, view, mpList + ".removeMovieClip", {});
+    ShowNativeOptions(ctx, base, view, true);
+    s.original = true;
+    active = false;
+    if (back) { pad[4] = 0x20; pad[5] = 0; return true; }
+    suppress |= buttons & kA;
+  }
+  else if (!page && (accept || (hit && click)))
+  {
+    s.page = s.row;
+    s.row = 0;
+    s.saved.clear();
+    for (const auto &r : VersusPages()[s.page].rows) s.saved.push_back(r.get());
+    redraw = true;
+  }
+  else if (page && (accept || back))
+  {
+    if (back) s.Restore(ctx, base);
+    s.failed = !back && !portsettings::WriteKeys("versus.toml", VersusValues(s.page));
+    if (!s.failed)
+    {
+      s.row = s.page;
+      s.page = -1;
+    }
+    redraw = true;
+  }
+  else if (page && (wheel || (hit && click) || (pressed & (kLeft | kRight))))
+  {
+    const auto &r = page->rows[s.row];
+    int dir = wheel ? wheel : hit && click ? (x < 765 ? -1 : 1) : (pressed & kLeft ? -1 : 1);
+    Step(r, dir, r.kind == Kind::kToggle);
+    ApplyVersus(ctx, base, s.page);
+    redraw = true;
+  }
+  if (redraw && !s.original)
+  {
+    bool entering = !active;
+    active = DrawVersus(ctx, base, s);
+    if (entering) REXLOG_INFO("MP options: view {:08X}, custom list {}", view, active);
+    if (!active)
+    {
+      s.Restore(ctx, base);
+      ShowNativeOptions(ctx, base, view, true);
+      s.original = true;
+      return false;
+    }
+  }
+  std::memset(pad + 4, 0, 12);
+  return true;
+}

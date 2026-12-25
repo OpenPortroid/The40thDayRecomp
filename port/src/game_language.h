@@ -20,5 +20,6 @@ namespace ao2::lang
 
   // Sets the console's language and, in Russian, mounts the Russian text and
   // fonts over the game's files. Before the game starts.
+  bool InstallVersusFonts(rex::Runtime *runtime);
   void Install(rex::Runtime *runtime);
 } // namespace ao2::lang

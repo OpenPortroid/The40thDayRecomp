@@ -410,7 +410,7 @@ namespace ao2::lang
     // the files in `sizes` (paths relative to AO3Game, lower case: the size,
     // whether stored whole).
     std::string PatchToc(const std::string &toc, const std::map<std::string, std::pair<size_t, bool>> &sizes,
-                         int &patched)
+                         int &patched, std::string_view kPrefix = "..\\ao3game\\")
     {
       std::string out;
       out.reserve(toc.size());
@@ -427,7 +427,6 @@ namespace ao2::lang
         {
           size_t name_end = line.find(' ', name);
           std::string path = ToLower(line.substr(name, name_end - name));
-          constexpr std::string_view kPrefix = "..\\ao3game\\";
           auto it = path.starts_with(kPrefix) ? sizes.find(path.substr(kPrefix.size())) : sizes.end();
           if (it != sizes.end())
           {
@@ -489,6 +488,31 @@ namespace ao2::lang
   }
 
   bool Russian() { return std::strcmp(Code(), "ru") == 0; }
+
+  bool InstallVersusFonts(rex::Runtime *runtime)
+  {
+    auto *vfs = runtime->file_system();
+    auto mount = SetOverlay();
+    if (!vfs || !mount || !Russian()) return false;
+    const auto game = runtime->game_data_root() / "AO3MPGame";
+    const auto overlay = runtime->cache_root() / "localization" / "AO3MPGame";
+    const auto file = fs::path("CookedXenon") / kFontPackage;
+    if (!BuiltPackage(game / file, overlay / file, {}, ao2::cyrillic::BuildFontPackage, "versus"))
+      return false;
+    std::error_code ec;
+    auto size = fs::file_size(overlay / file, ec);
+    std::string toc;
+    int patched = 0;
+    if (ec || !ReadFile(game / "Xbox360TOC.txt", toc)) return false;
+    auto updated = PatchToc(toc, {{ToLower(file.string()), {size, false}}}, patched, "..\\ao3mpgame\\");
+    if (patched != 1 || !WriteFile(overlay / "Xbox360TOC.txt", updated)) return false;
+    std::string root;
+    if (!vfs->FindSymbolicLink("game:", root) || root.empty()) root = "\\Device\\Harddisk0\\Partition1";
+    while (!root.empty() && root.back() == '\\') root.pop_back();
+    auto device = std::make_unique<rex::filesystem::HostPathDevice>(root + "\\AO3MPGame", game, true);
+    mount(device.get(), overlay);
+    return device->Initialize() && vfs->RegisterDevice(std::move(device));
+  }
 
   void Install(rex::Runtime *runtime)
   {

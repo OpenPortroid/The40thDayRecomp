@@ -29,3 +29,8 @@ namespace ao2::menusettings
   // port's items and pages take are handled and removed. Game thread.
   void FilterPad(PPCContext &ctx, uint8_t *base, uint32_t state);
 } // namespace ao2::menusettings
+
+namespace ao2::menusettings
+{
+  bool VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad, int x, int y, bool click, int wheel, bool &active);
+}

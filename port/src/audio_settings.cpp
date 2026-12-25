@@ -1,3 +1,4 @@
+#include "mp_mode.h"
 // audio_settings.cpp - The sound settings of the F1 menu (Sound).
 //
 // The whole sound: the SDK's output stage (rex/audio/downmix.h), one master
@@ -237,7 +238,7 @@ namespace ao2::audio
 // AK::SoundEngine::SetRTPCValue(id r3, value f1, game object r5): the bus
 // volumes of the three groups moved by their sliders.
 extern "C" REX_FUNC(__imp__sub_830D7B60);
-extern "C" REX_FUNC(sub_830D7B60)
+static void ScaleBus(PPCContext &ctx)
 {
   using namespace ao2::audio;
   int index = ParamIndex(ctx.r3.u32);
@@ -255,8 +256,22 @@ extern "C" REX_FUNC(sub_830D7B60)
     }
     ctx.f1.f64 = Scaled(value, KindLevel(kParams[index].kind));
   }
+}
+
+extern "C" REX_FUNC(sub_830D7B60)
+{
+  ScaleBus(ctx);
   __imp__sub_830D7B60(ctx, base);
 }
+
+#if AO40_HAS_MP
+extern "C" REX_FUNC(__imp__mp_sub_82803EB8);
+extern "C" REX_FUNC(mp_sub_82803EB8)
+{
+  ScaleBus(ctx);
+  __imp__mp_sub_82803EB8(ctx, base);
+}
+#endif
 
 namespace ao2::audio
 {
@@ -289,7 +304,12 @@ namespace ao2::audio
       ctx.f1.f64 = Scaled(g_last[i].value, g_sent_level[kParams[i].kind]);
       ctx.r4.u64 = 0;
       ctx.r5.u64 = kGlobalObject;
-      __imp__sub_830D7B60(ctx, base);
+#if AO40_HAS_MP
+      if (ao2::mp::IsVersus())
+        __imp__mp_sub_82803EB8(ctx, base);
+      else
+#endif
+        __imp__sub_830D7B60(ctx, base);
       ctx = saved;
     }
   }

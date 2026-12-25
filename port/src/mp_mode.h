@@ -14,7 +14,6 @@ namespace ao2::mp
 namespace mp_ui
 {
   inline bool MenuVisible() { return false; }
-  inline void DrawMenu() {}
   inline void Toggle() {}
   inline void Label(float, float, float, unsigned) {}
   inline void EndFrame() {}
