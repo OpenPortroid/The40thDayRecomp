@@ -17,10 +17,67 @@ Online play goes one of three ways (`ao2_net_mode`, the launcher's
 - **LAN**: the local network or a virtual one (Radmin VPN, ZeroTier,
   Tailscale...), the host's game runs the lobby server - the rest of this
   section.
-- **Steam**: LAN's roles, and Steam friends and lobbies through Steam's relays while Steam runs
-  (`src/steam_net.cpp`, ported from the first game; needs the Steamworks SDK in `steamworks/sdk` at build time,
-  without it the game is built without Steam). A draft: not tested yet, and the first game's server list, Play by
-  code and quick match over Steam have no menu here yet.
+- **Steam** supports campaign co-op, Versus and Extraction. Both players sign in to Steam, select
+  Steam in the launcher and start the same build. The host creates an online
+  campaign lobby. In F1 > Co-op the host can open the Steam invite dialog
+  or copy the seven-character account code. The partner can enter this code,
+  accept the overlay invitation while the game is running, or select a room
+  from the list. Refresh searches worldwide. Quick match searches public
+  campaign rooms with a free slot. It runs from F1 only.
+  The code identifies an account and stays the same across sessions.
+  Friends-only rooms are excluded from quick match.
+  This integration uses Spacewar (480) and requires the Steamworks SDK in
+  steamworks/sdk at build time and steam_api64.dll beside the executable.
+  Check steam.log and the invite and EA server logs if joining fails.
+  Two-account gameplay and reconnects still need testing.
+
+### Steam in Versus and Extraction
+
+Start Versus with Steam selected in the launcher on both PCs. Use the
+game's Browse or Quick Match command. Browse lists compatible public
+matches with space for the group. Quick Match prioritizes fuller matches
+with lower estimated latency. Create a match in the game to publish it.
+Use the in-game invite command to open the Steam lobby invite dialog.
+The friends command opens the Steam friends overlay. Enable the Steam
+overlay for invitations and keep the game running on the receiving PC.
+
+The native list uses Theater LLST and GLST. Steam advertises the host's
+game number and public B-U attributes. The local server assigns separate
+numbers to different hosts, even if both created game 1. Selecting a game
+opens its Steam connection and translates game numbers in both directions.
+The original game handles entry. No extra invite is issued for this path.
+
+An accepted Steam invitation, a code or a selection in the optional F1
+panel instead requests an invitation from the owner over Steam's reliable
+message channel. The title receives XN_LIVE_INVITE_ACCEPTED and looks up
+the host automatically. Browse remains available if this times out.
+Campaign invitations require the campaign title.
+
+The Steam lobby owner runs Theater. The guest keeps its local sign-in and
+forwards Theater requests to the owner on virtual TCP 18485. The game uses
+UDP 1000 for simulation. A local lobby disappearing removes its Steam room.
+The host advertises the capacity and mode from CGAM and UGAM.
+
+### Steam checks
+
+With Steam running, use an isolated test directory with no other lobby
+server on the PC. These commands create short-lived friends-only rooms.
+Run the test once the game has started and steam.log shows a signed-in user.
+
+```powershell
+python tools/run.py --dir work/steam_campaign_check --ao2_net_mode=steam --ao2_coop_server --net_gamertag=SteamTest
+python tools/steam_lobby_test.py work/steam_campaign_check campaign
+python tools/run.py stop --dir work/steam_campaign_check
+
+python tools/run.py --dir work/steam_mp_check --versus --ao2_net_mode=steam --ao2_coop_server --net_gamertag=SteamTest
+python tools/steam_lobby_test.py work/steam_mp_check mp
+python tools/run.py stop --dir work/steam_mp_check
+```
+
+These tests use simulated Theater clients and the real Steam lobby API.
+A second Steam account on another machine is needed to verify overlay
+invites, relayed gameplay, disconnects and reconnects.
+
 
 Both players need the **same build** (`ao40recomp.exe` + `rexruntime.dll`) and
 their own game files in `assets/`. Settings live in
@@ -443,7 +500,7 @@ flags after it).
   shown up here yet, none is ported.
 - Leaving a game, rejoining, the partner dropping out; invites accepted while
   already in a game.
-- Versus / Extraction are a separate executable (`AO3MPGame`), not ported.
+- Versus and Extraction need two-machine gameplay testing over Steam.
 - OpenPortroid: a list of who is online (invites reach only players this game
   already met: the lobby, the LAN), friends / join codes, the masks and the
-  site on the server; Steam play (the first game's, reworked).
+  site on the server.

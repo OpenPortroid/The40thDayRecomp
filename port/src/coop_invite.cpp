@@ -759,9 +759,11 @@ namespace
       steam.is_private = hosted.is_private;
       steam.players = std::max(1, hosted.players);
       steam.max = std::max(2, hosted.max_players);
-      steam.map = hosted.map;
+      steam.map = hosted.chapter.empty() ? hosted.map : hosted.chapter;
       steam.self_xuid = hosted.host_xuid;
     }
+    steam.build = ao2::steam::kProtocol;
+    steam.mode = "campaign";
     steam.name = LocalName();
     ao2::steam::SetHosting(steam);
   }
@@ -810,7 +812,6 @@ namespace
     {
       SendTo(a, packet);
     }
-    UpdateSteamLobby();
     // Our game on a lobby server in another process (its presence answers).
     ao2::ea::HostedGame local;
     Address server;
@@ -1492,6 +1493,9 @@ namespace
         }
       }
       RecordPartner(now);
+      // The LAN beacon can be eight seconds apart with the players panel closed.
+      if (sim_presence && ao2::steam::Running())
+        UpdateSteamLobby();
       if (sim_presence)
       {
         Address target;

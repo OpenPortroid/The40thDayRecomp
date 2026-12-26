@@ -429,6 +429,7 @@ namespace ao2::ea
           }
           if (ready == 0)
           {
+            OnIdle();
             continue;
           }
           int n = recv(socket_, chunk, sizeof(chunk), 0);
@@ -528,6 +529,7 @@ namespace ao2::ea
     protected:
       virtual void OnPacket(const Packet &p) = 0;
       virtual void KeepAlive() {}
+      virtual void OnIdle() {}
       virtual void OnClose() {}
 
       SOCKET socket_;
@@ -555,6 +557,7 @@ namespace ao2::ea
     struct Game
     {
       uint32_t gid = 0;
+      std::map<uint64_t, std::weak_ptr<TheaterConn>> invited;
       std::shared_ptr<TheaterConn> host;
       Fields fields; // CGAM, updated by UGAM
       std::map<uint32_t, std::weak_ptr<TheaterConn>> pending;
@@ -574,8 +577,11 @@ namespace ao2::ea
     {
       std::mutex mutex;
       std::map<uint32_t, Game> games;
+      std::map<uint64_t, std::weak_ptr<TheaterConn>> lan_clients;
       uint32_t next_gid = 1;
       uint32_t next_pid = 1;
+      uint64_t inviter_xuid = 0;
+      std::string inviter_name;
       std::map<uint64_t, std::string> names;                  // userId -> gamertag
       std::map<uint64_t, std::string> xuids;                  // userId -> XUID (decimal)
       bool data_loaded = false;
@@ -846,6 +852,38 @@ namespace ao2::ea
                 {"personaName", name_},
                 {"entitledGameFeatureWrappers.[]", "0"}});
         }
+        else if (p.type == "acct" && txn == "NuLookupUserInfo")
+        {
+          // MP resolves the inviter by XUID locally after remote Theater GDAT.
+          Fields result = {{"TXN", txn}};
+          unsigned found = 0;
+          {
+            std::lock_guard lock(state().mutex);
+            auto &st = state();
+            const auto count = std::min<uint64_t>(64, ToU64(Get(p.fields, "userInfo.[]")));
+            for (unsigned i = 0; i < count; ++i)
+            {
+              auto key = "userInfo." + std::to_string(i) + ".";
+              auto xuid = Get(p.fields, key + "xuid");
+              auto number = ToU64(xuid);
+              if (!number) continue;
+              auto uid = number & 0x7FFFFFFF;
+              std::string name;
+              if (number == st.inviter_xuid) name = st.inviter_name;
+              else if (auto x = st.xuids.find(uid); x != st.xuids.end() && ToU64(x->second) == number)
+                name = st.names[uid];
+              if (name.empty()) continue;
+              auto prefix = "userInfo." + std::to_string(found++) + ".";
+              Set(result, prefix + "userName", name);
+              Set(result, prefix + "userId", std::to_string(uid));
+              Set(result, prefix + "masterUserId", std::to_string(uid));
+              Set(result, prefix + "xuid", xuid);
+              Set(result, prefix + "namespace", "xbox");
+            }
+          }
+          Set(result, "userInfo.[]", std::to_string(found));
+          Send("acct", reply, result);
+        }
         else if (p.type == "asso" && txn == "GetAssociations")
         {
           // Friends / blocked / recent partners lists: empty.
@@ -1022,6 +1060,41 @@ namespace ao2::ea
     // Theater: lobby
     // ---------------------------------------------------------------------
 
+    std::atomic<uint32_t> mp_server{0};
+    std::vector<uint32_t> mp_guests; // under state().mutex
+
+    // One return stream per local Theater client. FESL, career data and
+    // account state remain local. The remote host owns the match roster.
+    class RemoteTheater final : public Conn
+    {
+      std::weak_ptr<Conn> client_;
+      std::atomic<bool> stopped_{false};
+    public:
+      const uint32_t local_gid, host_gid;
+      RemoteTheater(SOCKET s, std::weak_ptr<Conn> client, uint32_t local, uint32_t host)
+          : Conn(s, "STEAM-MP"), client_(client), local_gid(local), host_gid(host) {}
+      void Stop()
+      {
+        stopped_ = true;
+        shutdown(socket_, 2);
+      }
+      void OnPacket(const Packet &p) override
+      {
+        if (stopped_ || peer_ip() != mp_server || p.type == "CONN" || p.type == "USER" || p.type == "PING")
+          return;
+        if (auto client = client_.lock(); client && !client->closed())
+        {
+          Fields fields = p.fields;
+          if (local_gid && ToU64(Get(fields, "GID")) == host_gid)
+            Set(fields, "GID", std::to_string(local_gid));
+          client->Send(p.type, p.flags, fields);
+#ifdef AO2_STEAM
+          if (p.type == "PLVT" && steam::MpRunning()) steam::LeaveMpRoom();
+#endif
+        }
+      }
+    };
+
     class TheaterConn : public Conn
     {
     public:
@@ -1073,8 +1146,13 @@ namespace ao2::ea
 
       void OnClose() override
       {
+        if (remote_) remote_->Stop();
         RemoveHostedGame(gid_);
         std::lock_guard lock(state().mutex);
+        std::erase_if(state().lan_clients, [this](const auto &entry) {
+          auto client = entry.second.lock();
+          return !client || client.get() == this;
+        });
         for (auto &[gid, game] : state().games)
         {
           std::erase_if(game.players, [&](const Player &pl) { return pl.connection.lock().get() == this; });
@@ -1136,11 +1214,182 @@ namespace ao2::ea
             d.emplace_back(k, v);
           }
         }
+        auto grant = game.invited.find(uid_);
+        if (grant != game.invited.end() && grant->second.lock().get() == this)
+          Set(d, "B-U-Private", "false");
         return d;
+      }
+
+      void OnIdle() override
+      {
+        if (remote_ && (remote_->peer_ip() != mp_server.load() || remote_->closed()))
+        {
+          remote_->Stop();
+          remote_.reset();
+        }
+      }
+
+      struct BrowserRoom
+      {
+        uint64_t lobby;
+        uint32_t gid, ip;
+      };
+      std::map<uint32_t, BrowserRoom> browser_;
+      uint32_t next_browser_gid_ = 0x40000000;
+      uint32_t selected_ = 0, target_ = 0;
+
+#ifdef AO2_STEAM
+      // This reader is dedicated to one local Theater connection. Steam
+      // pumps callbacks on its own thread while we wait for a fresh list.
+      void BrowseSteam(const Fields &filters, const std::string &tid, std::vector<Fields> &found)
+      {
+        if (!steam::Refreshing()) steam::RefreshLobbies();
+        auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (steam::Refreshing() && std::chrono::steady_clock::now() < until)
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        auto rooms = steam::Lobbies();
+        std::stable_sort(rooms.begin(), rooms.end(), [](const auto &a, const auto &b) {
+          return steam::QuickScore(a) < steam::QuickScore(b);
+        });
+        const bool quick = steam::NativeQuickSearch();
+        auto old = std::move(browser_);
+        browser_.clear();
+        for (const auto &r : rooms)
+        {
+          if (!r.versus || r.own || r.is_private || r.in_game || r.build != steam::kProtocol ||
+              !steam::IsVirtual(r.host_ip) || r.players < 1 || r.max > 12 || r.players >= r.max ||
+              r.name.empty() || r.name.size() > 64 || r.name.find_first_of("\r\n") != std::string::npos ||
+              r.rules.size() > 3800 || r.rules.find('\r') != std::string::npos) continue;
+          Fields attributes;
+          for (size_t pos = 0, end; (end = r.rules.find('\n', pos)) != std::string::npos; pos = end + 1)
+          {
+            auto line = r.rules.substr(pos, end - pos);
+            auto eq = line.find('=');
+            if (eq == std::string::npos || eq > 64 || line.size() - eq > 257) continue;
+            auto key = line.substr(0, eq);
+            if (key == "GID" || key == "HU" || key == "B-version" || key.starts_with("B-U-"))
+              Set(attributes, key, line.substr(eq + 1));
+          }
+          auto gid = ToU64(Get(attributes, "GID"));
+          if (!gid || gid > 0xFFFFFFFFull || PrivateGame(attributes)) continue;
+          if (Get(attributes, "B-U-Mode").empty()) Set(attributes, "B-U-Mode", "VERSUS");
+          bool match = true;
+          for (const auto &[key, value] : filters)
+          {
+            if (!key.starts_with("FILTER-ATTR-U-") || value.empty() || value == "*" || value == "-1") continue;
+            auto actual = Get(attributes, "B-" + key.substr(std::string_view("FILTER-ATTR-").size()));
+            if (!actual.empty() && actual != value) match = false;
+          }
+          const auto minimum = Get(filters, "FILTER-MIN-SIZE");
+          if (!match || (minimum != "-1" && ToU64(minimum) > uint64_t(r.max - r.players))) continue;
+          uint32_t id = 0;
+          for (const auto &[prev, room] : old)
+            if (room.lobby == r.id && room.gid == gid) id = prev;
+          if (!id) id = next_browser_gid_++;
+          browser_[id] = {r.id, uint32_t(gid), r.host_ip};
+          Set(attributes, "GID", std::to_string(id));
+          auto players = std::to_string(r.players);
+          Fields row = {{"TID", tid}, {"LID", Get(filters, "LID", "1")}, {"HN", r.name}, {"N", r.name},
+                        {"I", IpString(r.host_ip)}, {"P", "1000"}, {"JP", players}, {"QP", "0"},
+                        {"AP", players}, {"MP", std::to_string(r.max)}, {"PL", "XBOX360"}, {"TYPE", "G"},
+                        {"J", "O"}, {"F", "0"}, {"NF", "0"}, {"PW", "0"}};
+          row.insert(row.end(), attributes.begin(), attributes.end());
+          found.push_back(std::move(row));
+          if (quick) break;
+        }
+        Log("Steam Browse: %zu matches", browser_.size());
+      }
+#endif
+
+      bool ForwardMp(const Packet &p)
+      {
+        if (tunneled_ || !IsLoopback(peer_ip()) || p.type == "CONN" || p.type == "USER" || p.type == "PING")
+          return false;
+        OnIdle();
+        auto fail = [&]() {
+          SendT(p.type, {{"TID", Get(p.fields, "TID", "0")}}, "ngam");
+          return true;
+        };
+#ifdef AO2_STEAM
+        if (steam::MpRunning() && !gid_)
+        {
+          // An older host may lack auto-entry metadata. In that case
+          // Browse still lists its private game over the selected tunnel.
+          const bool fallback = steam::MpEntryState() == steam::MpEntry::Failed;
+          if (((p.type == "GLST" && !fallback) || p.type == "CGAM") && (selected_ || mp_server))
+          {
+            if (remote_) remote_->Stop();
+            remote_.reset();
+            selected_ = target_ = 0;
+            if (mp_server) steam::LeaveMpRoom();
+            return false;
+          }
+          if (selected_ && (!mp_server || !browser_.contains(selected_) ||
+                            browser_.at(selected_).ip != mp_server))
+          {
+            if (remote_) remote_->Stop();
+            remote_.reset();
+            selected_ = target_ = 0;
+          }
+          auto id = ToU64(Get(p.fields, "GID"));
+          if ((p.type == "GDAT" || p.type == "EGAM") && id >= 0x40000000 && id <= 0xFFFFFFFFull)
+          {
+            auto it = browser_.find(uint32_t(id));
+            if (it == browser_.end()) return fail();
+            const auto &room = it->second;
+            if (!steam::JoinFromBrowser(room.lobby) || mp_server != room.ip) return fail();
+            if (remote_ && remote_->local_gid != id)
+            {
+              remote_->Stop();
+              remote_.reset();
+            }
+            selected_ = uint32_t(id);
+            target_ = room.gid;
+          }
+        }
+#endif
+        uint32_t ip = mp_server.load();
+        if (!ip || gid_) return false;
+        if (p.type == "CGAM") return fail();
+        if (!remote_)
+        {
+          sockaddr_in a = {};
+          a.sin_family = AF_INET;
+          a.sin_addr.s_addr = ip;
+          a.sin_port = htons(kTheaterPort);
+          SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+          if (s == INVALID_SOCKET) return fail();
+          if (connect(s, reinterpret_cast<sockaddr *>(&a), sizeof(a)) != 0)
+          {
+            closesocket(s);
+            return fail();
+          }
+          remote_ = std::make_shared<RemoteTheater>(s, self(), selected_, target_);
+          remote_->Send("CONN", 0x40000000, {{"PROT", "2"}, {"PROD", "ao3-360"}, {"TID", "1"}});
+          remote_->Send("USER", 0x40000000, {{"NAME", name_}, {"LKEY", "AO2LKEY" + std::to_string(uid_)}, {"TID", "2"}});
+          std::thread([r = remote_] { r->Run(); }).detach();
+        }
+        Fields fields = p.fields;
+        if (selected_ && ToU64(Get(fields, "GID")) == selected_)
+          Set(fields, "GID", std::to_string(target_));
+        if (p.type == "EGAM")
+        {
+          std::lock_guard lock(state().mutex);
+          auto x = state().xuids.find(uid_);
+          if (x != state().xuids.end()) Set(fields, "R-U-XUID", x->second);
+          // MP sends USER after resolving the invite, without GID or XUID.
+          // Preserve the exact host identity even when gamertags collide.
+          if (!ToU64(Get(fields, "GID")) && state().inviter_xuid &&
+              Get(fields, "USER") == state().inviter_name)
+            Set(fields, "XUID", std::to_string(state().inviter_xuid));
+        }
+        if (!remote_->Send(p.type, p.flags, fields)) return fail();
+        return true;
       }
 
       void OnPacket(const Packet &p) override
       {
+        if (ForwardMp(p)) return;
         const Fields &f = p.fields;
         std::string tid = Get(f, "TID", "0");
         const std::string &t = p.type;
@@ -1163,6 +1412,8 @@ namespace ao2::ea
           {
             std::lock_guard lock(st.mutex);
             auto it = st.names.find(uid_);
+            if (uid_ && it != st.names.end() && !tunneled_ && REXCVAR_GET(ao2_net_mode) == "lan")
+              st.lan_clients[uid_] = self();
             name_ = Get(f, "NAME");
             if (name_.empty())
             {
@@ -1181,6 +1432,14 @@ namespace ao2::ea
             std::lock_guard lock(st.mutex);
             count = st.games.size();
           }
+#ifdef AO2_STEAM
+          if (steam::MpRunning() && IsLoopback(peer_ip()) && !tunneled_ && !gid_ && !count)
+          {
+            std::vector<Fields> rows;
+            BrowseSteam(f, tid, rows);
+            count = rows.size();
+          }
+#endif
           Send("LLST", 0, {{"TID", tid}, {"NUM-LOBBIES", "1"}});
           Send("LDAT", 0,
                {{"TID", tid},
@@ -1203,6 +1462,12 @@ namespace ao2::ea
               players += g.Joined();
             }
           }
+#ifdef AO2_STEAM
+          if (steam::MpRunning() && IsLoopback(peer_ip()) && !tunneled_ && !gid_)
+            for (const auto &room : steam::Lobbies())
+              if (room.versus && room.build == steam::kProtocol && !room.own && !room.is_private &&
+                  room.players > 0 && room.players <= 12) players += room.players;
+#endif
           Send("PCNT", 0, {{"TID", tid}, {"LID", Get(f, "LID", "1")}, {"COUNT", std::to_string(players)}});
         }
         else if (t == "CGAM")
@@ -1261,14 +1526,21 @@ namespace ao2::ea
             for (const auto &[gid, g] : st.games)
             {
               uint64_t max = ToU64(Get(g.fields, "MAX-PLAYERS", "2"), 2);
+              auto grant = g.invited.find(uid_);
+              const bool invited = grant != g.invited.end() && grant->second.lock().get() == this;
               if (g.host.get() == this || g.host->closed() || uint64_t(g.Joined()) >= max ||
-                  (not_private && PrivateGame(g.fields)))
+                  (not_private && !invited && PrivateGame(g.fields) &&
+                   std::find(mp_guests.begin(), mp_guests.end(), peer_ip()) == mp_guests.end()))
               {
                 continue;
               }
               found.push_back(Summary(g, tid));
             }
           }
+#ifdef AO2_STEAM
+          if (steam::MpRunning() && IsLoopback(peer_ip()) && !tunneled_ && !gid_ && !LocalMpRoom().gid)
+            BrowseSteam(f, tid, found);
+#endif
           std::string n = std::to_string(found.size());
           Send("GLST", 0,
                {{"TID", tid},
@@ -1300,6 +1572,10 @@ namespace ao2::ea
             if (it != st.games.end())
             {
               d = Summary(it->second, tid);
+              // MP uses this invite lookup to choose the executable. Extraction
+              // runs in Versus too. Keep the actual room mode for list searches.
+              if (!Get(f, "XUID").empty() && Get(d, "B-U-Mode") == "EXTRACTION")
+                Set(d, "B-U-Mode", "VERSUS");
               det = {{"TID", tid}, {"LID", "1"}, {"GID", std::to_string(gid)}, {"UGID", Get(it->second.fields, "UGID")}};
               players = it->second.players;
             }
@@ -1381,7 +1657,7 @@ namespace ao2::ea
         for (const auto &[id, g] : st.games)
         {
           auto x = g.host ? st.xuids.find(g.host->uid()) : st.xuids.end();
-          if (x != st.xuids.end() && x->second == xuid && !g.host->closed())
+          if (x != st.xuids.end() && ToU64(xuid) && ToU64(x->second) == ToU64(xuid) && !g.host->closed())
           {
             return id;
           }
@@ -1412,6 +1688,16 @@ namespace ao2::ea
             // inviter's XUID (TYPE=G, then TYPE=P) - the game that player hosts.
             gid = GameOfHost(Get(f, "XUID"));
             Log("%s enters game %u by its host's XUID (invite)", name_.c_str(), gid);
+          }
+          if (!gid && Get(f, "XUID").empty() && !Get(f, "USER").empty())
+          {
+            auto name = Get(f, "USER");
+            for (const auto &[id, game] : st.games)
+              if (game.host && !game.host->closed() && game.host->name() == name)
+              {
+                if (gid) { gid = 0; break; }
+                gid = id;
+              }
           }
           if (!gid)
           {
@@ -1547,6 +1833,7 @@ namespace ao2::ea
 
     private:
       uint64_t uid_ = 0;
+      std::shared_ptr<RemoteTheater> remote_;
       uint32_t gid_ = 0;
       std::atomic<uint32_t> own_ip_{0}; // the address in the player's own XNADDR (EGAM)
     };
@@ -2202,6 +2489,93 @@ namespace ao2::ea
   }
 
   void LogMessage(const std::string &text) { Log("%s", text.c_str()); }
+
+  void SetMpInviter(uint64_t xuid, const std::string &name)
+  {
+    std::lock_guard lock(state().mutex);
+    state().inviter_xuid = xuid;
+    state().inviter_name = name;
+  }
+
+  void SelectMpServer(uint32_t ip)
+  {
+    SetMpInviter(0, {});
+    mp_server = steam::IsVirtual(ip) ? ip : 0;
+    Log("Steam MP server: %s", IpString(mp_server.load()).c_str());
+  }
+
+  uint32_t MpServer() { return mp_server.load(); }
+
+  void SetMpGuests(std::vector<uint32_t> guests)
+  {
+    std::lock_guard lock(state().mutex);
+    mp_guests = std::move(guests);
+  }
+
+  std::vector<LanGuest> LanGuests(uint32_t gid)
+  {
+    std::vector<LanGuest> result;
+    auto &st = state();
+    std::lock_guard lock(st.mutex);
+    auto it = st.games.find(gid);
+    if (it == st.games.end()) return result;
+    const auto &game = it->second;
+    for (auto &[uid, ref] : st.lan_clients)
+    {
+      auto client = ref.lock();
+      if (!client || client->closed() || client == game.host || client->uid() != uid ||
+          std::any_of(game.players.begin(), game.players.end(), [uid](const Player &p) { return p.uid == uid; }))
+        continue;
+      auto grant = game.invited.find(uid);
+      result.push_back({uid, client->name(), grant != game.invited.end() && grant->second.lock() == client});
+    }
+    return result;
+  }
+
+  bool InviteLanGuest(uint32_t gid, uint64_t uid)
+  {
+    auto &st = state();
+    std::lock_guard lock(st.mutex);
+    auto it = st.games.find(gid);
+    auto guest = st.lan_clients.find(uid);
+    if (it == st.games.end() || guest == st.lan_clients.end()) return false;
+    auto client = guest->second.lock();
+    auto &game = it->second;
+    if (!client || client->closed() || client == game.host || client->uid() != uid ||
+        uint64_t(game.Joined()) >= ToU64(Get(game.fields, "MAX-PLAYERS"), 2)) return false;
+    game.invited[uid] = client;
+    Log("LAN Browse: game %u visible to %s", gid, client->name().c_str());
+    return true;
+  }
+
+  MpRoom LocalMpRoom()
+  {
+    std::lock_guard lock(state().mutex);
+    for (auto &[gid, g] : state().games)
+    {
+      if (!g.host || !IsLoopback(g.host->peer_ip()) || g.host->closed()) continue;
+      MpRoom room;
+      room.gid = gid;
+      room.name = g.host->name();
+      // Only public browser attributes. Tickets, session keys and player
+      // addresses stay on the private Theater connection.
+      room.browser_data = "GID=" + std::to_string(gid) + "\nHU=" + std::to_string(g.host->uid()) + "\n";
+      for (const auto &[key, value] : g.fields)
+      {
+        if ((key == "B-version" || key.starts_with("B-U-")) && key.size() <= 64 && value.size() <= 256 &&
+            key.find_first_of("=\r\n") == std::string::npos && value.find_first_of("\r\n") == std::string::npos &&
+            room.browser_data.size() + key.size() + value.size() < 3800)
+          room.browser_data += key + "=" + value + "\n";
+      }
+      room.mode = Get(g.fields, "B-U-Mode", "VERSUS");
+      room.map = Get(g.fields, "B-U-Map");
+      room.players = g.Joined();
+      room.capacity = int(std::clamp<uint64_t>(ToU64(Get(g.fields, "MAX-PLAYERS"), 2), 2, 12));
+      room.friends_only = PrivateGame(g.fields);
+      return room;
+    }
+    return {};
+  }
 
   bool FindHostedGame(const std::string &host_name, HostedGame *out)
   {

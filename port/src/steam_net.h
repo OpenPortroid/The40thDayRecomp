@@ -3,6 +3,7 @@
 // from the first game's port (ArmyOfTwoRecompilation aot/src/steam_net.*).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -20,7 +21,27 @@ namespace ao2::steam
 
   // Starts Steam (ao2_steam) and its thread. Call once at startup, after
   // ao2::invite::Start. Without the Steam client nothing happens.
-  void Start();
+  void Start(bool multiplayer = false);
+  void LeaveMpRoom();
+  bool MpRunning();
+  bool JoinFromBrowser(uint64_t lobby);
+  void OpenMpGuide(bool invite);
+  void StartMpSearch(bool quick);
+  void CancelMpSearch();
+  bool NativeQuickSearch();
+  struct MpInvite {
+    uint64_t host = 0, session = 0;
+    std::array<uint8_t, 36> address{};
+  };
+  enum class MpEntry { Idle, Waiting, Notified, Read, Failed };
+  MpEntry MpEntryState();
+  bool ReadMpInvite(MpInvite &out);
+  struct MpMember {
+    uint64_t id;
+    std::string name;
+    bool host;
+  };
+  std::vector<MpMember> MpMembers();
 
   // Whether Steam runs (signed in), and as whom.
   bool Running();
@@ -86,6 +107,7 @@ namespace ao2::steam
   struct Lobby
   {
     uint64_t id = 0;
+    uint32_t host_ip = 0;
     std::string name;
     std::string build;
     std::string map;
@@ -94,6 +116,7 @@ namespace ao2::steam
     bool versus = false;
     bool is_private = false;
     bool in_game = false;
+    std::string mode;
     bool joined = false; // this player's lobby (hosted or joined)
     bool own = false;    // ... the one it hosts
     int players = 0;
@@ -139,10 +162,8 @@ namespace ao2::steam
   CodeJoin CodeJoinState();
   std::string CodeJoinHost(); // the host's Steam name, once it answered
 
-  // A public quick match over Steam: the open Steam lobby of the same mode
-  // and build that QuickScore picks (fullest, good ping) is joined; true once
-  // its invite was accepted, false (at once, or after ~15 s) when there is
-  // none or it did not work out. Not wired to the game's own quick match yet
-  // (the first game's ea::SetQuickMatchHook, GLST with nothing found).
-  bool QuickMatch(const std::string &mode);
+  inline constexpr char kProtocol[] = "ao40-tu3-1";
+  enum class QuickStatus { Idle, Searching, Joining, Accepted, Failed };
+  void QuickMatch(const std::string &mode = "campaign");
+  QuickStatus QuickState();
 } // namespace ao2::steam

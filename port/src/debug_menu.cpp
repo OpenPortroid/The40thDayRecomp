@@ -82,6 +82,7 @@ REXCVAR_DEFINE_DOUBLE(ao2_game_speed, 1.0, "Cheats",
                       "Debug: game speed (WorldInfo.TimeDilation, as UE3's slomo), single player only; 1 = normal")
     .range(0.05, 8.0);
 
+REXCVAR_DECLARE(std::string, ao2_net_mode);
 REXCVAR_DECLARE(bool, ao2_god_mode);
 REXCVAR_DECLARE(bool, ao2_god_partner);
 REXCVAR_DECLARE(bool, ao2_infinite_ammo);
@@ -2078,13 +2079,53 @@ namespace
         return;
       }
       lobby_pending = false;
+      using ao2::steam::QuickStatus;
+      auto quick = ao2::steam::QuickState();
+      bool busy = quick == QuickStatus::Searching || quick == QuickStatus::Joining ||
+                  ao2::steam::CodeJoinState() == ao2::steam::CodeJoin::kKnocking;
+      ImGui::BeginDisabled(busy);
+      if (ImGui::Button(L("Quick match", "Быстрая игра")))
+        ao2::steam::QuickMatch();
+      ImGui::SameLine();
+      bool loading = ao2::steam::Refreshing();
+      ImGui::BeginDisabled(loading);
+      if (ImGui::Button(L("Refresh lobbies", "Обновить лобби")))
+        ao2::steam::RefreshLobbies();
+      ImGui::EndDisabled();
+      if (quick == QuickStatus::Searching || loading)
+        Hint(L("Looking for lobbies…", "Ищем лобби…"));
+      else if (quick == QuickStatus::Joining)
+        Hint(L("Waiting for an invitation…", "Ждём приглашения…"));
+      else if (quick == QuickStatus::Failed)
+        Hint(L("No available match. Try again.", "Не удалось найти игру. Повторите поиск."));
+      static bool first = true;
+      if (first && !busy && !loading)
+      {
+        first = false;
+        ao2::steam::RefreshLobbies();
+      }
+      for (const auto &room : ao2::steam::Lobbies())
+      {
+        if (room.own || room.joined || room.versus || room.build != ao2::steam::kProtocol ||
+            room.in_game || room.players < 1 || room.players >= room.max)
+          continue;
+        ImGui::PushID(std::to_string(room.id).c_str());
+        if (ImGui::Button(L("Join", "Войти")))
+          ao2::steam::JoinLobby(room.id);
+        ImGui::SameLine();
+        auto mission = ao2::steam::MissionName(room.map, false);
+        std::string ping = room.ping < 0 ? "?" : std::to_string(room.ping);
+        ImGui::Text("%s  %s  %d/%d  %s ms%s", room.name.c_str(), mission.c_str(), room.players, room.max,
+                    ping.c_str(), room.is_private ? L(" (friends)", " (друзья)") : "");
+        ImGui::PopID();
+      }
+      ImGui::EndDisabled();
       Hint(L("Create an online co-op lobby to invite a friend, or enter the host's code to join.",
              "Создайте лобби онлайн-кооператива, чтобы пригласить друга, или введите код хозяина для подключения."));
       using ao2::steam::CodeJoin;
       static char code[32] = {};
       static bool invalid = false;
-      auto state = ao2::steam::CodeJoinState();
-      ImGui::BeginDisabled(state == CodeJoin::kKnocking);
+      ImGui::BeginDisabled(busy);
       bool enter = ImGui::InputTextWithHint("##hostcode", "ABC-DEFG", code, sizeof(code), ImGuiInputTextFlags_EnterReturnsTrue);
       if (ImGui::IsItemEdited())
         invalid = false;
@@ -2120,7 +2161,8 @@ namespace
                                          : L("not in an online game", "не в онлайн-игре");
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(network ? ui::kGreen : ui::kMuted), "%s", state);
       ImGui::TextDisabled(L("Players in the session: %u", "Игроков в сессии: %u"), players);
-      SteamInvites(players);
+      if (REXCVAR_GET(ao2_net_mode) == "steam")
+        SteamInvites(players);
       std::string players_key = REXCVAR_GET(ao2_players_key);
       std::string open_label =
           std::string(L("Players window", "Окно игроков")) + (players_key.empty() ? "" : "  (" + players_key + ")");

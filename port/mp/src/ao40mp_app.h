@@ -11,7 +11,9 @@
 #include <rex/system/gpu_plugin.h>
 
 #include "log_files.h"
+#include "hang_watchdog.h"
 #include "ea_server.h"
+#include "steam_net.h"
 #include "mp_launch.h"
 #include "gpu/native/native_graphics_system.h"
 #include "gpu/native/renderer.h"
@@ -53,6 +55,7 @@ public:
 
   void OnPostSetup() override
   {
+    ao2::hang::InstallCrashHandler();
     utils::LoadSettingsFiles();
     auto settings = utils::SettingsDir() / "versus.toml";
     if (std::filesystem::exists(settings)) rex::cvar::LoadConfig(settings);
@@ -70,7 +73,15 @@ public:
     ao2::mp::SetGameRoot(game_data_root());
     ao2::MountUtilityDrive(runtime());
     ao2::actionkeys::MountInputConfig(runtime());
+    const bool steam = rex::cvar::GetFlagByName("ao2_net_mode") == "steam";
+    if (steam)
+    {
+      rex::cvar::SetFlagByName("ao2_coop_host", "");
+      rex::cvar::SetFlagByName("ao2_coop_server", "true");
+      rex::cvar::SetFlagByName("net_title_server_ip", "127.0.0.1");
+    }
     ao2::ea::Start();
+    if (steam) ao2::steam::Start(true);
     if (window())
     {
       ao2::gpu::SetPresentWindow(window()->GetNativeWindowHandle());

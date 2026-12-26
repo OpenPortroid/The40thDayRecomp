@@ -12,6 +12,29 @@ namespace ao2::ea
   // server in this process. Call once at startup, before the game goes online.
   void Start();
 
+  // MP signs in before the menu opens. Keep that login and switch the
+  // Theater connection when the player selects a Steam room.
+  struct MpRoom
+  {
+    std::string name, map, mode, browser_data;
+    int players = 0, capacity = 0;
+    bool friends_only = false;
+    uint32_t gid = 0;
+  };
+  MpRoom LocalMpRoom();
+  struct LanGuest
+  {
+    uint64_t uid;
+    std::string name;
+    bool invited;
+  };
+  std::vector<LanGuest> LanGuests(uint32_t gid);
+  bool InviteLanGuest(uint32_t gid, uint64_t uid);
+  void SetMpInviter(uint64_t xuid, const std::string &name);
+  void SelectMpServer(uint32_t ip);
+  uint32_t MpServer();
+  void SetMpGuests(std::vector<uint32_t> guests);
+
   // The server alone (the standalone server is in ArmyOfTwoOpenPortroid, ao2/lobby/):
   // listens on TCP 18131, 18485 and 13505 on all interfaces. Embedded LAN can
   // advertise an alternate Messenger port. Failure releases all TCP listeners.

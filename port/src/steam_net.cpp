@@ -218,12 +218,15 @@ namespace ao2::steam
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #include <steam/steam_api.h>
+#include <rex/system/kernel_state.h>
 #pragma clang diagnostic pop
 
 namespace
 {
   using Clock = std::chrono::steady_clock;
 
+  bool multiplayer = false; // set before starting the Steam thread
+  std::atomic<bool> leave_mp{false};
   constexpr uint16_t kTcpPorts[] = {18131, 18485, 13505}; // the lobby server (FESL, Theater, Messenger)
   constexpr uint16_t kGamePort = 1000;                    // VDP
   constexpr const char *kAppId = "480";
@@ -324,6 +327,9 @@ namespace
   struct Shared
   {
     std::mutex mutex;
+    ao2::steam::MpInvite mp_invite;
+    ao2::steam::MpEntry entry = ao2::steam::MpEntry::Idle;
+    std::vector<ao2::steam::MpMember> roster;
     std::vector<uint32_t> peer_ips;
     std::map<uint32_t, uint64_t> peer_ids; // virtual address -> SteamID
     uint64_t profile = 0;                  // a Steam profile to show in the overlay (OpenProfile)
@@ -334,6 +340,10 @@ namespace
     std::vector<ao2::steam::Lobby> lobbies;
     bool refresh = false;
     bool refreshing = false;
+    Clock::time_point native_quick_until{};
+    uint64_t browser_join = 0;
+    bool friends_dialog = false;
+    Clock::time_point invite_until{};
     uint64_t join = 0;
     uint64_t lobby = 0; // the lobby this game is in
     bool own_lobby = false; // ... it hosts
@@ -394,7 +404,8 @@ namespace
     uint64_t id = 0;
     uint32_t ip = 0;
     std::string name;
-    std::map<uint16_t, SOCKET> udp; // bound to ip:port
+    std::map<uint16_t, SOCKET> udp;
+    std::map<uint16_t, Clock::time_point> reply_ports;
     std::vector<std::pair<SOCKET, uint16_t>> listeners;
   };
 
@@ -494,6 +505,17 @@ namespace
     uint32_t SelfIp() const { return self_ip_; }
     uint64_t Self() const { return self_; }
 
+    void SetRoomPeers(std::vector<uint64_t> ids, bool host)
+    {
+      room_peers_ = std::move(ids);
+      hosting_mp_ = host;
+      std::erase_if(tunnels_, [&](auto &t) {
+        if (InRoom(t->peer)) return false;
+        Close(*t, "left Steam room");
+        return true;
+      });
+    }
+
     // One pass: local sockets, then Steam.
     void Pump()
     {
@@ -514,6 +536,11 @@ namespace
         {
           // A peer's game connects to our lobby server: connect to it from
           // the peer's address.
+          if (multiplayer && (!hosting_mp_ || ls->second != 18485 || !InRoom(peer)))
+          {
+            SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
+            return;
+          }
           Peer *p = AddPeer(peer);
           SOCKET s = p ? socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) : INVALID_SOCKET;
           sockaddr_in from = Sockaddr(p ? p->ip : 0, 0);
@@ -563,6 +590,13 @@ namespace
     }
 
   private:
+    bool hosting_mp_ = false;
+    std::vector<uint64_t> room_peers_;
+    bool InRoom(uint64_t id) const
+    {
+      return std::find(room_peers_.begin(), room_peers_.end(), id) != room_peers_.end();
+    }
+
     Tunnel *Find(HSteamNetConnection conn)
     {
       for (auto &t : tunnels_)
@@ -636,6 +670,11 @@ namespace
           {
             continue;
           }
+          if (multiplayer && (port != 18485 || !InRoom(p.id) || p.ip != ao2::ea::MpServer()))
+          {
+            closesocket(s);
+            continue;
+          }
           NonBlocking(s);
           BOOL on = TRUE;
           setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&on), sizeof(on));
@@ -644,6 +683,12 @@ namespace
           t->local = s;
           t->local_up = true;
           t->conn = SteamNetworkingSockets()->ConnectP2P(id, port, 0, nullptr);
+          if (t->conn == k_HSteamNetConnection_Invalid)
+          {
+            closesocket(s);
+            Log("TCP %u: ConnectP2P failed", port);
+            continue;
+          }
           t->peer = p.id;
           t->port = port;
           Log("TCP %u to %s: connecting", port, p.name.c_str());
@@ -661,7 +706,9 @@ namespace
           {
             break;
           }
+          if (multiplayer && !InRoom(p.id)) continue;
           uint16_t src = ntohs(from.sin_port);
+          p.reply_ports[src] = Clock::now() + std::chrono::seconds(30);
           std::memcpy(buf, &src, 2);
           std::memcpy(buf + 2, &port, 2);
           SteamNetworkingIdentity id = Identity(p.id);
@@ -719,13 +766,21 @@ namespace
       for (int i = 0; i < n; ++i)
       {
         SteamNetworkingMessage_t *m = msgs[i];
-        if (m->m_cbSize >= 4)
+        if (m->m_cbSize >= 4 && (!multiplayer || InRoom(m->m_identityPeer.GetSteamID64())))
         {
           if (Peer *p = AddPeer(m->m_identityPeer.GetSteamID64()))
           {
             uint16_t src, dst;
             std::memcpy(&src, m->m_pData, 2);
             std::memcpy(&dst, static_cast<const char *>(m->m_pData) + 2, 2);
+            // Only deliver to a game service or a port that sent a request to this peer.
+            auto reply = p->reply_ports.find(dst);
+            if (!src || (dst != kGamePort && dst != PresencePort() && dst != DiscoveryPort() &&
+                         (reply == p->reply_ports.end() || reply->second < Clock::now())))
+            {
+              m->Release();
+              continue;
+            }
             SOCKET s = Udp(*p, src);
             if (s != INVALID_SOCKET)
             {
@@ -828,17 +883,99 @@ namespace
   public:
     Bridge bridge;
 
+    void SyncMpRoom()
+    {
+      CSteamID room(lobby_);
+      auto *mm = SteamMatchmaking();
+      std::vector<uint64_t> ids;
+      std::vector<uint32_t> guests;
+      std::vector<ao2::steam::MpMember> roster;
+      const int count = lobby_ ? mm->GetNumLobbyMembers(room) : 0;
+      for (int i = 0; i < count; ++i)
+      {
+        auto member = mm->GetLobbyMemberByIndex(room, i);
+        if (!member.IsValid()) continue;
+        auto id = member.ConvertToUint64();
+        roster.push_back({id, SteamFriends()->GetFriendPersonaName(member), member == mm->GetLobbyOwner(room)});
+        if (auto *peer = bridge.AddPeer(id))
+        {
+          ids.push_back(id);
+          if (own_lobby_) guests.push_back(peer->ip);
+        }
+      }
+      if (lobby_)
+        SteamFriends()->SetRichPresence("steam_player_group_size", std::to_string(roster.size()).c_str());
+      if (lobby_)
+        Log("MP roster: %zu Steam members, %zu remote peers", roster.size(), ids.size());
+      bridge.SetRoomPeers(std::move(ids), own_lobby_);
+      ao2::ea::SetMpGuests(std::move(guests));
+      std::lock_guard lock(shared().mutex);
+      shared().roster = std::move(roster);
+    }
+
     void Tick()
     {
       auto now = Clock::now();
+      if (requested_lobby_ && now >= request_until_)
+      {
+        requested_lobby_ = 0;
+        QuickFailed("lobby data timeout");
+      }
+      if (multiplayer && leave_mp.exchange(false) && !own_lobby_)
+      {
+        requested_lobby_ = knock_host_ = 0;
+        quick_call_.Cancel();
+        if (joining_)
+        {
+          join_call_.Cancel();
+          joining_ = false;
+          std::lock_guard lock(shared().mutex);
+          SteamMatchmaking()->LeaveLobby(CSteamID(shared().quick_lobby));
+        }
+        Leave();
+        std::lock_guard lock(shared().mutex);
+        shared().quick = Shared::Quick::kNone;
+        shared().browser_join = shared().join = shared().code_join = 0;
+        shared().code_state = ao2::steam::CodeJoin::kNone;
+      }
       Requests();
       if (now >= next_friends_)
       {
         next_friends_ = now + std::chrono::seconds(10);
         ScanFriends();
       }
+      if (multiplayer && now >= next_room_)
+      {
+        next_room_ = now + std::chrono::milliseconds(200);
+        if (lobby_ && !own_lobby_ &&
+            SteamMatchmaking()->GetLobbyOwner(CSteamID(lobby_)).ConvertToUint64() != lobby_host_)
+        {
+          Leave();
+          QuickFailed("Steam host disconnected");
+        }
+        const auto room = ao2::ea::LocalMpRoom();
+        ao2::steam::Hosting h;
+        h.on = room.gid != 0;
+        h.is_private = room.friends_only;
+        h.name = room.name;
+        h.players = room.players;
+        h.max = room.capacity;
+        h.map = room.map;
+        h.mode = room.mode;
+        h.rules = room.browser_data;
+        h.versus = true;
+        h.build = ao2::steam::kProtocol;
+        if (own_lobby_ && (room.gid != hosted_gid_ || room.friends_only != hosted_private_))
+          Leave();
+        if (room.gid && room.gid != hosted_gid_)
+          Log("MP game %u: %s %d/%d", room.gid, h.mode.c_str(), h.players, h.max);
+        hosted_gid_ = room.gid;
+        hosted_private_ = room.friends_only;
+        ao2::steam::SetHosting(h);
+      }
       UpdateHosting();
       PumpKnocks();
+      if (multiplayer && lobby_host_) PumpEntry(now);
       PollListed(now);
     }
 
@@ -902,13 +1039,87 @@ namespace
       knock_host_ = host.ConvertToUint64();
       knock_since_ = Clock::now();
       knock_next_ = knock_since_;
-      if (Peer *p = bridge.AddPeer(knock_host_))
+      if (Peer *p = bridge.AddPeer(knock_host_); p && !multiplayer)
       {
         // Its invite may come before its answer.
         std::lock_guard lock(shared().mutex);
         shared().auto_accept[p->ip] = Clock::now() + std::chrono::seconds(60);
       }
       Log("joining by code: knocking at %llu", (unsigned long long)knock_host_);
+    }
+
+    // Channel 1 is reliable. Bind each reply to this visit, even on a rejoin
+    // of the same lobby. Keep session details out of the public lobby data.
+    using Entry = ao2::steam::MpEntry;
+    std::string ticket_;
+    Clock::time_point next_entry_, entry_until_;
+
+    void PumpEntry(Clock::time_point now)
+    {
+      auto state = ao2::steam::MpEntryState();
+      if (state != Entry::Waiting && state != Entry::Notified) return;
+      if (now >= entry_until_)
+      {
+        std::lock_guard lock(shared().mutex);
+        if (shared().entry == state) shared().entry = Entry::Failed;
+        Log("MP auto join timed out (%s)", state == Entry::Waiting ? "host" : "title");
+        return;
+      }
+      if (state == Entry::Waiting && now >= next_entry_)
+      {
+        next_entry_ = now + std::chrono::seconds(2);
+        SendControl(lobby_host_, "mpentry " + ticket_);
+      }
+    }
+
+    void AnswerEntry(uint64_t from, const std::string &request)
+    {
+      if (!own_lobby_ || request.size() > 64 ||
+          !request.starts_with("mpentry " + std::to_string(lobby_) + " ")) return;
+      {
+        std::lock_guard lock(shared().mutex);
+        if (std::none_of(shared().roster.begin(), shared().roster.end(),
+                         [&](const auto &m) { return m.id == from; })) return;
+      }
+      auto room = ao2::ea::LocalMpRoom();
+      ao2::ea::HostedGame game;
+      if (!room.gid || room.gid != hosted_gid_ || room.players >= room.capacity ||
+          !ao2::ea::FindHostedGame(room.name, &game) || game.gid != room.gid || !game.host_xuid) return;
+      // Both endpoints are little-endian Windows builds.
+      std::string reply = "mpsession " + request.substr(8) + "\n";
+      reply.append(reinterpret_cast<const char *>(&game.host_xuid), 8);
+      reply.append(reinterpret_cast<const char *>(&game.session_id), 8);
+      reply.append(reinterpret_cast<const char *>(game.xnaddr.data()), 36);
+      SendControl(from, reply);
+      Log("MP sent invite for game %u", room.gid);
+    }
+
+    void AcceptEntry(uint64_t from, const std::string &text)
+    {
+      const auto ip = ao2::ea::MpServer();
+      const auto prefix = "mpsession " + ticket_ + "\n";
+      if (!ip || from != lobby_host_ || !text.starts_with(prefix) || text.size() != prefix.size() + 52 ||
+          ao2::steam::MpEntryState() != Entry::Waiting) return;
+      auto *ks = rex::system::kernel_state();
+      if (!ks) return;
+      const char *data = text.data() + prefix.size();
+      ao2::steam::MpInvite invite;
+      std::memcpy(&invite.host, data, 8);
+      std::memcpy(&invite.session, data + 8, 8);
+      if (!invite.host || !invite.session) return;
+      std::memcpy(invite.address.data(), data + 16, 36);
+      for (int offset : {0, 4, 16}) std::memcpy(invite.address.data() + offset, &ip, 4);
+      std::string name = SteamMatchmaking()->GetLobbyData(CSteamID(lobby_), "name");
+      if (name.empty() || name.size() > 64 || name.find_first_of("\r\n") != std::string::npos) return;
+      ao2::ea::SetMpInviter(invite.host, name);
+      {
+        std::lock_guard lock(shared().mutex);
+        shared().mp_invite = invite;
+        shared().entry = Entry::Notified;
+      }
+      entry_until_ = Clock::now() + std::chrono::seconds(15);
+      Log("MP auto join: XN_LIVE_INVITE_ACCEPTED");
+      ks->BroadcastNotification(0x02000002, 0);
     }
 
     void PumpKnocks()
@@ -924,7 +1135,7 @@ namespace
         }
         else
         {
-          SendControl(knock_host_, std::string("knock\n") + SteamFriends()->GetPersonaName());
+          SendControl(knock_host_, std::string(multiplayer ? "mpknock\n" : "knock\n") + SteamFriends()->GetPersonaName());
           knock_next_ = now + std::chrono::seconds(2);
         }
       }
@@ -936,13 +1147,43 @@ namespace
         std::string text(static_cast<const char *>(msgs[i]->m_pData), size_t(msgs[i]->m_cbSize));
         msgs[i]->Release();
         std::string word = text.substr(0, text.find('\n'));
-        if (word == "knock")
+        if (multiplayer && word.starts_with("mpentry "))
+          AnswerEntry(from, text);
+        else if (multiplayer && word.starts_with("mpsession "))
+          AcceptEntry(from, text);
+        else if (word == "mpknock" || (multiplayer && word == "knock"))
+        {
+          if (!multiplayer || !own_lobby_)
+            SendControl(from, "nogame");
+          else if (SteamMatchmaking()->GetNumLobbyMembers(CSteamID(lobby_)) >= SteamMatchmaking()->GetLobbyMemberLimit(CSteamID(lobby_)))
+            SendControl(from, "full");
+          else if (word == "mpknock")
+            SendControl(from, "room " + std::to_string(lobby_));
+          else
+            SendControl(from, "nogame");
+        }
+        else if (word == "knock")
         {
           OnKnock(from, text.size() > 6 ? text.substr(6) : std::string());
         }
         else if (from == knock_host_)
         {
           knock_host_ = 0;
+          if (multiplayer && word.starts_with("room "))
+          {
+            CSteamID room(std::strtoull(word.c_str() + 5, nullptr, 10));
+            if (room.IsLobby() && SteamMatchmaking()->RequestLobbyData(room))
+            {
+              requested_lobby_ = room.ConvertToUint64();
+              request_until_ = Clock::now() + std::chrono::seconds(15);
+              SetCodeState(ao2::steam::CodeJoin::kInvited);
+              std::lock_guard lock(shared().mutex);
+              shared().quick = Shared::Quick::kSearching;
+              quick_since_ = Clock::now();
+            }
+            else SetCodeState(ao2::steam::CodeJoin::kNoGame);
+            continue;
+          }
           std::string name = SteamFriends()->GetFriendPersonaName(CSteamID(from));
           Log("joining by code: %s answered %s", name.c_str(), word.c_str());
           SetCodeState(word == "invited" ? ao2::steam::CodeJoin::kInvited
@@ -1000,26 +1241,41 @@ namespace
 
     void Requests()
     {
-      bool refresh, invite_dialog, quick = false;
+      bool refresh, invite_dialog, friends_dialog, quick = false;
       uint64_t join, profile;
       uint32_t code;
       {
         auto &sh = shared();
         std::lock_guard lock(sh.mutex);
-        if (sh.quick == Shared::Quick::kWanted)
+        if (sh.refreshing && Clock::now() - refresh_since_ > std::chrono::seconds(20))
+        {
+          list_call_.Cancel();
+          sh.refreshing = false;
+        }
+        if (!sh.refreshing && sh.quick == Shared::Quick::kWanted)
         {
           sh.quick = Shared::Quick::kSearching;
           quick = true;
           quick_mode_ = sh.quick_mode;
+          quick_since_ = Clock::now();
         }
-        refresh = std::exchange(sh.refresh, false);
+        refresh = !sh.refreshing && sh.quick != Shared::Quick::kSearching && std::exchange(sh.refresh, false);
         join = std::exchange(sh.join, 0);
         code = std::exchange(sh.code_join, 0);
-        invite_dialog = std::exchange(sh.invite_dialog, false);
+        friends_dialog = std::exchange(sh.friends_dialog, false);
+        if (sh.invite_until != Clock::time_point{} && Clock::now() >= sh.invite_until)
+        {
+          sh.invite_dialog = false;
+          sh.invite_until = {};
+          friends_dialog = true;
+        }
+        invite_dialog = lobby_ && std::exchange(sh.invite_dialog, false);
+        if (invite_dialog) sh.invite_until = {};
         profile = std::exchange(sh.profile, 0);
         if (refresh)
         {
           sh.refreshing = true;
+          refresh_since_ = Clock::now();
         }
       }
       if (quick)
@@ -1028,7 +1284,10 @@ namespace
         SteamMatchmaking()->AddRequestLobbyListStringFilter(kKey, "1", k_ELobbyComparisonEqual);
         SteamMatchmaking()->AddRequestLobbyListStringFilter("private", "0", k_ELobbyComparisonEqual);
         SteamMatchmaking()->AddRequestLobbyListStringFilter("state", "lobby", k_ELobbyComparisonEqual);
-        SteamMatchmaking()->AddRequestLobbyListStringFilter("build", hosting_build_.c_str(), k_ELobbyComparisonEqual);
+        SteamMatchmaking()->AddRequestLobbyListStringFilter("build", ao2::steam::kProtocol, k_ELobbyComparisonEqual);
+        SteamMatchmaking()->AddRequestLobbyListStringFilter("mode", multiplayer ? "versus" : "coop", k_ELobbyComparisonEqual);
+        if (multiplayer && !quick_mode_.empty())
+          SteamMatchmaking()->AddRequestLobbyListStringFilter("umode", quick_mode_.c_str(), k_ELobbyComparisonEqual);
         SteamMatchmaking()->AddRequestLobbyListFilterSlotsAvailable(1);
         SteamMatchmaking()->AddRequestLobbyListDistanceFilter(k_ELobbyDistanceFilterWorldwide);
         quick_call_.Set(SteamMatchmaking()->RequestLobbyList(), this, &Session::OnQuickList);
@@ -1044,19 +1303,30 @@ namespace
         }
         SteamMatchmaking()->AddRequestLobbyListStringFilter(kKey, "1", k_ELobbyComparisonEqual);
         SteamMatchmaking()->AddRequestLobbyListDistanceFilter(k_ELobbyDistanceFilterWorldwide);
+        if (multiplayer)
+        {
+          SteamMatchmaking()->AddRequestLobbyListStringFilter("mode", "versus", k_ELobbyComparisonEqual);
+          SteamMatchmaking()->AddRequestLobbyListStringFilter("build", ao2::steam::kProtocol, k_ELobbyComparisonEqual);
+        }
         list_call_.Set(SteamMatchmaking()->RequestLobbyList(), this, &Session::OnList);
       }
       QuickTimeout();
       if (join)
       {
-        Join(join);
+        BeginJoin(join);
       }
       if (code)
       {
         Knock(code);
       }
+      if (friends_dialog)
+      {
+        Log("Steam guide: friends");
+        SteamFriends()->ActivateGameOverlay("friends");
+      }
       if (invite_dialog && lobby_)
       {
+        Log("Steam guide: invite to lobby %llx", (unsigned long long)lobby_);
         SteamFriends()->ActivateGameOverlayInviteDialog(CSteamID(lobby_));
       }
       if (profile)
@@ -1090,6 +1360,12 @@ namespace
       uint64_t lobby = 0;
       {
         std::lock_guard lock(shared().mutex);
+        if (shared().quick == Shared::Quick::kSearching && Clock::now() - quick_since_ > std::chrono::seconds(20))
+        {
+          quick_call_.Cancel();
+          shared().quick = Shared::Quick::kFailed;
+          return;
+        }
         if (shared().quick != Shared::Quick::kJoining || Clock::now() - quick_since_ < std::chrono::seconds(12))
         {
           return;
@@ -1098,6 +1374,12 @@ namespace
         lobby = shared().quick_lobby;
       }
       Log("quick match: no invite from lobby %llx in time, left", (unsigned long long)lobby);
+      if (joining_)
+      {
+        join_call_.Cancel();
+        joining_ = false;
+        SteamMatchmaking()->LeaveLobby(CSteamID(lobby));
+      }
       if (lobby == lobby_)
       {
         Leave();
@@ -1117,6 +1399,12 @@ namespace
       ao2::steam::Lobby l;
       l.id = id.ConvertToUint64();
       l.name = SteamMatchmaking()->GetLobbyData(id, "name");
+      if (multiplayer)
+      {
+        auto host = std::strtoull(SteamMatchmaking()->GetLobbyData(id, "host"), nullptr, 10);
+        if (host) l.host_ip = VirtualIp(host);
+      }
+      l.mode = SteamMatchmaking()->GetLobbyData(id, "umode");
       l.build = SteamMatchmaking()->GetLobbyData(id, "build");
       l.map = SteamMatchmaking()->GetLobbyData(id, "map");
       const char *type = SteamMatchmaking()->GetLobbyData(id, "gametype");
@@ -1135,10 +1423,6 @@ namespace
       l.in_game = std::strcmp(SteamMatchmaking()->GetLobbyData(id, "state"), "game") == 0;
       l.players = std::atoi(SteamMatchmaking()->GetLobbyData(id, "players"));
       l.max = SteamMatchmaking()->GetLobbyMemberLimit(id);
-      if (l.versus)
-      {
-        l.max = std::max(l.max, 4); // a 2v2 match (older hosts gave their party session's 2)
-      }
       l.menu = SteamMatchmaking()->GetLobbyData(id, "menu");
       l.rules = SteamMatchmaking()->GetLobbyData(id, "rules");
       l.members = SteamMatchmaking()->GetLobbyData(id, "members");
@@ -1162,8 +1446,8 @@ namespace
       for (uint32_t i = 0; i < count; ++i)
       {
         ao2::steam::Lobby l = Describe(SteamMatchmaking()->GetLobbyByIndex(int(i)));
-        std::string mode = SteamMatchmaking()->GetLobbyData(CSteamID(l.id), "umode");
-        if (l.id == lobby_ || l.players >= l.max || l.in_game || (!quick_mode_.empty() && mode != quick_mode_))
+        if (l.id == lobby_ || l.is_private || l.versus != multiplayer || l.players < 1 ||
+            l.players >= l.max || l.in_game || (!quick_mode_.empty() && l.mode != quick_mode_))
         {
           continue;
         }
@@ -1179,30 +1463,47 @@ namespace
       }
       Log("quick match: lobby %llx of %s, ping %d ms, %d/%d", (unsigned long long)best.id, best.name.c_str(),
           best.ping, best.players, best.max);
+      BeginJoin(best.id);
+    }
+
+    void BeginJoin(uint64_t id)
+    {
+      CSteamID room(id);
+      if (joining_) return;
+      if (multiplayer && id != lobby_)
+      {
+        const auto info = Describe(room);
+        if (info.players < 1 || info.players >= info.max ||
+            SteamMatchmaking()->GetNumLobbyMembers(room) >= info.max)
+        {
+          QuickFailed("room full or unavailable");
+          return;
+        }
+      }
+      {
+        std::lock_guard lock(shared().mutex);
+        if (id == lobby_ && (own_lobby_ || shared().joined_active)) return;
+      }
+      if (std::strcmp(SteamMatchmaking()->GetLobbyData(room, kKey), "1") ||
+          std::strcmp(SteamMatchmaking()->GetLobbyData(room, "build"), ao2::steam::kProtocol) ||
+          std::strcmp(SteamMatchmaking()->GetLobbyData(room, "mode"), multiplayer ? "versus" : "coop") ||
+          (multiplayer && ao2::ea::LocalMpRoom().gid) ||
+          std::strcmp(SteamMatchmaking()->GetLobbyData(room, "state"), "lobby"))
+      {
+        QuickFailed("incompatible or unavailable lobby");
+        return;
+      }
       {
         std::lock_guard lock(shared().mutex);
         shared().quick = Shared::Quick::kJoining;
-        shared().quick_lobby = best.id;
+        shared().quick_lobby = id;
       }
       quick_since_ = Clock::now();
-      Join(best.id);
+      Join(id);
     }
 
     void Join(uint64_t id)
     {
-      if (id == lobby_)
-      {
-        bool active;
-        {
-          std::lock_guard lock(shared().mutex);
-          active = shared().joined_active;
-        }
-        if (own_lobby_ || active)
-        {
-          return;
-        }
-        // Its game was left, the lobby only kept a moment: entered again (the host invites again).
-      }
       {
         // A game hosted now goes on until the invite takes this player away:
         // no new lobby for it meanwhile (UpdateHosting).
@@ -1215,7 +1516,7 @@ namespace
       // The host (its "host" key) invites as soon as this player enters its lobby, often before this
       // side hears that the join went through (OnJoined): its invite is taken by itself from now on.
       const uint64_t host = std::strtoull(SteamMatchmaking()->GetLobbyData(CSteamID(id), "host"), nullptr, 10);
-      if (host && host != SteamUser()->GetSteamID().ConvertToUint64())
+      if (!multiplayer && host && host != SteamUser()->GetSteamID().ConvertToUint64())
       {
         if (Peer *p = bridge.AddPeer(host))
         {
@@ -1238,6 +1539,7 @@ namespace
         std::erase_if(shared().lobbies, [&](const ao2::steam::Lobby &l) { return l.id == lobby_; });
         shared().refresh = true;
       }
+      if (multiplayer && ao2::ea::MpServer()) ao2::ea::SelectMpServer(0);
       SetLobby(0, false);
       lobby_host_ = 0;
     }
@@ -1246,7 +1548,15 @@ namespace
     {
       lobby_ = id;
       own_lobby_ = own;
+      if (multiplayer)
+      {
+        SyncMpRoom();
+        SteamFriends()->SetRichPresence("steam_player_group", id ? std::to_string(id).c_str() : nullptr);
+        if (!id) SteamFriends()->SetRichPresence("steam_player_group_size", nullptr);
+      }
       std::lock_guard lock(shared().mutex);
+      shared().entry = Entry::Idle;
+      shared().mp_invite = {};
       shared().lobby = id;
       shared().own_lobby = own;
       shared().joined_active = id && !own;
@@ -1345,9 +1655,8 @@ namespace
         std::lock_guard lock(shared().mutex);
         h = shared().hosting;
       }
-      hosting_build_ = h.build;
       auto now = Clock::now();
-      UpdateJoinedLobby(h, now);
+      if (!multiplayer) UpdateJoinedLobby(h, now);
       if (!h.on || (!joining_ && !lobby_))
       {
         hold_hosting_ = false; // the hosted game is over, or the join did not work out
@@ -1455,6 +1764,20 @@ namespace
         }
         return;
       }
+      CSteamID room(e->m_ulSteamIDLobby);
+      CSteamID owner = SteamMatchmaking()->GetLobbyOwner(room);
+      const uint64_t advertised = std::strtoull(SteamMatchmaking()->GetLobbyData(room, "host"), nullptr, 10);
+      if ((multiplayer && (ao2::ea::LocalMpRoom().gid ||
+          std::strcmp(SteamMatchmaking()->GetLobbyData(room, kKey), "1") ||
+          std::strcmp(SteamMatchmaking()->GetLobbyData(room, "mode"), "versus") ||
+          std::strcmp(SteamMatchmaking()->GetLobbyData(room, "build"), ao2::steam::kProtocol) ||
+          std::strcmp(SteamMatchmaking()->GetLobbyData(room, "state"), "lobby"))) ||
+          !owner.IsValid() || owner == SteamUser()->GetSteamID() || owner.ConvertToUint64() != advertised)
+      {
+        SteamMatchmaking()->LeaveLobby(room);
+        QuickFailed("lobby host changed");
+        return;
+      }
       SetLobby(e->m_ulSteamIDLobby, false);
       joined_since_ = Clock::now();
       joined_session_seen_ = false;
@@ -1465,7 +1788,6 @@ namespace
         std::lock_guard lock(shared().mutex);
         joined_session_before_ = shared().hosting.session;
       }
-      CSteamID owner =SteamMatchmaking()->GetLobbyOwner(CSteamID(lobby_));
       lobby_host_ = owner.ConvertToUint64();
       int members = SteamMatchmaking()->GetNumLobbyMembers(CSteamID(lobby_));
       for (int i = 0; i < members; ++i)
@@ -1474,6 +1796,20 @@ namespace
       }
       if (Peer *p = bridge.AddPeer(owner.ConvertToUint64()))
       {
+        if (multiplayer)
+        {
+          Log("MP joined lobby %llx, Theater at %s", (unsigned long long)lobby_, IpString(p->ip).c_str());
+          ao2::ea::SelectMpServer(p->ip);
+          next_entry_ = Clock::now();
+          ticket_ = std::to_string(lobby_) + " " + std::to_string(next_entry_.time_since_epoch().count());
+          entry_until_ = next_entry_ + std::chrono::seconds(20);
+          std::lock_guard lock(shared().mutex);
+          // Native Browse already has a pending GDAT/EGAM. A second invite
+          // here would start another join while the first one is in flight.
+          shared().entry = shared().browser_join == lobby_ ? Entry::Idle : Entry::Waiting;
+          shared().quick = Shared::Quick::kAccepted;
+          return;
+        }
         // The host invites whoever enters (OnMember): accepted here.
         std::lock_guard lock(shared().mutex);
         shared().auto_accept[p->ip] = Clock::now() + std::chrono::seconds(60);
@@ -1526,6 +1862,11 @@ namespace
     // A lobby's data came (PollListed, RequestLobbyData; this game's own lobby by itself): its row anew.
     STEAM_CALLBACK(Session, OnLobbyData, LobbyDataUpdate_t);
 
+    uint64_t requested_lobby_ = 0;
+    Clock::time_point request_until_;
+    Clock::time_point next_room_;
+    uint32_t hosted_gid_ = 0;
+    bool hosted_private_ = false;
     Clock::time_point next_poll_;
 
     uint64_t lobby_ = 0;
@@ -1547,8 +1888,7 @@ namespace
     CCallResult<Session, LobbyMatchList_t> list_call_;
     CCallResult<Session, LobbyMatchList_t> quick_call_;
     std::string quick_mode_;
-    std::string hosting_build_;
-    Clock::time_point quick_since_;
+    Clock::time_point quick_since_, refresh_since_;
   };
 
   void Session::OnMember(LobbyChatUpdate_t *e)
@@ -1566,6 +1906,18 @@ namespace
     {
       Log("the host left lobby %llx", (unsigned long long)lobby_);
       Leave();
+      if (multiplayer) QuickFailed("host left");
+      return;
+    }
+    if (multiplayer)
+    {
+      if (e->m_ulSteamIDUserChanged == bridge.Self() &&
+          !(e->m_rgfChatMemberStateChange & k_EChatMemberStateChangeEntered))
+      {
+        Leave();
+        QuickFailed("Steam membership ended");
+      }
+      else SyncMpRoom();
       return;
     }
     if (!(e->m_rgfChatMemberStateChange & k_EChatMemberStateChangeEntered))
@@ -1598,6 +1950,14 @@ namespace
       return; // a member's data
     }
     CSteamID id(e->m_ulSteamIDLobby);
+    if (requested_lobby_ && requested_lobby_ == e->m_ulSteamIDLobby)
+    {
+      requested_lobby_ = 0;
+      if (e->m_bSuccess && Clock::now() < request_until_)
+        BeginJoin(e->m_ulSteamIDLobby);
+      else
+        QuickFailed("lobby data unavailable");
+    }
     bool gone = !e->m_bSuccess || std::strcmp(SteamMatchmaking()->GetLobbyData(id, kKey), "1") != 0;
     ao2::steam::Lobby fresh;
     if (!gone)
@@ -1641,7 +2001,12 @@ namespace
   {
     Log("join requested through Steam: lobby %llx (%s)", (unsigned long long)e->m_steamIDLobby.ConvertToUint64(),
         SteamFriends()->GetFriendPersonaName(e->m_steamIDFriend));
-    Join(e->m_steamIDLobby.ConvertToUint64());
+    // App 480 is shared. Fetch metadata before leaving the current lobby.
+    if (multiplayer && (own_lobby_ || joining_ || lobby_ == e->m_steamIDLobby.ConvertToUint64()))
+      return;
+    request_until_ = Clock::now() + std::chrono::seconds(15);
+    requested_lobby_ = SteamMatchmaking()->RequestLobbyData(e->m_steamIDLobby)
+                           ? e->m_steamIDLobby.ConvertToUint64() : 0;
   }
 
   void Session::OnStatus(SteamNetConnectionStatusChangedCallback_t *e)
@@ -1684,7 +2049,7 @@ namespace
 
 namespace ao2::steam
 {
-  void Start()
+  void Start(bool mp)
   {
     if (!REXCVAR_GET(ao2_steam) || g_running)
     {
@@ -1732,8 +2097,81 @@ namespace ao2::steam
     }
     WSADATA wsa = {};
     WSAStartup(MAKEWORD(2, 2), &wsa);
+    multiplayer = mp;
     g_running = true;
     std::thread(Loop).detach();
+  }
+
+  bool MpRunning() { return g_running && multiplayer; }
+
+  void OpenMpGuide(bool invite)
+  {
+    std::lock_guard lock(shared().mutex);
+    auto &sh = shared();
+    if (invite)
+    {
+      sh.invite_dialog = true;
+      sh.invite_until = Clock::now() + std::chrono::seconds(6);
+    }
+    else sh.friends_dialog = true;
+  }
+
+  void StartMpSearch(bool quick)
+  {
+    if (!MpRunning()) return;
+    std::lock_guard lock(shared().mutex);
+    auto &sh = shared();
+    sh.native_quick_until = quick ? Clock::now() + std::chrono::seconds(45) : Clock::time_point{};
+    if (sh.joined_active && !sh.own_lobby && sh.entry != MpEntry::Failed) leave_mp = true;
+    if (!sh.refreshing) sh.refresh = true;
+    Log("MP native search: %s", quick ? "Quick Match" : "Browse");
+  }
+
+  bool NativeQuickSearch()
+  {
+    std::lock_guard lock(shared().mutex);
+    return Clock::now() < shared().native_quick_until;
+  }
+
+  void CancelMpSearch()
+  {
+    if (!MpRunning()) return;
+    std::lock_guard lock(shared().mutex);
+    auto &sh = shared();
+    sh.native_quick_until = {};
+    if (sh.browser_join || (sh.joined_active && sh.entry == MpEntry::Idle)) leave_mp = true;
+  }
+
+  // Called on a Theater connection's reader, never on a game or Steam thread.
+  bool JoinFromBrowser(uint64_t lobby)
+  {
+    auto &sh = shared();
+    {
+      std::lock_guard lock(sh.mutex);
+      if (!MpRunning() || !lobby || sh.own_lobby || sh.browser_join) return false;
+      if (sh.lobby == lobby && ao2::ea::MpServer()) return true;
+      if (sh.join || sh.quick == Shared::Quick::kJoining || sh.quick == Shared::Quick::kSearching ||
+          sh.quick == Shared::Quick::kWanted) return false;
+      sh.browser_join = sh.join = lobby;
+      sh.quick = Shared::Quick::kNone;
+    }
+    auto until = Clock::now() + std::chrono::seconds(13);
+    for (;;)
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(15));
+      std::lock_guard lock(sh.mutex);
+      const bool ready = sh.lobby == lobby && sh.quick == Shared::Quick::kAccepted && ao2::ea::MpServer();
+      if (ready || sh.quick == Shared::Quick::kFailed || Clock::now() >= until || sh.browser_join != lobby)
+      {
+        sh.browser_join = 0;
+        if (!ready)
+        {
+          if (sh.join == lobby) sh.join = 0;
+          if (sh.quick == Shared::Quick::kJoining && sh.quick_lobby == lobby) leave_mp = true;
+        }
+        return ready;
+      }
+    }
   }
 
   bool Running()
@@ -1844,38 +2282,60 @@ namespace ao2::steam
   void JoinLobby(uint64_t id)
   {
     std::lock_guard lock(shared().mutex);
+    if (shared().quick == Shared::Quick::kJoining || shared().quick == Shared::Quick::kSearching ||
+        shared().quick == Shared::Quick::kWanted)
+      return;
     shared().join = id;
   }
 
-  bool QuickMatch(const std::string &mode)
+  std::vector<MpMember> MpMembers()
   {
-    if (!g_running)
-    {
-      return false;
-    }
-    {
-      std::lock_guard lock(shared().mutex);
-      shared().quick = Shared::Quick::kWanted;
-      shared().quick_mode = mode;
-      shared().quick_lobby = 0;
-    }
-    // The steam thread answers within ~1-2 s (the list), then ~12 s at most
-    // (the join, the host's invite).
-    auto until = Clock::now() + std::chrono::seconds(20);
-    while (Clock::now() < until)
-    {
-      Sleep(50);
-      std::lock_guard lock(shared().mutex);
-      if (shared().quick == Shared::Quick::kAccepted || shared().quick == Shared::Quick::kFailed)
-      {
-        bool accepted = shared().quick == Shared::Quick::kAccepted;
-        shared().quick = Shared::Quick::kNone;
-        return accepted;
-      }
-    }
     std::lock_guard lock(shared().mutex);
-    shared().quick = Shared::Quick::kNone;
-    return false;
+    return shared().roster;
+  }
+
+  MpEntry MpEntryState()
+  {
+    std::lock_guard lock(shared().mutex);
+    return shared().entry;
+  }
+
+  bool ReadMpInvite(MpInvite &out)
+  {
+    std::lock_guard lock(shared().mutex);
+    if (shared().entry != MpEntry::Notified && shared().entry != MpEntry::Read) return false;
+    out = shared().mp_invite;
+    shared().entry = MpEntry::Read;
+    Log("MP auto join: title read accepted invite");
+    return true;
+  }
+
+  void LeaveMpRoom() { leave_mp = true; }
+
+  void QuickMatch(const std::string &mode)
+  {
+    std::lock_guard lock(shared().mutex);
+    auto &sh = shared();
+    if (!g_running || sh.quick == Shared::Quick::kWanted || sh.quick == Shared::Quick::kSearching ||
+        sh.quick == Shared::Quick::kJoining)
+      return;
+    sh.quick_mode = mode;
+    sh.quick_lobby = 0;
+    sh.quick = Shared::Quick::kWanted;
+  }
+
+  QuickStatus QuickState()
+  {
+    std::lock_guard lock(shared().mutex);
+    switch (shared().quick)
+    {
+    case Shared::Quick::kWanted:
+    case Shared::Quick::kSearching: return QuickStatus::Searching;
+    case Shared::Quick::kJoining: return QuickStatus::Joining;
+    case Shared::Quick::kAccepted: return QuickStatus::Accepted;
+    case Shared::Quick::kFailed: return QuickStatus::Failed;
+    default: return QuickStatus::Idle;
+    }
   }
 
   std::string JoinCode()
@@ -1926,7 +2386,17 @@ namespace ao2::steam
 
 namespace ao2::steam
 {
-  void Start() {}
+  void Start(bool) {}
+  MpEntry MpEntryState() { return MpEntry::Idle; }
+  bool ReadMpInvite(MpInvite &) { return false; }
+  void LeaveMpRoom() {}
+  bool MpRunning() { return false; }
+  bool JoinFromBrowser(uint64_t) { return false; }
+  void OpenMpGuide(bool) {}
+  void StartMpSearch(bool) {}
+  void CancelMpSearch() {}
+  bool NativeQuickSearch() { return false; }
+  std::vector<MpMember> MpMembers() { return {}; }
   bool Running() { return false; }
   bool OverlayBlocksInput() { return false; }
   std::string PersonaName() { return {}; }
@@ -1946,7 +2416,8 @@ namespace ao2::steam
   bool JoinByCode(const std::string &) { return false; }
   CodeJoin CodeJoinState() { return CodeJoin::kNone; }
   std::string CodeJoinHost() { return {}; }
-  bool QuickMatch(const std::string &) { return false; }
+  void QuickMatch(const std::string &) {}
+  QuickStatus QuickState() { return QuickStatus::Idle; }
 } // namespace ao2::steam
 
 #endif

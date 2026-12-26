@@ -20,8 +20,7 @@ namespace AO40Launcher
     {
         public const string ExeName = "ao40recomp.exe";
         const string ShaderPrecompile = "ao2_native_gpu_startup_precompile";
-        // Steam play is not ready yet: the network picker shows it locked and a saved "steam" means OpenPortroid.
-        public static readonly bool SteamAvailable = false;
+        public static readonly bool SteamAvailable = true;
         public const string LobbyServerName = "ao2_lobby_server.exe";
         const string FirewallRule = "Army of Two The 40th Day (recomp)";
 

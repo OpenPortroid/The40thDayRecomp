@@ -36,6 +36,8 @@
 #include <rex/ppc.h>
 
 #include "action_keys.h"
+#include "steam_net.h"
+#include <cstring>
 #include "autopilot.h"
 #include "coop.h"
 #include "coop_invite.h"
@@ -334,6 +336,12 @@ extern "C" REX_FUNC(sub_82E93980)
   uint32_t state = ctx.r4.u32;
   uint32_t caller = uint32_t(ctx.lr);
   __imp__sub_82E93980(ctx, base);
+  if (ao2::steam::OverlayBlocksInput())
+  {
+    if (state && ctx.r3.u32 == 0)
+      std::memset(base + state + 4, 0, 12);
+    return;
+  }
   // One poll's object checks (the menus' movies, their names, the keyboard
   // controller's IsA) share the readable regions VirtualQuery found: asked
   // per check they took over half the game thread (80 FPS at 02_051). Only

@@ -1,7 +1,9 @@
-#include <cstring>
-#include <rex/cvar.h>
 #include "mp_ui.h"
+#include "steam_net.h"
+#include "ea_server.h"
 #include <cstring>
+#include <bit>
+#include <rex/system/kernel_state.h>
 #include "action_keys.h"
 #include "aspect_ratio.h"
 #include "shooter_keys.h"
@@ -30,10 +32,13 @@
 namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
-
+using rex::cvar::GetFlagByName;
 
 using Mouse = rex::ui::MouseEvent;
 rex::ui::Window *window;
+bool russian = false;
+const char *L(const char *en, const char *ru) { return russian ? ru : en; }
+
 // Center the guest frame in the host window. Scaleform fills this frame
 // with its 1280x720 stage, cropping the edges on other aspect ratios.
 struct View {
@@ -55,7 +60,7 @@ struct Row {
 };
 std::vector<Row> frame, rows;
 std::mutex lock;
-std::atomic<bool> visible{};
+std::atomic<bool> visible{}, settings{};
 int target = -1, selected = -1;
 bool confirm{};
 uint16_t pending{};
@@ -78,6 +83,143 @@ bool optionsActive = false;
 int cursorX = -1, cursorY = -1;
 bool moved = false, clicked = false;
 int wheel = 0;
+
+void SteamRooms() {
+  using namespace ao2::steam;
+  ImGui::TextColored({1, .72f, .2f, 1}, "STEAM   /   VERSUS + EXTRACTION");
+  if (!Running()) {
+    ImGui::TextWrapped("%s", L("Sign in to Steam and restart.", "Войдите в Steam и перезапустите игру."));
+    return;
+  }
+  auto roster = MpMembers();
+  if (!roster.empty()) {
+    ImGui::Text("%s (%d)", L("Steam lobby", "Лобби Steam"), int(roster.size()));
+    for (const auto &member : roster) {
+      ImGui::PushID(std::to_string(member.id).c_str());
+      if (ImGui::SmallButton(L("Profile", "Профиль"))) OpenProfile(member.id);
+      ImGui::SameLine();
+      ImGui::Text("%s%s", member.host ? L("Host · ", "Хост · ") : "", member.name.c_str());
+      ImGui::PopID();
+    }
+  }
+  if (ao2::ea::MpServer()) {
+    auto entry = MpEntryState();
+    if (entry == MpEntry::Failed)
+      ImGui::TextWrapped("%s", L("Auto join timed out. Use Browse or rejoin the lobby.",
+                                "Время автовхода истекло. Откройте Browse или войдите в лобби заново."));
+    else if (entry == MpEntry::Idle)
+      ImGui::TextWrapped("%s", L("Connected through the game browser.", "Подключено через поиск игры."));
+    else if (entry == MpEntry::Read)
+      ImGui::TextWrapped("%s", L("Match invitation accepted.", "Приглашение в матч принято."));
+    else
+      ImGui::TextWrapped("%s", L("Joining the match…", "Подключение к матчу…"));
+    if (ImGui::Button(L("Leave Steam lobby", "Выйти из лобби Steam"))) LeaveMpRoom();
+    return;
+  }
+  const auto host = ao2::ea::LocalMpRoom();
+  if (host.gid) {
+    ImGui::Text("%s   %d/%d   %s", host.mode.c_str(), host.players, host.capacity, JoinCode().c_str());
+    static bool waiting = false;
+    if (ImGui::Button(L("Invite friends", "Пригласить друзей"))) waiting = !InviteFriends();
+    ImGui::SameLine();
+    if (ImGui::Button(L("Copy code", "Скопировать код"))) ImGui::SetClipboardText(JoinCode().c_str());
+    if (waiting) ImGui::TextDisabled("%s", L("Lobby starting. Retry shortly.", "Лобби создаётся. Повторите позже."));
+    return;
+  }
+  static bool first = true;
+  if (first) {
+    RefreshLobbies();
+    first = false;
+  }
+  ImGui::TextWrapped("%s", L("Host a match in the game or choose a Steam lobby here.",
+                            "Создайте матч в игре или выберите лобби Steam здесь."));
+  auto q = QuickState();
+  auto c = CodeJoinState();
+  bool busy = q == QuickStatus::Searching || q == QuickStatus::Joining || c == CodeJoin::kKnocking;
+  if (busy && ImGui::Button(L("Cancel", "Отмена"))) LeaveMpRoom();
+  ImGui::BeginDisabled(busy);
+  if (ImGui::Button(L("Quick match", "Быстрая игра"))) QuickMatch("");
+  ImGui::SameLine();
+  if (ImGui::Button("Versus")) QuickMatch("VERSUS");
+  ImGui::SameLine();
+  if (ImGui::Button("Extraction")) QuickMatch("EXTRACTION");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(Refreshing());
+  if (ImGui::Button(L("Refresh", "Обновить"))) RefreshLobbies();
+  ImGui::EndDisabled();
+  static char code[32] = {};
+  static bool invalid = false;
+  ImGui::SetNextItemWidth(160);
+  bool enter = ImGui::InputTextWithHint("##mpcode", "ABC-DEFG", code, sizeof(code), ImGuiInputTextFlags_EnterReturnsTrue);
+  ImGui::SameLine();
+  if (ImGui::Button(L("Join by code", "Войти по коду")) || enter) invalid = !JoinByCode(code);
+  int available = 0;
+  for (const auto &room : Lobbies()) {
+    if (!room.versus || room.own || room.joined || room.build != kProtocol ||
+        room.in_game || room.players < 1 || room.players >= room.max) continue;
+    ++available;
+    ImGui::PushID(std::to_string(room.id).c_str());
+    if (ImGui::Button(L("Join", "Войти"))) JoinLobby(room.id);
+    ImGui::SameLine();
+    auto ping = room.ping < 0 ? "?" : std::to_string(room.ping);
+    ImGui::TextWrapped("%s   %s   %s   %d/%d   %s ms", room.name.c_str(), room.mode.c_str(),
+                       room.map.c_str(), room.players, room.max, ping.c_str());
+    ImGui::PopID();
+  }
+  ImGui::EndDisabled();
+  const char *status = nullptr;
+  if (busy || Refreshing()) status = L("Searching…", "Поиск…");
+  else if (invalid || c == CodeJoin::kOwnCode) status = L("Check the host code.", "Проверьте код хозяина.");
+  else if (c == CodeJoin::kFull) status = L("Lobby full.", "В лобби нет мест.");
+  else if (q == QuickStatus::Failed || c == CodeJoin::kNoGame || c == CodeJoin::kNoAnswer)
+    status = L("Lobby unavailable. Retry or refresh.", "Лобби недоступно. Обновите список.");
+  else if (!available) status = L("No open rooms.", "Открытых лобби нет.");
+  if (status) ImGui::TextWrapped("%s", status);
+}
+
+bool Settings() {
+  static bool entering = false;
+  const auto entry = ao2::steam::MpEntryState();
+  if (entry == ao2::steam::MpEntry::Read && entering) {
+    entering = false;
+    settings = false;
+    return false;
+  }
+  entering = entry == ao2::steam::MpEntry::Waiting || entry == ao2::steam::MpEntry::Notified ||
+             ao2::steam::QuickState() == ao2::steam::QuickStatus::Joining;
+  const auto size = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowBgAlpha(.98f);
+  ImGui::SetNextWindowPos({size.x * .5f, size.y * .5f}, ImGuiCond_Always,
+                          {.5f, .5f});
+  ImGui::SetNextWindowSize(
+      {std::min(640.f, size.x * .94f), std::min(660.f, size.y * .94f)});
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(23, 19, 18, 249));
+  ImGui::PushStyleColor(ImGuiCol_Button, ao2::ui::kBloodInk);
+  ImGui::PushStyleColor(ImGuiCol_SliderGrab, ao2::ui::kEmber);
+  ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32(69, 58, 50, 245));
+  ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, IM_COL32(190, 138, 68, 240));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(155, 40, 29, 255));
+  ImGui::PushStyleColor(ImGuiCol_CheckMark, ao2::ui::kEmber);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {22, 18});
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {10, 10});
+  ImGui::Begin("##versus-settings", nullptr,
+               ImGuiWindowFlags_NoDecoration |
+                   ImGuiWindowFlags_NoSavedSettings);
+  ImGui::TextColored(
+      {1, .72f, .2f, 1}, "%s",
+      "STEAM");
+  ImGui::SameLine(ImGui::GetWindowWidth() - 54);
+  ImGui::TextDisabled("F1");
+  ImGui::Separator();
+  SteamRooms();
+  if (ImGui::Button(L("CLOSE", "ЗАКРЫТЬ"), {130, 36}) ||
+      ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    settings = false;
+  ImGui::End();
+  ImGui::PopStyleVar(2);
+  ImGui::PopStyleColor(7);
+  return settings;
+}
 
 class Listener : public rex::ui::WindowInputListener {
   bool Ready() { return visible && window->HasFocus() && !ao2::menu::IsOpen(); }
@@ -166,11 +308,18 @@ class Listener : public rex::ui::WindowInputListener {
 } // namespace
 
 namespace mp_ui {
-void Toggle() {}
+void Toggle() {
+  if (GetFlagByName("ao2_net_mode") != "steam") return;
+  if (settings.exchange(!settings))
+    ao2::menu::CloseWindow("versus");
+  else
+    ao2::menu::OpenWindow("versus", Settings, true);
+}
 } // namespace mp_ui
 namespace mp_ui {
 void Attach(rex::ui::Window *w) {
   window = w;
+  russian = std::string_view(ao2::lang::Code()) == "ru";
   window->AddInputListener(&listener, 40);
 }
 bool MenuVisible() { return visible; }
@@ -213,7 +362,7 @@ void EndFrame() {
   if (visible.exchange(menu) != menu && menu)
     REXLOG_INFO("MP menu: {} rows, selected {}, main {}", rows.size(), selected,
                 Main());
-  MouseLook(!menu);
+  MouseLook(!menu && !settings);
   if (!menu || target >= int(rows.size()) || Clock::now() > deadline)
     Cancel();
 }
@@ -223,6 +372,10 @@ extern "C" REX_FUNC(__imp__mp_sub_825AAC98);
 extern "C" REX_FUNC(mp_sub_825AAC98) {
   const auto user = ctx.r3.u32, state = ctx.r4.u32;
   __imp__mp_sub_825AAC98(ctx, base);
+  if (ao2::steam::OverlayBlocksInput()) {
+    if (state && !ctx.r3.u32) std::memset(base + state + 4, 0, 12);
+    return;
+  }
   if (!user && state && !ctx.r3.u32 && visible) {
     static std::once_flag seen;
     std::call_once(seen, [&] {
@@ -314,4 +467,125 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
   held = button;
   release = now + 42ms;
   next = now + 110ms;
+}
+
+// TU3 MP XInviteGetAcceptedInfo (XMsg 0xFC/0x58023). Both the notification
+// handler and DirtySock read the same XINVITE_INFO during a single join.
+extern "C" REX_FUNC(__imp__mp_sub_826E35C8);
+extern "C" REX_FUNC(mp_sub_825ACDA0);
+extern "C" REX_FUNC(mp_sub_826E35C8) {
+  const uint32_t info = ctx.r4.u32;
+  ao2::steam::MpInvite invite;
+  if (ctx.r3.u32 || !info || !ao2::steam::ReadMpInvite(invite)) {
+    __imp__mp_sub_826E35C8(ctx, base);
+    return;
+  }
+  ctx.r4.u64 = 5;
+  ctx.r5.u64 = info;
+  mp_sub_825ACDA0(ctx, base);
+  if (ctx.r3.u32) return;
+  auto *out = base + info;
+  // XUSER_SIGNIN_INFO starts with the local XUID, already in guest order.
+  std::memset(out + 8, 0, 76);
+  auto put = [out](int offset, auto value) {
+    auto be = std::byteswap(value);
+    std::memcpy(out + offset, &be, sizeof(be));
+  };
+  put(8, invite.host);
+  put(16, uint32_t(rex::system::kernel_state()->title_id()));
+  put(20, invite.session);
+  std::memcpy(out + 28, invite.address.data(), 36);
+  put(80, 1u);
+  ctx.r3.u64 = 0;
+}
+
+namespace {
+bool LanInviteWindow() {
+  const auto room = ao2::ea::LocalMpRoom();
+  const auto size = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowPos({size.x * .5f, size.y * .5f}, ImGuiCond_Always, {.5f, .5f});
+  ImGui::SetNextWindowSize({std::min(550.f, size.x * .91f), 0});
+  ImGui::Begin("##lan_invite", nullptr, ImGuiWindowFlags_NoDecoration |
+               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+  ImGui::TextColored({1, .72f, .2f, 1}, "%s", L("LAN  /  INVITE", "LAN  /  ПРИГЛАШЕНИЕ"));
+  ImGui::Separator();
+  if (!room.gid) {
+    ImGui::TextWrapped("%s", L("Only the match host can invite players.",
+                              "Пригласить игроков может только создатель матча."));
+  } else if (room.players >= room.capacity) {
+    ImGui::TextUnformatted(L("Match full.", "В матче нет мест."));
+  } else {
+    auto guests = ao2::ea::LanGuests(room.gid);
+    if (guests.empty())
+      ImGui::TextWrapped("%s", L("No other players in the LAN menu.", "В меню LAN нет других игроков."));
+    else
+      ImGui::TextWrapped("%s", L("Choose a player to show this match in their Browse list. Ask them to refresh it.",
+                                "Выберите игрока и попросите его обновить список матчей в Browse."));
+    for (const auto &guest : guests) {
+      ImGui::PushID(std::to_string(guest.uid).c_str());
+      ImGui::BeginDisabled(guest.invited);
+      if (ImGui::Button(guest.invited ? L("Visible", "Доступно") : L("Invite", "Пригласить")))
+        ao2::ea::InviteLanGuest(room.gid, guest.uid);
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      ImGui::TextUnformatted(guest.name.c_str());
+      ImGui::PopID();
+    }
+  }
+  bool close = ImGui::Button(L("Close", "Закрыть")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  ImGui::End();
+  return !close;
+}
+
+bool MpGuide(bool invite) {
+  REXLOG_INFO("MP guide: {} ({})", invite ? "invite" : "friends", GetFlagByName("ao2_net_mode"));
+  if (ao2::steam::MpRunning()) ao2::steam::OpenMpGuide(invite);
+  else if (GetFlagByName("ao2_net_mode") == "lan")
+    ao2::menu::OpenWindow("mp_lan_invite", LanInviteWindow, true);
+  else return false;
+  return true;
+}
+}
+
+// UOnlineSubsystemLive.ShowInviteUI converts a guest string before calling
+// XamShowGameInviteUI. Neither replacement needs the Xbox message text.
+extern "C" REX_FUNC(__imp__mp_sub_82F5EFB8);
+extern "C" REX_FUNC(mp_sub_82F5EFB8) {
+  if ((ctx.r4.u32 & 255) < 4 && MpGuide(true)) {
+    ctx.r3.u64 = 1; // UE bool, unlike the Xam result below
+    return;
+  }
+  __imp__mp_sub_82F5EFB8(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__mp_sub_825ACD58);
+extern "C" REX_FUNC(mp_sub_825ACD58) {
+  if (MpGuide(true)) ctx.r3.u64 = 0;
+  else __imp__mp_sub_825ACD58(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__mp_sub_825ACCE0);
+extern "C" REX_FUNC(mp_sub_825ACCE0) {
+  if (MpGuide(false)) ctx.r3.u64 = 0;
+  else __imp__mp_sub_825ACCE0(ctx, base);
+}
+
+// TU3 AO3MPPlasmaController.execBrowseGames / execQuickMatch. Let the
+// title parse its script arguments and run its usual progress/cancel UI.
+extern "C" REX_FUNC(__imp__mp_sub_824B2D38);
+extern "C" REX_FUNC(mp_sub_824B2D38) {
+  ao2::steam::StartMpSearch(false);
+  __imp__mp_sub_824B2D38(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__mp_sub_824B2E18);
+extern "C" REX_FUNC(mp_sub_824B2E18) {
+  ao2::steam::StartMpSearch(true);
+  __imp__mp_sub_824B2E18(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__mp_sub_823914D0);
+extern "C" REX_FUNC(mp_sub_823914D0) {
+  ao2::steam::CancelMpSearch();
+  __imp__mp_sub_823914D0(ctx, base);
 }
