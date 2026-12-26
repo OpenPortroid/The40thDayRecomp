@@ -15,16 +15,10 @@
 //   automatically, and ao2_auto_skip_cutscenes also skips other movies and
 //   offline in-engine cinematics.
 //
-// - In-engine cinematics (Kismet matinees, USeqAct_Interp). Unreal Engine 3
-//   ends them with the console command CANCELMATINEE (ULocalPlayer::Exec,
-//   sub_82BC9CB8, called through the local player's FExec at +60): while the
-//   player's controller is in cinematic mode every playing and skippable
-//   matinee (+312: 0x80000000 playing, 0x00200000 skippable) with the player
-//   in one of its groups jumps to its end, and the game info gets
-//   MatineeCancelled. The game never sends the command itself and most of
-//   its matinees are not marked skippable, so playing matinees are marked
-//   skippable for the duration of the command. For camera sequences that the
-//   command misses, use the same end-of-sequence jump as CANCELMATINEE.
+// - In-engine cinematics: advance only the unique playing Matinee bound to
+//   the active camera while the player is in cinematic mode. CANCELMATINEE
+//   is global and can also advance parallel gameplay sequences. Use its
+//   end-of-sequence jump directly on the selected Matinee instead.
 //
 // Online co-op is a lockstep simulation (coop.h). A movie is outside of it:
 // the player who skipped waits on a black screen until the partner's movie
@@ -56,13 +50,12 @@
 
 #include "coop.h"
 #include "coop_invite.h"
-#include "game_constants.h"
 #include "perf_host.h"
 #include "ue3_reflect.h"
 
 namespace ao2::skip
 {
-  bool HasDirector(const uint8_t *base, uint32_t matinee);
+  bool HasDirector(const uint8_t *base, uint32_t matinee, uint32_t target = 0);
 }
 
 REXCVAR_DEFINE_BOOL(ao2_skip_fires_events, true, "Input",
@@ -97,14 +90,11 @@ namespace
   // Matinees.
   constexpr uint32_t kObjects = 0x83780308;          // GObjObjects (data, count)
   constexpr uint32_t kInterpClass = 0x837B9804;      // cached USeqAct_Interp::StaticClass()
-  constexpr uint32_t kInterpIterator = 0x82A28CE8;   // TObjectIterator<USeqAct_Interp>(r3 = iterator): fills the cache
-  constexpr uint32_t kLocalPlayerExec = 0x82BC9CB8;  // (FExec* = local player + 60, command, output device)
   constexpr uint32_t kInterpFlags = 312;
   constexpr uint32_t kInterpPlaying = 0x80000000;
   constexpr uint32_t kInterpPaused = 0x40000000;
   constexpr uint32_t kInterpLooping = 0x20000000;
   constexpr uint32_t kInterpReverse = 0x02000000;
-  constexpr uint32_t kInterpSkippable = 0x00200000;
   constexpr uint32_t kInterpRate = 300, kInterpPosition = 304, kInterpData = 316;
   constexpr uint32_t kInterpLength = 148; // UInterpData
   constexpr uint32_t kSetInterpPosition = 0x829BAF28;
@@ -123,8 +113,6 @@ namespace
   std::atomic<bool> g_any_matinee{false};
   std::atomic<bool> g_directed_matinee{false};
   // Game thread only. Paused and looping sequences still count for the overlays.
-  bool g_advanceable_matinee = false;
-  bool g_advanceable_camera = false;
   std::atomic<int64_t> g_story_started{0}; // clock ticks of the last story matinee's start
   // Longer than a scene: the level's background matinees, which play on from its start.
   constexpr auto kStoryMatineeTime = std::chrono::seconds(60);
@@ -361,11 +349,6 @@ namespace
 
   KeyListener g_listener;
 
-  bool InImage(uint32_t addr)
-  {
-    return addr >= GameConstants::kImageBase && addr < GameConstants::kImageEnd - 64;
-  }
-
   bool IsA(const uint8_t *base, uint32_t object, uint32_t cls)
   {
     // UObject::Class at +52, UStruct::SuperField at +60.
@@ -380,46 +363,6 @@ namespace
     return false;
   }
 
-  // The local player with a controller: the object whose FExec (+60) has
-  // ULocalPlayer::Exec in its vtable.
-  uint32_t FindLocalPlayer(const uint8_t *base)
-  {
-    static uint32_t exec_vtable = 0; // found once: the same for every local player
-    uint32_t objects = LoadU32(base, kObjects);
-    uint32_t count = LoadU32(base, kObjects + 4);
-    for (uint32_t i = 0; objects && i < count; ++i)
-    {
-      uint32_t object = LoadU32(base, objects + i * 4);
-      if (!object)
-      {
-        continue;
-      }
-      uint32_t vtable = LoadU32(base, object + 60);
-      if (exec_vtable ? vtable != exec_vtable : !InImage(vtable))
-      {
-        continue;
-      }
-      if (!exec_vtable)
-      {
-        bool found = false;
-        for (uint32_t slot = 0; slot < 4 && !found; ++slot)
-        {
-          found = LoadU32(base, vtable + slot * 4) == kLocalPlayerExec;
-        }
-        if (!found)
-        {
-          continue;
-        }
-        exec_vtable = vtable;
-      }
-      if (LoadU32(base, object + 64)) // the player's controller (the class default object has none)
-      {
-        return object;
-      }
-    }
-    return 0;
-  }
-
   bool CanAdvanceMatinee(const uint8_t *base, uint32_t matinee)
   {
     constexpr uint32_t kPlaybackMask = kInterpPlaying | kInterpPaused | kInterpLooping | kInterpReverse;
@@ -427,58 +370,40 @@ namespace
            std::bit_cast<float>(LoadU32(base, matinee + kInterpRate)) > 0.0f;
   }
 
-  // Ends the playing in-engine cinematic. Game thread.
-  void SkipMatinee(PPCContext &ctx, uint8_t *base, bool cinematic_mode)
+  // The Bund evacuation runs a director alongside combat. Its presence alone
+  // does not mean the player is watching a camera cut.
+  uint32_t CameraTarget(const uint8_t *base)
   {
-    if (ao2::coop::InNetworkGame(base))
-    {
-      Logf("matinee: left alone in a network game\n");
-      return;
-    }
-    // Below the caller's frame and its red zone; scratch memory goes between
-    // this and the caller's stack pointer.
-    uint32_t top = (ctx.r1.u32 - 1024) & ~15u;
-    uint32_t cls = LoadU32(base, kInterpClass);
-    if (!cls)
-    {
-      CallGuest(ctx, base, kInterpIterator, top, top + 768);
-      cls = LoadU32(base, kInterpClass);
-    }
-    uint32_t objects = LoadU32(base, kObjects);
-    uint32_t count = LoadU32(base, kObjects + 4);
+    const uint32_t controller = LocalController(base);
+    if (!controller)
+      return 0;
+    static int32_t player_camera = -1, view_target = -1;
+    static uint32_t camera_actor = 0;
+    if (player_camera < 0)
+      player_camera = ao2::ue3::PropertyOffset(base, "PlayerController", "PlayerCamera");
+    if (view_target < 0)
+      view_target = ao2::ue3::PropertyOffset(base, "Camera", "ViewTarget");
+    if (!camera_actor)
+      camera_actor = ao2::ue3::FindClass(base, "CameraActor");
+    if (player_camera < 0 || view_target < 0 || !camera_actor)
+      return 0;
+    const uint32_t camera = LoadU32(base, controller + uint32_t(player_camera));
+    if (!ao2::ue3::IsLive(base, camera))
+      return 0;
+    const uint32_t target = LoadU32(base, camera + uint32_t(view_target));
+    return ao2::ue3::IsLive(base, target) && ao2::ue3::IsA(base, target, camera_actor) ? target : 0;
+  }
 
-    // Mark the playing matinees skippable for the command.
-    std::vector<uint32_t> marked;
-    std::vector<uint32_t> directed;
-    uint32_t playing = 0;
-    for (uint32_t i = 0; cls && objects && i < count; ++i)
-    {
-      uint32_t object = LoadU32(base, objects + i * 4);
-      if (!object || !IsA(base, object, cls))
-      {
-        continue;
-      }
-      uint32_t flags = LoadU32(base, object + kInterpFlags);
-      if (!CanAdvanceMatinee(base, object))
-      {
-        continue;
-      }
-      if (ao2::skip::HasDirector(base, object))
-        directed.push_back(object);
-      else if (!cinematic_mode)
-        continue;
-      ++playing;
-      if (cinematic_mode && !(flags & kInterpSkippable))
-      {
-        StoreU32(base, object + kInterpFlags, flags | kInterpSkippable);
-        marked.push_back(object);
-      }
-    }
-    if (!playing)
-    {
-      Logf("matinee: none playing\n");
+  void SkipMatinee(PPCContext &ctx, uint8_t *base, uint32_t object)
+  {
+    const uint32_t data = LoadU32(base, object + kInterpData);
+    if (!ao2::ue3::IsLive(base, data))
       return;
-    }
+    const float end = std::bit_cast<float>(LoadU32(base, data + kInterpLength)) - kEndLead;
+    const float current = std::bit_cast<float>(LoadU32(base, object + kInterpPosition));
+    if (!std::isfinite(end) || !(end > current && current >= 0.0f))
+      return;
+
     // The jump to the end leaves out the event keys of the matinee's event
     // tracks (InterpTrackEvent) between here and its end unless a track has
     // bFireEventsWhenJumpingForwards, and no track of the game has it. Those
@@ -494,73 +419,36 @@ namespace
     if (REXCVAR_GET(ao2_skip_fires_events) && event_cls &&
         ao2::ue3::BoolProperty(base, "InterpTrackEvent", "bFireEventsWhenJumpingForwards", jump_offset, jump_mask))
     {
+      // InterpTrackEvent -> Outer InterpGroup -> Outer InterpData.
+      const uint32_t objects = LoadU32(base, kObjects);
+      const uint32_t count = LoadU32(base, kObjects + 4);
       for (uint32_t i = 0; objects && i < count; ++i)
       {
-        uint32_t object = LoadU32(base, objects + i * 4);
-        if (!object || !IsA(base, object, event_cls))
-        {
+        const uint32_t track = LoadU32(base, objects + i * 4);
+        if (!track || !IsA(base, track, event_cls))
           continue;
-        }
-        uint32_t flags = LoadU32(base, object + jump_offset);
+        const uint32_t group = LoadU32(base, track + 40);
+        if (!ao2::ue3::IsLive(base, group) || LoadU32(base, group + 40) != data)
+          continue;
+        const uint32_t flags = LoadU32(base, track + jump_offset);
         if (!(flags & jump_mask))
         {
-          StoreU32(base, object + jump_offset, flags | jump_mask);
-          firing.push_back(object);
+          StoreU32(base, track + jump_offset, flags | jump_mask);
+          firing.push_back(track);
         }
       }
     }
-    uint32_t local_player = cinematic_mode ? FindLocalPlayer(base) : 0;
-    uint32_t handled = 0;
-    if (local_player)
-    {
-      // The command text (TCHAR is char in this build) in scratch memory
-      // above the callee's stack.
-      static const char kCommand[] = "CANCELMATINEE";
-      uint32_t text = top + 512;
-      std::memcpy(base + text, kCommand, sizeof(kCommand));
-      handled = CallGuest(ctx, base, kLocalPlayerExec, top, local_player + 60, text, 0);
-    }
-    // CANCELMATINEE requires cinematic mode and a group bound to the local
-    // player. Some scripted cameras play without either. Advance only
-    // directed sequences the command has left short of their end.
-    for (uint32_t object : directed)
-    {
-      if (!ao2::ue3::IsLive(base, object) || !CanAdvanceMatinee(base, object))
-        continue;
-      const uint32_t data = LoadU32(base, object + kInterpData);
-      if (!ao2::ue3::IsLive(base, data))
-        continue;
-      const float end = std::bit_cast<float>(LoadU32(base, data + kInterpLength)) - kEndLead;
-      const float current = std::bit_cast<float>(LoadU32(base, object + kInterpPosition));
-      if (!std::isfinite(end) || !(end > current && current >= 0.0f))
-        continue;
-      PPCContext jump = ctx;
-      jump.f1.f64 = end;
-      CallGuest(jump, base, kSetInterpPosition, top, object, 0, 1);
-      Logf("matinee: advanced camera sequence %08X from %.2f to %.2f\n", object, current, end);
-    }
-    for (uint32_t object : marked)
-    {
-      if (ao2::ue3::IsLive(base, object))
-        StoreU32(base, object + kInterpFlags, LoadU32(base, object + kInterpFlags) & ~kInterpSkippable);
-    }
+
+    PPCContext jump = ctx;
+    jump.f1.f64 = end;
+    CallGuest(jump, base, kSetInterpPosition, (ctx.r1.u32 - 1024) & ~15u, object, 0, 1);
+    Logf("matinee: advanced camera sequence %08X from %.2f to %.2f (event tracks %zu)\n",
+         object, current, end, firing.size());
     for (uint32_t object : firing)
     {
       if (ao2::ue3::IsLive(base, object))
         StoreU32(base, object + jump_offset, LoadU32(base, object + jump_offset) & ~jump_mask);
     }
-    uint32_t still_playing = 0;
-    for (uint32_t i = 0; cls && objects && i < count; ++i)
-    {
-      uint32_t object = LoadU32(base, objects + i * 4);
-      if (object && IsA(base, object, cls) && (LoadU32(base, object + kInterpFlags) & kInterpPlaying))
-      {
-        ++still_playing;
-      }
-    }
-    Logf("matinee: local player=%08X controller=%08X playing=%u (marked skippable %zu, event tracks %zu) exec=%u -> still playing %u\n",
-         local_player, local_player ? LoadU32(base, local_player + 64) : 0, playing, marked.size(), firing.size(), handled,
-         still_playing);
   }
 } // namespace
 
@@ -705,9 +593,7 @@ namespace ao2::skip
     }
   }
 
-  // Matinees (USeqAct_Interp) playing now. Only reads game memory: it runs
-  // a few times a second, also while a level loads (calling the game's
-  // iterator then crashed the game).
+  // Recheck synchronously before a jump. The sliced scan can be several frames old.
   std::vector<uint32_t> PlayingMatinees(uint8_t *base)
   {
     uint32_t cls = LoadU32(base, kInterpClass);
@@ -735,8 +621,13 @@ namespace ao2::skip
     return ao2::ue3::ObjectName(base, object) + " (in " + (outer ? ao2::ue3::ObjectName(base, outer) : "?") + ")";
   }
 
-  bool HasDirector(const uint8_t *base, uint32_t matinee)
+  bool HasDirector(const uint8_t *base, uint32_t matinee, uint32_t target)
   {
+    static int32_t group_actor = -1;
+    if (target && group_actor < 0)
+      group_actor = ao2::ue3::PropertyOffset(base, "InterpGroupInst", "GroupActor");
+    if (target && group_actor < 0)
+      return false;
     static int32_t group_instances = -1;
     static uint32_t director_class = 0;
     if (group_instances < 0)
@@ -754,10 +645,17 @@ namespace ao2::skip
       if (!data || count > 1024)
         return false;
 
+      bool director = false;
+      bool owns_target = !target;
       for (uint32_t i = 0; i < count; ++i)
       {
         const uint32_t group = LoadU32(base, data + i * 4);
-        if (ao2::ue3::IsLive(base, group) && ao2::ue3::IsA(base, group, director_class))
+        if (!ao2::ue3::IsLive(base, group))
+          continue;
+        director |= ao2::ue3::IsA(base, group, director_class);
+        if (target && LoadU32(base, group + uint32_t(group_actor)) == target)
+          owns_target = true;
+        if (director && owns_target)
           return true;
       }
     }
@@ -766,6 +664,20 @@ namespace ao2::skip
       return false;
     }
     return false;
+  }
+
+  static uint32_t CameraMatinee(const uint8_t *base, const std::vector<uint32_t> &playing, uint32_t target)
+  {
+    uint32_t selected = 0;
+    for (uint32_t matinee : playing)
+    {
+      if (!HasDirector(base, matinee, target))
+        continue;
+      if (selected || !CanAdvanceMatinee(base, matinee))
+        return 0;
+      selected = matinee;
+    }
+    return selected;
   }
 
   void GameThreadTick(PPCContext &ctx, uint8_t *base)
@@ -815,6 +727,7 @@ namespace ao2::skip
         next_check = clock::now() + std::chrono::milliseconds(250);
       }
     }
+    static uint32_t candidate = 0;
     if (pass_done)
     {
       std::vector<uint32_t> now_matinees = std::move(pass_found);
@@ -841,19 +754,10 @@ namespace ao2::skip
         return true;
       });
       g_any_matinee.store(!matinees.empty(), std::memory_order_relaxed);
-      bool directed = false;
-      g_advanceable_matinee = false;
-      g_advanceable_camera = false;
-      for (uint32_t matinee : now_matinees)
-      {
-        if (!ao2::ue3::IsLive(base, matinee))
-          continue;
-        const bool camera = HasDirector(base, matinee);
-        const bool advanceable = CanAdvanceMatinee(base, matinee);
-        directed |= camera;
-        g_advanceable_matinee |= advanceable;
-        g_advanceable_camera |= camera && advanceable;
-      }
+      const uint32_t target = !now_matinees.empty() && InCinematicMode(base) ? CameraTarget(base) : 0;
+      candidate = target ? CameraMatinee(base, now_matinees, target) : 0;
+      const bool directed = std::any_of(now_matinees.begin(), now_matinees.end(),
+                                        [&](uint32_t m) { return HasDirector(base, m); });
       g_directed_matinee.store(directed, std::memory_order_relaxed);
       g_story_matinee.store(std::any_of(matinees.begin(), matinees.end(), [](const auto &e) {
                               return e.second.ends_with("(in Main_Sequence)");
@@ -861,23 +765,33 @@ namespace ao2::skip
                             std::memory_order_relaxed);
     }
     const bool movie_active = Within(g_movie_ticked.load(std::memory_order_relaxed), kMovieActive);
-    const bool cinematic_mode = !movie_active && InCinematicMode(base);
-    const bool matinee_eligible = !movie_active && !ao2::coop::InNetworkGame(base) &&
-                                  ((cinematic_mode && g_advanceable_matinee) || g_advanceable_camera);
-    const bool enter = g_matinee_hold.Tick(matinee_eligible);
-    const bool gamepad_b = g_matinee_pad_hold.Tick(matinee_eligible);
-    if (matinee_eligible && ((g_request.load(std::memory_order_relaxed) && TakeRequest()) || enter || gamepad_b))
+    const uint32_t target = candidate && !movie_active && InCinematicMode(base) &&
+                                    !ao2::coop::InNetworkGame(base)
+                                ? CameraTarget(base)
+                                : 0;
+    const bool eligible = target && HasDirector(base, candidate, target) && CanAdvanceMatinee(base, candidate);
+    // A held button must belong to this cutscene, even across consecutive scenes.
+    static uint32_t held_scene = 0;
+    if (held_scene != candidate)
     {
-      SkipMatinee(ctx, base, cinematic_mode);
-      return;
+      g_matinee_hold.press = 0;
+      g_matinee_pad_hold.buttons = 0;
+      held_scene = candidate;
     }
+    const bool enter = g_matinee_hold.Tick(eligible);
+    const bool gamepad_b = g_matinee_pad_hold.Tick(eligible);
+    if (!eligible)
+      return;
+
     static clock::time_point next_auto{};
-    if (!matinee_eligible || !REXCVAR_GET(ao2_auto_skip_cutscenes) || clock::now() < next_auto)
-    {
+    const bool manual = (g_request.load(std::memory_order_relaxed) && TakeRequest()) || enter || gamepad_b;
+    if (!manual && (!REXCVAR_GET(ao2_auto_skip_cutscenes) || clock::now() < next_auto))
       return;
-    }
-    next_auto = clock::now() + std::chrono::seconds(1);
-    SkipMatinee(ctx, base, cinematic_mode);
+    if (!manual)
+      next_auto = clock::now() + std::chrono::seconds(1);
+    if (CameraMatinee(base, PlayingMatinees(base), target) == candidate)
+      SkipMatinee(ctx, base, candidate);
+    candidate = 0;
   }
 
   bool MoviePlaying()
