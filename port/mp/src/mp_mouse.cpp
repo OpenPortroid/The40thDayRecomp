@@ -45,6 +45,7 @@ class Listener : public rex::ui::WindowInputListener {
   }
 } listener;
 }
+uint32_t mp_mouse::LocalController() { return localController.load(std::memory_order_relaxed); }
 void mp_mouse::SetLocalController(uint32_t controller) {
   if (localController.exchange(controller, std::memory_order_relaxed) != controller) {
     std::lock_guard lock(motion);

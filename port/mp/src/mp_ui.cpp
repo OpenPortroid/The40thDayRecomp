@@ -115,6 +115,7 @@ class Listener : public rex::ui::WindowInputListener {
       auto &r = rows[i];
       if (x >= r.x - 25 && x <= r.x + std::max(175.f, r.vertices * 3.2f) &&
           y >= r.y + 2 && y < r.y + 35) {
+        if (target != i) lastStep = -1;
         target = i;
         confirm = click;
         deadline = Clock::now() + 1800ms;
@@ -282,9 +283,22 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
   }
   uint16_t button = pending;
   if (target >= 0 && target != selected) {
-    if (lastStep == selected)
+    if (uint32_t(ctx.lr) != 0x82F910B4)
       return;
-    lastStep = selected;
+    static Clock::time_point retry;
+    if (lastStep != selected) {
+      lastStep = selected;
+      retry = now + 150ms;
+      const int steps = target - selected;
+      // TU3 viewport poll keeps its viewport in r28 across XInputGetState.
+      // Dispatch all transitions now. Confirm only after the highlight matches.
+      guard.unlock();
+      ao2::actionkeys::MoveVersusMenu(ctx, base, ctx.r28.u32, steps);
+      return;
+    }
+    // Some screens only process pad state. Fall back if focus never moved.
+    if (now < retry) return;
+    retry = now + 150ms;
     button = target > selected ? down : up;
   } else {
     if (target >= 0 && confirm)

@@ -20,6 +20,7 @@ namespace ao2::actionkeys
   // keys' inputs over the game's.
   void MountInputConfig(rex::Runtime *runtime);
 
+  void MoveVersusMenu(PPCContext &ctx, uint8_t *base, uint32_t viewport, int steps);
   // Takes the keys from the window while it has focus.
   void Attach(rex::ui::Window *window);
 
@@ -28,7 +29,7 @@ namespace ao2::actionkeys
   // weapon-wheel navigation.
   uint16_t PadExtra(const uint8_t *base, uint16_t buttons);
 
-  // Versus maps the three actions to A. Its D-pad includes push-to-talk,
+  // Fallback when split keys are disabled. The MP D-pad includes push-to-talk,
   // so never run the campaign's weapon wheel sequence there.
   uint16_t CombinedActionButtons();
 

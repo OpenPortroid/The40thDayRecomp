@@ -72,6 +72,10 @@
 // record before the game's input sees it and asks for that weapon on the
 // record player's controller on the same frame.
 #include "action_keys.h"
+#include "mp_mode.h"
+#include "../mp/src/mp_mouse.h"
+#include "../mp/src/mp_ui.h"
+#include "steam_net.h"
 
 #include "aspect_ratio.h"
 #include "coop.h"
@@ -614,11 +618,11 @@ namespace
       {
         continue;
       }
-      if (EndsWith(name, "\\AO3EditorKeyBindings.ini"))
+      if (EndsWith(name, ao2::mp::IsVersus() ? "\\AO3MPEditorKeyBindings.ini" : "\\AO3EditorKeyBindings.ini"))
       {
         slack = &entries[i + 1];
       }
-      if (EndsWith(name, "AO3Input.ini"))
+      if (EndsWith(name, ao2::mp::IsVersus() ? "AO3MPInput.ini" : "AO3Input.ini"))
       {
         std::string ini = PatchInput(Text(entries[i + 1]));
         if (ini.empty())
@@ -629,7 +633,7 @@ namespace
         SetText(entries[i + 1], ini);
         ++patched;
       }
-      if (EndsWith(name, "AO3Game.ini"))
+      if (EndsWith(name, ao2::mp::IsVersus() ? "AO3MPGame.ini" : "AO3Game.ini"))
       {
         SetText(entries[i + 1], PatchGame(Text(entries[i + 1])));
       }
@@ -843,25 +847,76 @@ namespace
     }
   }
 
-  // The keys' events after the viewport's pad poll (game thread).
-  void Poll(PPCContext &ctx, uint8_t *base, uint32_t viewport)
+  // MP has no campaign frame recorder. Resolve the names registered by
+  // AO3MPInput and the viewport directly from TU3 FName::Names.
+  uint32_t mpDirections[2]{};
+  void LookupVersusKeys(uint8_t *base)
   {
-    SwitchWeapon(ctx, base, viewport);
-    bool online = ao2::coop::InNetworkGame(base);
+    static uint32_t scanned = 0;
+    if (mpDirections[0] && mpDirections[1] && g_actions[kUse].name != UINT32_MAX &&
+        g_actions[kRoll].name != UINT32_MAX && g_actions[kSprint].name != UINT32_MAX) return;
+    uint32_t count = ao2::guest::LoadU32(base, 0x83A91FA8);
+    if (count <= scanned || count > 0x100000 || !ao2::ue3::GNames(base)) return;
+    ao2::ue3::ScanScope scan;
+    for (; scanned < count; ++scanned)
+    {
+      auto name = ao2::ue3::Name(base, scanned);
+      if (!_stricmp(name.c_str(), "XboxTypeS_DPad_Up")) mpDirections[0] = scanned;
+      if (!_stricmp(name.c_str(), "XboxTypeS_DPad_Down")) mpDirections[1] = scanned;
+      for (int i = kUse; i <= kSprint; ++i)
+        if (!_stricmp(name.c_str(), g_actions[i].key)) g_actions[i].name = scanned;
+    }
+  }
+
+  void VersusWeapon(uint8_t *base, PPCContext &ctx, bool active)
+  {
+    using namespace ao2::ue3;
+    for (int i = 0; i < 3; ++i)
+    {
+      Action &key = g_actions[kWeapon1 + i];
+      bool pressed = KeysHeld(kWeapon1 + i);
+      if (!std::exchange(key.down, pressed) && pressed && active)
+      {
+        auto controller = mp_mouse::LocalController();
+        if (!controller || !IsLive(base, controller)) continue;
+        // TU3 execSelectWeaponClass (824A2448) forwards the byte to the pawn.
+        auto pawn = ao2::guest::LoadU32(base, controller + 0x610);
+        static uint32_t cls = 0;
+        if (!cls) cls = FindClass(base, "AO3MPPawn");
+        if (pawn && cls && IsLive(base, pawn) && IsA(base, pawn, cls))
+          ao2::guest::Call(ctx, base, 0x8249C6B8, ao2::guest::ScratchStack(ctx), pawn, i, 0);
+      }
+    }
+  }
+
+  // The keys' events after the viewport's pad poll (game thread).
+  void Poll(PPCContext &ctx, uint8_t *base, uint32_t viewport, bool mp = false)
+  {
+    if (!mp) SwitchWeapon(ctx, base, viewport);
+    bool online = !mp && ao2::coop::InNetworkGame(base);
     bool split = SplitEnabled();
-    if (split || online)
+    if (mp) LookupVersusKeys(base);
+    else if (split || online)
     {
       LookUpNames(base);
     }
-    uint32_t user = ao2::mouse::KeyboardUser();
-    bool keys = split && user < 4 && Focused();
+    uint32_t user = mp ? 0 : ao2::mouse::KeyboardUser();
+    bool active = user < 4 && Focused();
+    if (mp)
+    {
+      active = active && rex::cvar::Query<bool>("mnk_mode") && !ao2::menu::IsOpen() &&
+               !mp_ui::MenuVisible() && !ao2::steam::OverlayBlocksInput();
+      VersusWeapon(base, ctx, active);
+    }
+    bool keys = split && active;
     bool online_gameplay = online && IsGameplayViewport(base, viewport);
     double initial, repeat;
     RepeatDelays(base, viewport, initial, repeat);
     auto now = clock::now();
-    for (int i = 0; i < kCount; ++i)
+    for (int i = 0; i < (mp ? kSprint + 1 : kCount); ++i)
     {
       Action &a = g_actions[i];
+      if (mp && !active) a.blocked = KeysHeld(i);
       uint32_t name = a.name.load();
       if (online && UsesKeyOnline(i) && !online_gameplay)
       {
@@ -898,6 +953,18 @@ namespace
 
 namespace ao2::actionkeys
 {
+  void MoveVersusMenu(PPCContext &ctx, uint8_t *base, uint32_t viewport, int steps)
+  {
+    LookupVersusKeys(base);
+    auto name = mpDirections[steps > 0];
+    if (!name) return;
+    for (int i = 0; i < std::abs(steps); ++i)
+    {
+      InputKey(ctx, base, viewport, 0, name, kPressed);
+      InputKey(ctx, base, viewport, 0, name, kReleased);
+    }
+  }
+
   void MountInputConfig(rex::Runtime *runtime)
   {
     auto *vfs = runtime ? runtime->file_system() : nullptr;
@@ -905,7 +972,9 @@ namespace ao2::actionkeys
     {
       return;
     }
-    fs::path source = runtime->game_data_root() / "AO3Game" / "Config" / "Xenon" / "Cooked" / "coalesced.ini";
+    const bool mp = ao2::mp::IsVersus();
+    const char *cooked = mp ? "\\AO3MPGame\\Config\\Xenon\\Cooked" : kCookedDir;
+    fs::path source = runtime->game_data_root() / (mp ? "AO3MPGame" : "AO3Game") / "Config" / "Xenon" / "Cooked" / "coalesced.ini";
     std::string data;
     if (!ReadFile(source, data))
     {
@@ -917,7 +986,7 @@ namespace ao2::actionkeys
     {
       return;
     }
-    fs::path dir = runtime->cache_root() / "input_config";
+    fs::path dir = runtime->cache_root() / (mp ? "mp_input_config" : "input_config");
     fs::path target = dir / "coalesced.ini";
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -943,14 +1012,14 @@ namespace ao2::actionkeys
     {
       game.pop_back();
     }
-    auto device = std::make_unique<rex::filesystem::HostPathDevice>(game + kCookedDir, dir, true);
+    auto device = std::make_unique<rex::filesystem::HostPathDevice>(game + cooked, dir, true);
     if (!device->Initialize() || !vfs->RegisterDevice(std::move(device)))
     {
       REXLOG_WARN("action_keys: cannot mount {}", rex::path_to_utf8(dir));
       return;
     }
     g_mounted = true;
-    REXLOG_INFO("action_keys: input configuration with separate keys at {}{}", game, kCookedDir);
+    REXLOG_INFO("action_keys: input configuration with separate keys at {}{}", game, cooked);
   }
 
   void Attach(rex::ui::Window *window)
@@ -1086,6 +1155,14 @@ namespace ao2::actionkeys
 
 // The viewport's pad poll: every pad's buttons become key events
 // (r3 = the viewport, f1 = the frame's time).
+extern "C" REX_FUNC(__imp__mp_sub_82F90E88);
+extern "C" REX_FUNC(mp_sub_82F90E88)
+{
+  auto viewport = ctx.r3.u32;
+  __imp__mp_sub_82F90E88(ctx, base);
+  if (viewport && g_hwnd) Poll(ctx, base, viewport, true);
+}
+
 extern "C" REX_FUNC(__imp__sub_82CFCD78);
 extern "C" REX_FUNC(sub_82CFCD78)
 {

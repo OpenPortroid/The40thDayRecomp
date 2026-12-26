@@ -69,6 +69,7 @@ public:
     }
     ao2::mp::SetGameRoot(game_data_root());
     ao2::MountUtilityDrive(runtime());
+    ao2::actionkeys::MountInputConfig(runtime());
     ao2::ea::Start();
     if (window())
     {
