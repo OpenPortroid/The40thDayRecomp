@@ -6,6 +6,7 @@
 
 #include "console_cmd.h"
 #include "game_language.h"
+#include "guest_call.h"
 #include "port_dialog.h"
 
 #include <windows.h>
@@ -123,6 +124,16 @@ namespace ao2::mp
   }
 
 } // namespace ao2::mp
+
+// Campaign TU3: UAO2GFxExternalInterface::execIsSurvivalModeLocked.
+// Let Unreal consume the script arguments, then match the unlocked MP menu.
+extern "C" REX_FUNC(__imp__sub_82562A60);
+extern "C" REX_FUNC(sub_82562A60)
+{
+  const auto result = ctx.r5.u32;
+  __imp__sub_82562A60(ctx, base);
+  ao2::guest::StoreU32(base, result, 0);
+}
 
 // Leaving the menu for a checkpoint can also run the highlighted item.
 extern "C" REX_FUNC(__imp__sub_824BBEE0);
