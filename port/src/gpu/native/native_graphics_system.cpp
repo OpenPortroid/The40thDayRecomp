@@ -33,6 +33,7 @@
 #include "../../aspect_ratio.h"
 #include "../../d3d_wait.h"
 #include "../../hang_watchdog.h"
+#include "../../mp_mode.h"
 #include "pm4.h"
 #include "renderer.h"
 #include "shader_cache.h"
@@ -462,6 +463,8 @@ namespace ao2::gpu
         auto next = clock::now() + interval;
         uint32_t vblanks = 0;
         uint64_t last_idle_ns = 0;
+        uint64_t last_progress = 0;
+        bool logged_stall = false;
         while (running_)
         {
           auto now = clock::now();
@@ -493,7 +496,19 @@ namespace ao2::gpu
               char dump[64];
               // A cold first frame can take many shader waits. Only the render
               // thread finishing one counts as progress, never background jobs.
-              if (ao2::hang::OnHeartbeat(swaps ? swaps + draw_waits : 0, dump, sizeof(dump)))
+              const auto progress = swaps ? swaps + draw_waits : 0;
+              if (progress != last_progress)
+              {
+                last_progress = progress;
+                logged_stall = false;
+              }
+              else if (progress && !logged_stall && ao2::mp::IsVersus())
+              {
+                logged_stall = true;
+                NativeLog("MP: no frame for 10 s, menu=%d\n%s", int(mp_ui::MenuVisible()),
+                          ao2::hang::GuestStacks().c_str());
+              }
+              if (ao2::hang::OnHeartbeat(progress, dump, sizeof(dump)))
               {
                 NativeLog("hang: no frame for 30 s, thread stacks written to %s\n%s", dump,
                           ao2::hang::GuestStacks().c_str());

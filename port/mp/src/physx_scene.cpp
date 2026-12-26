@@ -6,6 +6,29 @@
 
 #include <rex/logging.h>
 
+// TU3 polls fetchResults(1, false) from 8307C208 until it succeeds.
+// In inline mode simulate can reject a step before setting +0x4D0.
+// The previous fetch has already reset the event in that case.
+extern "C" REX_FUNC(__imp__mp_sub_82BB3BA0);
+extern "C" REX_FUNC(mp_sub_82BB3BA0)
+{
+  const auto scene = ctx.r3.u32;
+  if (uint32_t(ctx.lr) == 0x8307C234 && ctx.r4.u32 == 1 && !ctx.r5.u32 &&
+      !(ao2::guest::LoadU32(base, scene + 0x554) & 4) &&
+      !base[scene + 0x4D0] && !base[scene + 0x4D1])
+  {
+    static thread_local bool reported = false;
+    if (!reported)
+    {
+      REXLOG_INFO("MP PhysX: no pending simulation at fetch, scene {:08X}", scene);
+      reported = true;
+    }
+    ctx.r3.u64 = 1;
+    return;
+  }
+  __imp__mp_sub_82BB3BA0(ctx, base);
+}
+
 extern "C" REX_FUNC(__imp__mp_sub_82BB2450);
 extern "C" REX_FUNC(mp_sub_82BB2450)
 {

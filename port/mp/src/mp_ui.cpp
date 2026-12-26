@@ -1,4 +1,5 @@
 #include "mp_ui.h"
+#include "guest_call.h"
 #include "steam_net.h"
 #include "ea_server.h"
 #include <cstring>
@@ -353,12 +354,24 @@ void EndFrame() {
       }
       selected = i;
     }
-  bool now = rows.size() >= 2 && rows.size() <= 20 && selected >= 0;
-  if (now)
-    lastMenu = Clock::now();
-  // Highlight transitions briefly draw two bright rows. Keep the cursor
-  // free during that animation, but wait for one selection before accepting.
-  bool menu = optionsActive || now || Clock::now() - lastMenu < 250ms;
+  const auto now = Clock::now();
+  // Fast hover can keep multiple labels bright indefinitely. Track the
+  // last confirmed layout independently of the animated selection.
+  static std::vector<Row> layout;
+  if (rows.size() >= 2 && rows.size() <= 20 && selected >= 0) {
+    layout = rows;
+    lastMenu = now;
+  } else if (!layout.empty() && rows.size() == layout.size() &&
+             std::equal(rows.begin(), rows.end(), layout.begin(),
+                        [](const Row &a, const Row &b) {
+                          return std::abs(a.x - b.x) < 4 &&
+                                 std::abs(a.y - b.y) < 4;
+                        })) {
+    lastMenu = now;
+  } else if (now - lastMenu >= 250ms) {
+    layout.clear();
+  }
+  bool menu = optionsActive || now - lastMenu < 250ms;
   if (visible.exchange(menu) != menu && menu)
     REXLOG_INFO("MP menu: {} rows, selected {}, main {}", rows.size(), selected,
                 Main());
@@ -408,6 +421,7 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
       pad[4] |= 0x20;
       Cancel();
     }
+    const bool mainVisible = Main();
     bool active = optionsActive;
     const int x = moved ? cursorX : -1, y = moved ? cursorY : -1, scroll = wheel;
     const bool click = clicked;
@@ -415,9 +429,17 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
     wheel = 0;
     // GFx and resolution changes can wait for the renderer, which also takes lock.
     guard.unlock();
-    const bool consumed = ao2::menusettings::VersusPoll(ctx, base, pad, x, y, click, scroll, active);
+    const bool consumed = ao2::menusettings::VersusPoll(ctx, base, pad, x, y, click, scroll, mainVisible, active);
     guard.lock();
-    optionsActive = active;
+    if (optionsActive != active) {
+      Cancel();
+      moved = clicked = false;
+      wheel = 0;
+      cursorX = cursorY = -1;
+      next = release = deadline = {};
+      optionsActive = active;
+      REXLOG_INFO("MP Options input: {}, main {}", active, mainVisible);
+    }
     if (consumed) {
       Cancel();
       return;
@@ -443,6 +465,9 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
       lastStep = selected;
       retry = now + 150ms;
       const int steps = target - selected;
+      // Let the renderer catch up before dispatching another batch from
+      // a stale selection. Point() keeps the most recent target meanwhile.
+      next = now + 50ms;
       // TU3 viewport poll keeps its viewport in r28 across XInputGetState.
       // Dispatch all transitions now. Confirm only after the highlight matches.
       guard.unlock();
@@ -568,6 +593,24 @@ extern "C" REX_FUNC(__imp__mp_sub_825ACCE0);
 extern "C" REX_FUNC(mp_sub_825ACCE0) {
   if (MpGuide(false)) ctx.r3.u64 = 0;
   else __imp__mp_sub_825ACCE0(ctx, base);
+}
+
+// TU3 callers 82DFB65C and 82E23904 ignore the HRESULT and iterate the
+// stack buffer even when the optional provider returns E_NOTIMPL without
+// writing it. Both buffers hold an 8-byte header and 32 120-byte records.
+extern "C" REX_FUNC(__imp__mp_sub_82A03218);
+extern "C" REX_FUNC(mp_sub_82A03218) {
+  const auto list = ctx.r3.u32;
+  ao2::guest::StoreU32(base, list, 0);
+  __imp__mp_sub_82A03218(ctx, base);
+  const auto count = ao2::guest::LoadU32(base, list);
+  if (ctx.r3.s32 < 0 || count > 32) {
+    ao2::guest::StoreU32(base, list, 0);
+    static std::once_flag reported;
+    std::call_once(reported, [&] {
+      REXLOG_INFO("MP list unavailable: status {:08X}, count {}", ctx.r3.u32, count);
+    });
+  }
 }
 
 // TU3 AO3MPPlasmaController.execBrowseGames / execQuickMatch. Let the

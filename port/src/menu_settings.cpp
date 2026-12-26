@@ -1903,7 +1903,11 @@ namespace
   {
     uint32_t view = 0;
     int page = -1, row = 0;
-    bool original = false, failed = false;
+    bool settings = false, failed = false;
+    int video = 0, target = -1, previous = -1;
+    double top[7]{};
+    bool confirm = false;
+    uint64_t nextMove = 0, expires = 0;
     Presses keys;
     std::vector<double> saved;
     void Restore(PPCContext &ctx, uint8_t *base)
@@ -1940,7 +1944,7 @@ namespace
     const auto &pages = VersusPages();
     const Page *page = s.page < 0 ? nullptr : &pages[s.page];
     if (page) field(0, 455, 143, 540, 25, 0xFEDE5F, Utf8(page->title_en, page->title_ru));
-    int count = page ? int(page->rows.size()) : kPageCount + 1;
+    int count = page ? int(page->rows.size()) : kPageCount;
     for (int i = 0; i < count; ++i)
     {
       int y = kListTop + i * (page ? kPitch : 42);
@@ -1952,7 +1956,6 @@ namespace
         label += Utf8(r.en, r.ru);
         field(30 + i, 740, y, 260, 20, color, "<  " + ValueText(r) + "  >");
       }
-      else if (i == kPageCount) label += Utf8("ORIGINAL OPTIONS", "ИСХОДНЫЕ НАСТРОЙКИ");
       else if (i == kGraphics) label += Utf8("VIDEO", "ВИДЕО");
       else label += Utf8(pages[i].item_en, pages[i].item_ru);
       field(i + 1, 300, y, 435, page ? 20 : 28, color, label);
@@ -1967,7 +1970,7 @@ namespace
 }
 
 bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad, int x, int y, bool click,
-                                    int wheel, bool &active)
+                                    int wheel, bool mainVisible, bool &active)
 {
   static VersusOptions s;
   static uint16_t suppress = 0;
@@ -1976,7 +1979,9 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
   buttons &= ~suppress;
   pad[4] = uint8_t(buttons >> 8);
   pad[5] = uint8_t(buttons);
-  auto view = OptionsView(base);
+  // A preloaded Options movie can keep playing behind the frontend.
+  // The rendered main list owns input as soon as it returns.
+  auto view = mainVisible ? 0u : OptionsView(base);
   bool open = view && Number(ctx, base, view, "_root.Setup_Option1._width") > 0;
   if (!open || view != s.view)
   {
@@ -1993,14 +1998,125 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     s.view = view;
     active = false;
   }
-  if (!open || s.original) return false;
+  if (!open) return false;
   int lx = LoadS16(pad + 8), ly = LoadS16(pad + 10);
   auto pressed = s.keys.Update(buttons | (lx > kStickDeadzone ? kRight : lx < -kStickDeadzone ? kLeft : 0) |
                                (ly > kStickDeadzone ? kUp : ly < -kStickDeadzone ? kDown : 0));
-  bool redraw = !active;
-  if (!active) pressed = 0;
+  bool redraw = false, entering = false;
+  if (!s.settings)
+  {
+    // Ao3Options has Player Setup before Controls. Ao3OptionsIngame
+    // starts with Controls. Keep the game's own actions and selector.
+    const std::string option = "_root.Setup_Option";
+    if (!active)
+    {
+      s.video = Number(ctx, base, view, option + "6._width") > 0 ? 3 : 2;
+      if (Number(ctx, base, view, option + std::to_string(s.video) + "._alpha") <= 0)
+        return false;
+      active = true;
+      pressed = 0;
+    }
+    const int audio = s.video + 1;
+    const int count = s.video == 3 ? 6 : 3;
+    auto row = [&](int i) { return option + std::to_string(i); };
+    if (s.previous < 0)
+    {
+      for (int i = 1; i <= count; ++i)
+        s.top[i] = Number(ctx, base, view, row(i) + "._y");
+      // Derive both positions from unchanged clips on every entry.
+      // Audio remains in the native navigation order but has no hitbox.
+      if (count == 6)
+      {
+        s.top[5] = s.top[4];
+        s.top[6] = s.top[4] + (s.top[4] - s.top[3]);
+        for (int i : {5, 6})
+          SetNumber(ctx, base, view, row(i) + "._y", s.top[i]);
+      }
+      SetString(ctx, base, view, row(s.video) + ".PlaylistName.text", Utf8("SETTINGS", "НАСТРОЙКИ"));
+      SetBool(ctx, base, view, row(audio) + "._visible", false);
+      s.previous = 0;
+    }
+    // Audio and the first shifted item share a coordinate. Read the
+    // native highlight independently of the arrow we reposition below.
+    int current = 0;
+    for (int i = 1; i <= count; ++i)
+    {
+      if (Number(ctx, base, view, row(i) + "._alpha") <= 85) continue;
+      if (current) { current = 0; break; }
+      current = i;
+    }
+    if (current && current != audio && count == 6)
+    {
+      const auto arrow = Number(ctx, base, view, "_root.Selector._y");
+      if (std::abs(arrow - s.top[current]) > 12)
+        SetNumber(ctx, base, view, "_root.Selector._y", s.top[current] - 0.85);
+    }
+    const auto now = GetTickCount64();
+    if (buttons & kB) { s.target = -1; return true; }
+    if (now > s.expires || pressed || wheel) s.target = -1;
+    if (x >= 0 && (!s.confirm || s.target < 0 || click))
+    {
+      s.target = -1;
+      for (int i = 1; i <= count; ++i)
+      {
+        if (i == audio) continue;
+        const double top = s.top[i];
+        if (x >= 280 && x < 1020 && y >= top - 4 && y < top + 39)
+        {
+          s.target = i;
+          s.confirm = click;
+          s.expires = now + 1500;
+          break;
+        }
+      }
+      if (click && y >= 540 && y <= 590)
+      {
+        if (x >= 840 && x < 980) { pad[4] = 0x20; return true; }
+        if (x >= 280 && x < 420) pressed |= kA;
+      }
+    }
+    // Never dispatch a burst of InputKey calls from a mouse move. Feed
+    // one direction, release, then observe the actual native highlight.
+    if (!current)
+    {
+      pad[4] &= ~0x10;
+      return true;
+    }
+    if (current == audio || (s.target > 0 && s.target != current) || wheel)
+    {
+      int dir = wheel ? (wheel > 0 ? kUp : kDown) :
+                s.target > 0 ? (s.target < current ? kUp : kDown) :
+                (s.previous == s.video ? kDown : kUp);
+      std::memset(pad + 4, 0, 12);
+      if (now >= s.nextMove)
+      {
+        pad[5] = uint8_t(dir);
+        ++pad[3];
+        s.nextMove = now + 85;
+      }
+      if (current != audio) s.previous = current;
+      return true;
+    }
+    s.previous = current;
+    if (s.target == current && s.confirm) pressed |= kA;
+    s.target = -1;
+    if (current != s.video)
+    {
+      if (pressed & kA) { pad[4] |= 0x10; ++pad[3]; }
+      return true;
+    }
+    pad[4] &= ~0x10;
+    if (!(pressed & kA)) return true;
+    entering = s.settings = true;
+    s.row = 0;
+    redraw = true;
+    pressed = 0;
+    x = y = -1;
+    click = false;
+    wheel = 0;
+  }
   const Page *page = s.page < 0 ? nullptr : &VersusPages()[s.page];
-  int count = page ? int(page->rows.size()) : kPageCount + 1;
+  int count = page ? int(page->rows.size()) : kPageCount;
   int pitch = page ? kPitch : 42;
   bool hit = x >= 285 && x < 1015 && y >= kListTop && y < kListTop + count * pitch;
   int old = s.row;
@@ -2011,14 +2127,16 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
   redraw |= old != s.row;
   bool accept = (pressed & kA) || (click && y >= 550 && y < 593 && x >= 290 && x < 490);
   bool back = (pressed & kB) || (click && y >= 550 && y < 593 && x >= 490 && x < 850);
-  if (!page && (back || ((accept || (hit && click)) && s.row == kPageCount)))
+  if (!page && back)
   {
     Invoke(ctx, base, view, mpList + ".removeMovieClip", {});
     ShowNativeOptions(ctx, base, view, true);
-    s.original = true;
-    active = false;
-    if (back) { pad[4] = 0x20; pad[5] = 0; return true; }
-    suppress |= buttons & kA;
+    SetBool(ctx, base, view, "_root.Setup_Option" + std::to_string(s.video + 1) + "._visible", false);
+    s.settings = false;
+    s.previous = -1;
+    suppress |= buttons & kB;
+    std::memset(pad + 4, 0, 12);
+    return true;
   }
   else if (!page && (accept || (hit && click)))
   {
@@ -2047,16 +2165,15 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     ApplyVersus(ctx, base, s.page);
     redraw = true;
   }
-  if (redraw && !s.original)
+  if (redraw)
   {
-    bool entering = !active;
     active = DrawVersus(ctx, base, s);
     if (entering) REXLOG_INFO("MP options: view {:08X}, custom list {}", view, active);
     if (!active)
     {
       s.Restore(ctx, base);
       ShowNativeOptions(ctx, base, view, true);
-      s.original = true;
+      s.settings = false;
       return false;
     }
   }
