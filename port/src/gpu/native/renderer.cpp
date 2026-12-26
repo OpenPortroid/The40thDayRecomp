@@ -6484,6 +6484,30 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       uint32_t base = pixel ? (r.v[XE_GPU_REG_SQ_PS_CONST] & 0x1FF) : (r.v[XE_GPU_REG_SQ_VS_CONST] & 0x1FF);
       base = std::min(base, 256u);
       const uint32_t *values = &r.v[0x4000 + base * 4];
+      // UE3 applies the profile gamma halfway through level loading. The
+      // loading artwork starts at gamma 2.2. Keep that curve for the whole
+      // canvas, including tips, without changing the fade or guest registers.
+      if (pixel && shader_hash == 0x83D32B762D3D0AFBull)
+      {
+        static uint64_t loading_frame = UINT64_MAX;
+        if (g.draws <= 2 && r.Get<reg::RB_SURFACE_INFO>().surface_pitch == 1280)
+        {
+          // The first canvas quad after the clear is the 720p DXT1 backdrop.
+          // An intro movie may have been decoded before the clear.
+          const auto f = r.Get<xenos::xe_gpu_texture_fetch_t>(XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0);
+          if (unsigned(f.format) == 18 && f.tiled && f.size_2d.width == 1279 && f.size_2d.height == 719)
+            loading_frame = g.frame_number;
+        }
+        constexpr unsigned kGamma = 7 * 4;
+        constexpr auto kDefaultGamma = std::bit_cast<uint32_t>(1.0f / 2.2f);
+        if (loading_frame == g.frame_number && values[kGamma] != kDefaultGamma)
+        {
+          std::array<uint32_t, 256 * 4> constants;
+          std::memcpy(constants.data(), values, sizeof(constants));
+          std::fill_n(constants.data() + kGamma, 4, kDefaultGamma);
+          return Upload(constants.data(), sizeof(constants));
+        }
+      }
       uint32_t bloom_component = 0;
       float bloom_scale = 1.0f;
       const bool bloom_bright_pass = pixel && shader_hash == kSceneBloomBrightPassShader;
