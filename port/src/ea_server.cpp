@@ -2781,12 +2781,20 @@ namespace ao2::ea
         server.resize(colon);
       }
       uint32_t ip = ResolveIp(server);
+      // A transient DNS failure at startup otherwise disables online play
+      // for the whole session. Keep retries bounded on the startup thread.
+      for (int delay = 250; !ip && !server.empty() && delay <= 1000; delay *= 2)
+      {
+        Log("OpenPortroid DNS lookup failed for %s, retrying in %d ms", server.c_str(), delay);
+        std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        ip = ResolveIp(server);
+      }
       if (!ip)
       {
         Log("OpenPortroid server %s does not resolve: no online play", server.c_str());
         return;
       }
-      opnet::Start(server, uint16_t(REXCVAR_GET(ao2_openportroid_port)), REXCVAR_GET(ao2_openportroid_key));
+      opnet::Start(IpString(ip), uint16_t(REXCVAR_GET(ao2_openportroid_port)), REXCVAR_GET(ao2_openportroid_key));
       // The tunnel tells the server this game's key: wait a moment for the
       // sign-in, so the lobby shows this player at its virtual address.
       uint32_t vip = opnet::SelfIp(1500);

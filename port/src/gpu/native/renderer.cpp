@@ -5830,7 +5830,12 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
                                        float(ScaleSize(resolved->width, texel4) * 4), 1.0f);
             uv_scale[1] = std::min(float(sample_height * texel4) /
                                        float(ScaleSize(resolved->height, texel4) * 4), 1.0f);
-            signs |= texel4 << 16;
+            // MP sun PCF (e.g. BFABEFE112F945BD) uses tfetch offsets
+            // -1/0/+1, not shader constants. Use adjacent host depth texels
+            // for the kernel, keeping the cascade bounds and UVs unchanged.
+            const bool sun_atlas = resolved->from_depth && sample_width == 3200 &&
+                                   sample_height == 800 && ao2::mp::IsVersus();
+            signs |= (sun_atlas ? 4u : texel4) << 16;
             sd.Format = use_snorm ? resolved->snorm : resolved->format;
             if (use_snorm)
             {

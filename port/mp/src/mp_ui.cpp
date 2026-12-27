@@ -1,4 +1,5 @@
 #include "mp_ui.h"
+#include "mp_mouse.h"
 #include "guest_call.h"
 #include "steam_net.h"
 #include "ea_server.h"
@@ -63,6 +64,8 @@ std::vector<Row> frame, rows;
 std::mutex lock;
 std::atomic<bool> visible{}, settings{};
 int target = -1, selected = -1;
+// Only the viewport thread may inspect guest movies.
+std::atomic<bool> checkDialog{}, dialogPlaying{};
 bool confirm{};
 uint16_t pending{};
 Clock::time_point deadline{}, next{}, release{}, lastMenu{};
@@ -256,8 +259,13 @@ class Listener : public rex::ui::WindowInputListener {
     }
     for (int i = 0; i < int(rows.size()); ++i) {
       auto &r = rows[i];
+      // Split adjoining labels halfway between their baselines. Pause
+      // rows can be closer together than the front-end's 33 pixel boxes.
+      const float top = i ? (rows[i - 1].y + r.y) * .5f + 18 : r.y - 4;
+      const float bottom = i + 1 < int(rows.size()) ?
+          (r.y + rows[i + 1].y) * .5f + 18 : r.y + 40;
       if (x >= r.x - 25 && x <= r.x + std::max(175.f, r.vertices * 3.2f) &&
-          y >= r.y + 2 && y < r.y + 35) {
+          y >= std::max(top, r.y - 10) && y < std::min(bottom, r.y + 46)) {
         if (target != i) lastStep = -1;
         target = i;
         confirm = click;
@@ -291,7 +299,7 @@ class Listener : public rex::ui::WindowInputListener {
     {
       std::lock_guard guard(lock);
       if (optionsActive) {
-        wheel = e.scroll_y() > 0 ? 1 : -1;
+        wheel += e.scroll_y() > 0 ? 1 : -1;
         e.set_handled(true);
         return;
       }
@@ -338,7 +346,14 @@ void EndFrame() {
   for (auto begin = frame.begin(); begin != frame.end();) {
     auto end = std::find_if(begin, frame.end(),
                             [&](auto &r) { return r.x - begin->x >= 4; });
-    if (size_t(end - begin) > rows.size())
+    // HUD columns (scores, timers) remain visible behind the pause menu.
+    // Prefer a column with a single highlighted label over uniform HUD text.
+    auto highlighted = [](auto first, auto last) {
+      return last - first >= 2 && std::count_if(first, last,
+          [](const Row &r) { return r.alpha > .86f; }) == 1;
+    };
+    const bool candidate = highlighted(begin, end), current = highlighted(rows.begin(), rows.end());
+    if (candidate != current ? candidate : size_t(end - begin) > rows.size())
       rows.assign(begin, end);
     begin = end;
   }
@@ -358,7 +373,14 @@ void EndFrame() {
   // Fast hover can keep multiple labels bright indefinitely. Track the
   // last confirmed layout independently of the animated selection.
   static std::vector<Row> layout;
-  if (rows.size() >= 2 && rows.size() <= 20 && selected >= 0) {
+  // A score and a notification can look like a two-item menu. Do not
+  // release capture in gameplay until a real pause/dialog movie is playing.
+  const bool ambiguous = rows.size() == 2 && mp_mouse::Looking();
+  checkDialog = ambiguous;
+  if (ambiguous && !dialogPlaying) {
+    layout.clear();
+    Cancel();
+  } else if (rows.size() >= 2 && rows.size() <= 20 && selected >= 0) {
     layout = rows;
     lastMenu = now;
   } else if (!layout.empty() && rows.size() == layout.size() &&
@@ -389,6 +411,8 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
     if (state && !ctx.r3.u32) std::memset(base + state + 4, 0, 12);
     return;
   }
+  if (!user && state && !ctx.r3.u32 && uint32_t(ctx.lr) == 0x82F910B4)
+    dialogPlaying = checkDialog && ao2::menusettings::VersusPauseVisible(base);
   if (!user && state && !ctx.r3.u32 && visible) {
     static std::once_flag seen;
     std::call_once(seen, [&] {
@@ -422,14 +446,19 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
       Cancel();
     }
     const bool mainVisible = Main();
+    // Record the actual selection before the mouse synthesizes pad A.
+    // Label positions vary with animation and the current viewport.
+    const bool threeRows = rows.size() == 3;
+    const bool chooseOptions = !optionsActive && threeRows && selected == 1 &&
+        ((pad[4] & (accept >> 8)) || (target == selected && confirm && now <= deadline));
     bool active = optionsActive;
-    const int x = moved ? cursorX : -1, y = moved ? cursorY : -1, scroll = wheel;
+    const int x = (moved || wheel) ? cursorX : -1, y = moved ? cursorY : -1, scroll = wheel;
     const bool click = clicked;
     moved = clicked = false;
     wheel = 0;
     // GFx and resolution changes can wait for the renderer, which also takes lock.
     guard.unlock();
-    const bool consumed = ao2::menusettings::VersusPoll(ctx, base, pad, x, y, click, scroll, mainVisible, active);
+    const bool consumed = ao2::menusettings::VersusPoll(ctx, base, pad, x, y, click, scroll, mainVisible, threeRows, chooseOptions, active);
     guard.lock();
     if (optionsActive != active) {
       Cancel();
@@ -450,7 +479,7 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
     pad[5] |= uint8_t(held);
     return;
   }
-  if (now < next || now > deadline || selected < 0)
+  if (now < next || now > deadline || (selected < 0 && !pending))
     return;
   if (pad[4] || pad[5]) {
     Cancel();
@@ -461,7 +490,7 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
     if (uint32_t(ctx.lr) != 0x82F910B4)
       return;
     static Clock::time_point retry;
-    if (lastStep != selected) {
+    if (lastStep != selected && Main()) {
       lastStep = selected;
       retry = now + 150ms;
       const int steps = target - selected;

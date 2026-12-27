@@ -667,7 +667,7 @@ namespace
   // "right"; `wrap`: several lines in its width.
   std::string MakeField(PPCContext &ctx, uint8_t *base, uint32_t view, const std::string &parent,
                         const std::string &name, int depth, int x, int y, int w, int h, int size, int color,
-                        const char *align, const std::string &text, bool wrap = false)
+                        const char *align, const std::string &text, bool wrap = false, const char *font = "$UnitedSans")
   {
     InvokeN(ctx, base, view, parent + ".createTextField", {name.c_str(), depth, x, y, w, h});
     std::string f = parent + "." + name;
@@ -682,8 +682,8 @@ namespace
     }
     SetBool(ctx, base, view, f + ".html", true);
     char html[256];
-    std::snprintf(html, sizeof(html), "<p align=\"%s\"><font face=\"$UnitedSans\" size=\"%d\" color=\"#%06X\">X</font></p>",
-                  align, size, unsigned(color));
+    std::snprintf(html, sizeof(html), "<p align=\"%s\"><font face=\"%s\" size=\"%d\" color=\"#%06X\">X</font></p>",
+                  align, font, size, unsigned(color));
     SetString(ctx, base, view, f + ".htmlText", html);
     InvokeN(ctx, base, view, f + ".replaceText", {0, 1, text.empty() ? " " : text.c_str()});
     return f;
@@ -1812,44 +1812,60 @@ namespace
 {
   // MP TU3 GFxMovieRoot constructor sub_8297B488. Never dispatch through
   // a campaign vtable or a stale movie player during a screen transition.
-  uint32_t OptionsView(uint8_t *base)
+  struct MovieState
+  {
+    uint32_t frontend = 0, ingame = 0, pauseView = 0;
+    bool pause = false;
+  };
+
+  MovieState PlayingMovies(uint8_t *base)
   {
     using namespace ao2::ue3;
     using ao2::guest::LoadU32;
-    static uint32_t movie = 0;
+    // The frontend and pause players coexist. Cache movie objects, never
+    // the selected player or its view. An inactive movie can start at any poll.
+    static std::vector<uint32_t> movies;
     static uint64_t nextScan = 0;
-    auto playerOf = [&](uint32_t object) -> uint32_t {
-      if (!IsLive(base, object) || !IsReadableRange(base, object, 72)) return 0;
-      uint32_t player = LoadU32(base, object + 68);
-      if (!player || !IsReadableRange(base, player, 56)) return 0;
-      uint32_t path = LoadU32(base, player), length = LoadU32(base, player + 4);
-      if (!length || length > 128 || !IsReadableRange(base, path, length)) return 0;
-      std::string_view name(reinterpret_cast<const char *>(base + path), length - 1);
-      return name.ends_with("/Ao3Options") || name.ends_with("/Ao3OptionsIngame") ? player : 0;
-    };
-    uint32_t player = movie ? playerOf(movie) : 0;
-    if (!player)
+    static uint32_t cls = 0;
+    const auto now = GetTickCount64();
+    if (now >= nextScan)
     {
-      if (GetTickCount64() < nextScan) return 0;
-      nextScan = GetTickCount64() + 500;
-      uint32_t cls = FindClass(base, "GFxMovie");
-      if (!cls) return 0;
+      nextScan = now + 1000;
+      movies.clear();
+      cls = FindClass(base, "GFxMovie");
+      if (!cls) return {};
       ScanScope scan;
       for (uint32_t i = 0, n = ObjectCount(base); i < n; ++i)
       {
         auto obj = ObjectAt(base, i);
-        if (obj && IsLive(base, obj) && LoadU32(base, obj + 52) == cls && (player = playerOf(obj)))
-        {
-          movie = obj;
-          break;
-        }
+        if (obj && IsLive(base, obj) && LoadU32(base, obj + 52) == cls)
+          movies.push_back(obj);
       }
     }
-    // The frontend preloads every submenu. An inactive player still has a
-    // valid GFxMovieRoot. Read the playing flag and current view each poll.
-    if (!player || !(LoadU32(base, player + 40) & 0x1000)) return 0;
-    uint32_t view = LoadU32(base, player + 52);
-    return view && IsReadableRange(base, view, 40) && LoadU32(base, view) == 0x82080D30 ? view : 0;
+    MovieState state;
+    ScanScope scan;
+    for (auto object : movies)
+    {
+      if (!IsLive(base, object) || !IsReadableRange(base, object, 72) ||
+          LoadU32(base, object + 52) != cls) continue;
+      uint32_t player = LoadU32(base, object + 68);
+      if (!player || !IsReadableRange(base, player, 56)) continue;
+      uint32_t path = LoadU32(base, player), length = LoadU32(base, player + 4);
+      if (!length || length > 128 || !IsReadableRange(base, path, length)) continue;
+      std::string_view name(reinterpret_cast<const char *>(base + path), length - 1);
+      uint32_t view = LoadU32(base, player + 52);
+      if (!view || !IsReadableRange(base, view, 40) || LoadU32(base, view) != 0x82080D30) continue;
+      if (name.ends_with("/Ao3OptionsIngame")) state.ingame = view;
+      // TU3 match movies have flags 0x02140000 even while displayed.
+      // Only the preloaded frontend uses bit 0x1000 to signal activation.
+      else if (name.ends_with("/Ao3Options") && (LoadU32(base, player + 40) & 0x1000))
+        state.frontend = view;
+      else if (name.ends_with("/Ao3Pause")) state.pauseView = view;
+      else if (name.ends_with("/Ao3QuitVerification") ||
+               name.ends_with("/Ao3OptionsControl") || name.ends_with("/Ao3ErrorDialog"))
+        state.pause = true;
+    }
+    return state;
   }
 
   const auto &VersusPages()
@@ -1904,6 +1920,7 @@ namespace
     uint32_t view = 0;
     int page = -1, row = 0;
     bool settings = false, failed = false;
+    int first = 0;
     int video = 0, target = -1, previous = -1;
     double top[7]{};
     bool confirm = false;
@@ -1920,14 +1937,16 @@ namespace
     }
   };
 
-  constexpr int kListTop = 220, kPitch = 27;
-  // Both options movies place their controls directly on the first frame.
-  // Leave the background and ScriptClip running for native transitions.
+  // The seven printed rows on Ao3OptionsIngame span y=216..528.
+  constexpr int kListTop = 216, kVisibleRows = 7;
+  constexpr int kScrollX = 1045, kScrollUpY = 238, kScrollDownY = 506;
+  int RowTop(int i) { return kListTop + (i * 312 + 3) / kVisibleRows; }
+
   void ShowNativeOptions(PPCContext &ctx, uint8_t *base, uint32_t view, bool show)
   {
+    // Preserve the actual help bar, localized title and background artwork.
     for (auto name : {"Selector", "Setup_Option1", "Setup_Option2", "Setup_Option3",
-                      "Setup_Option4", "Setup_Option5", "Setup_Option6", "Btn_Select",
-                      "Btn_Cancel", "Lobby_AButton", "Lobby_BButton"})
+                      "Setup_Option4", "Setup_Option5", "Setup_Option6"})
       SetBool(ctx, base, view, std::string("_root.") + name + "._visible", show);
   }
   const std::string mpList = "_root.portOptions";
@@ -1937,40 +1956,71 @@ namespace
     auto view = s.view;
     Invoke(ctx, base, view, mpList + ".removeMovieClip", {});
     Invoke(ctx, base, view, "_root.createEmptyMovieClip", {"portOptions", 3100});
-    auto field = [&](int id, int x, int y, int width, int size, int color, const std::string &text) {
-      MakeField(ctx, base, view, mpList, "line" + std::to_string(id), 3200 + id, x, y, width, 42,
-                size, color, "left", text);
-    };
     const auto &pages = VersusPages();
     const Page *page = s.page < 0 ? nullptr : &pages[s.page];
-    if (page) field(0, 455, 143, 540, 25, 0xFEDE5F, Utf8(page->title_en, page->title_ru));
-    int count = page ? int(page->rows.size()) : kPageCount;
-    for (int i = 0; i < count; ++i)
+    const int count = page ? int(page->rows.size()) : kPageCount;
+    constexpr int yellow = 0xFFCC00;
+    auto field = [&](int id, int x, int y, int width, int size, const std::string &text,
+                     bool selected, const char *align = "left", const char *font = "$Submit") {
+      auto path = MakeField(ctx, base, view, mpList, "line" + std::to_string(id),
+                            3200 + id, x, y, width, 45, size, yellow, align, text, false, font);
+      if (!selected) SetNumber(ctx, base, view, path + "._alpha", 65);
+    };
+    for (int i = 0; i < kVisibleRows && s.first + i < count; ++i)
     {
-      int y = kListTop + i * (page ? kPitch : 42);
-      int color = i == s.row ? 0xFEDE5F : 0xEEEEEE;
-      std::string label = i == s.row ? ">  " : "    ";
+      const int index = s.first + i, y = RowTop(i);
+      const bool current = index == s.row;
+      if (current) field(50, 237, y + 2, 32, 34, ">", true, "center", "$UnitedSans");
       if (page)
       {
-        const Row &r = page->rows[i];
-        label += Utf8(r.en, r.ru);
-        field(30 + i, 740, y, 260, 20, color, "<  " + ValueText(r) + "  >");
+        const Row &r = page->rows[index];
+        field(i + 1, 299, y + 5, 457, 25, Utf8(r.en, r.ru), current, "left", "$UnitedSans");
+        field(i + 30, 753, y + 5, 236, 25, ValueText(r), current, "center", "$UnitedSans");
+        if (current)
+        {
+          field(51, 731, y + 4, 25, 26, "<", true, "center", "$UnitedSans");
+          field(52, 982, y + 4, 25, 26, ">", true, "center", "$UnitedSans");
+        }
       }
-      else if (i == kGraphics) label += Utf8("VIDEO", "ВИДЕО");
-      else label += Utf8(pages[i].item_en, pages[i].item_ru);
-      field(i + 1, 300, y, 435, page ? 20 : 28, color, label);
+      else
+        field(i + 1, 299, y, 695, 35, index == kGraphics ? Utf8("VIDEO", "ВИДЕО") :
+              Utf8(pages[index].item_en, pages[index].item_ru), current);
     }
     if (Number(ctx, base, view, mpList + ".line1._width") <= 0) return false;
-    field(60, 300, 555, 670, 20, 0xFEDE5F, s.failed ? Utf8("SAVE FAILED", "ОШИБКА ЗАПИСИ") :
-          page ? Utf8("A / ENTER    SAVE                 B / ESC    CANCEL", "A / ENTER    СОХРАНИТЬ                 B / ESC    ОТМЕНА")
-               : Utf8("A / ENTER    SELECT              B / ESC    BACK", "A / ENTER    ВЫБРАТЬ                 B / ESC    НАЗАД"));
+    if (page)
+      field(60, 565, 149, 440, 26, s.failed ? Utf8("SAVE FAILED", "ОШИБКА ЗАПИСИ") :
+            Utf8(page->title_en, page->title_ru), true, "right", "$UnitedSans");
+    // Draw the chevrons in the margin, outside the value hit boxes.
+    // The embedded fonts do not need to contain arrow glyphs.
+    auto arrow = [&](int y, int dy) {
+      Invoke(ctx, base, view, mpList + ".beginFill", {yellow, 100});
+      Invoke(ctx, base, view, mpList + ".moveTo", {kScrollX - 11, y - dy * 6});
+      Invoke(ctx, base, view, mpList + ".lineTo", {kScrollX, y + dy * 5});
+      Invoke(ctx, base, view, mpList + ".lineTo", {kScrollX + 11, y - dy * 6});
+      Invoke(ctx, base, view, mpList + ".lineTo", {kScrollX + 11, y});
+      Invoke(ctx, base, view, mpList + ".lineTo", {kScrollX, y + dy * 11});
+      Invoke(ctx, base, view, mpList + ".lineTo", {kScrollX - 11, y});
+      Invoke(ctx, base, view, mpList + ".lineTo", {kScrollX - 11, y - dy * 6});
+      Invoke(ctx, base, view, mpList + ".endFill", {});
+    };
+    if (s.first > 0) arrow(kScrollUpY, -1);
+    if (s.first + kVisibleRows < count) arrow(kScrollDownY, 1);
+    if (count > kVisibleRows)
+      field(61, 514, 552, 252, 22, std::to_string(s.row + 1) + " / " + std::to_string(count),
+            false, "center", "$UnitedSans");
     ShowNativeOptions(ctx, base, view, false);
     return true;
   }
 }
 
+bool ao2::menusettings::VersusPauseVisible(uint8_t *base)
+{
+  const auto movies = PlayingMovies(base);
+  return movies.pauseView || movies.pause || movies.ingame;
+}
+
 bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad, int x, int y, bool click,
-                                    int wheel, bool mainVisible, bool &active)
+                                    int wheel, bool mainVisible, bool threeRows, bool chooseOptions, bool &active)
 {
   static VersusOptions s;
   static uint16_t suppress = 0;
@@ -1981,7 +2031,27 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
   pad[5] = uint8_t(buttons);
   // A preloaded Options movie can keep playing behind the frontend.
   // The rendered main list owns input as soon as it returns.
-  auto view = mainVisible ? 0u : OptionsView(base);
+  const auto movies = mainVisible ? MovieState{} : PlayingMovies(base);
+  // The pause movie can stay loaded behind Options. Once our own list
+  // replaces the three native labels it must retain input until Back.
+  // First entry creates Ao3OptionsIngame. On Back it can remain loaded
+  // behind Ao3Pause, so require a fresh selection to reuse that same view.
+  static uint32_t dismissed = 0;
+  static uint64_t requestedUntil = 0;
+  const auto nowMs = GetTickCount64();
+  if (mainVisible || (!movies.pauseView && !movies.ingame))
+  {
+    dismissed = 0;
+    requestedUntil = 0;
+  }
+  if (chooseOptions && movies.pauseView)
+    requestedUntil = nowMs + 2000;
+  const bool requested = nowMs < requestedUntil;
+  const bool matchOptions = movies.ingame && !movies.pause &&
+      ((s.settings && s.view == movies.ingame) || requested ||
+       (threeRows && movies.ingame != dismissed));
+  auto view = matchOptions ? movies.ingame :
+              (movies.pauseView || movies.pause || movies.ingame) ? 0u : movies.frontend;
   bool open = view && Number(ctx, base, view, "_root.Setup_Option1._width") > 0;
   if (!open || view != s.view)
   {
@@ -1999,6 +2069,27 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     active = false;
   }
   if (!open) return false;
+  if (matchOptions && !active && !s.failed)
+  {
+    // Ao3OptionsIngame is the Controls / Video / Audio screen in a match.
+    // Present all pages on entry, even when the native transition consumed A.
+    requestedUntil = 0;
+    dismissed = 0;
+    s.video = 2;
+    s.settings = true;
+    s.keys.Update(buttons);
+    active = DrawVersus(ctx, base, s);
+    REXLOG_INFO("MP pause: Ao3OptionsIngame {:08X}, custom list {}", view, active);
+    if (!active)
+    {
+      s.settings = false;
+      s.failed = true;
+      return false;
+    }
+    suppress |= buttons & kA;
+    std::memset(pad + 4, 0, 12);
+    return true;
+  }
   int lx = LoadS16(pad + 8), ly = LoadS16(pad + 10);
   auto pressed = s.keys.Update(buttons | (lx > kStickDeadzone ? kRight : lx < -kStickDeadzone ? kLeft : 0) |
                                (ly > kStickDeadzone ? kUp : ly < -kStickDeadzone ? kDown : 0));
@@ -2010,7 +2101,7 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     const std::string option = "_root.Setup_Option";
     if (!active)
     {
-      s.video = Number(ctx, base, view, option + "6._width") > 0 ? 3 : 2;
+      s.video = movies.ingame ? 2 : 3;
       if (Number(ctx, base, view, option + std::to_string(s.video) + "._alpha") <= 0)
         return false;
       active = true;
@@ -2117,20 +2208,52 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
   }
   const Page *page = s.page < 0 ? nullptr : &VersusPages()[s.page];
   int count = page ? int(page->rows.size()) : kPageCount;
-  int pitch = page ? kPitch : 42;
-  bool hit = x >= 285 && x < 1015 && y >= kListTop && y < kListTop + count * pitch;
   int old = s.row;
-  if (hit) s.row = (y - kListTop) / pitch;
+  bool hit = false;
+  for (int i = 0; i < kVisibleRows && s.first + i < count; ++i)
+    if (x >= 245 && x < 1025 && y >= RowTop(i) && y < RowTop(i + 1))
+    {
+      hit = true;
+      s.row = s.first + i;
+      break;
+    }
   if (pressed & kUp) s.row = (s.row + count - 1) % count;
   if (pressed & kDown) s.row = (s.row + 1) % count;
-  if (!page && wheel) s.row = (s.row + count - wheel) % count;
+  int scroll = -wheel;
+  if (click && std::abs(x - kScrollX) < 20)
+  {
+    if (std::abs(y - kScrollUpY) < 21 && s.first > 0) scroll = -1;
+    if (std::abs(y - kScrollDownY) < 21 && s.first + kVisibleRows < count) scroll = 1;
+  }
+  if (scroll && count > kVisibleRows)
+  {
+    const int first = std::clamp(s.first + scroll, 0, count - kVisibleRows);
+    // Keep the highlight on the same visible line as the list moves.
+    s.row += first - s.first;
+    s.first = first;
+  }
   redraw |= old != s.row;
-  bool accept = (pressed & kA) || (click && y >= 550 && y < 593 && x >= 290 && x < 490);
-  bool back = (pressed & kB) || (click && y >= 550 && y < 593 && x >= 490 && x < 850);
+  bool accept = (pressed & kA) || (click && y >= 540 && y < 593 && x >= 265 && x < 480);
+  bool back = (pressed & kB) || (click && y >= 540 && y < 593 && x >= 835 && x < 1020);
   if (!page && back)
   {
     Invoke(ctx, base, view, mpList + ".removeMovieClip", {});
     ShowNativeOptions(ctx, base, view, true);
+    if (matchOptions)
+    {
+      // Restoring native labels briefly renders the options grid again
+      // while B transitions back to Pause. Release input immediately.
+      dismissed = view;
+      requestedUntil = 0;
+      active = false;
+      s = {};
+      suppress |= buttons & kB;
+      REXLOG_INFO("MP pause: returning input to native pause");
+      std::memset(pad + 4, 0, 12);
+      pad[4] = uint8_t(kB >> 8);
+      ++pad[3];
+      return true;
+    }
     SetBool(ctx, base, view, "_root.Setup_Option" + std::to_string(s.video + 1) + "._visible", false);
     s.settings = false;
     s.previous = -1;
@@ -2157,16 +2280,17 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     }
     redraw = true;
   }
-  else if (page && (wheel || (hit && click) || (pressed & (kLeft | kRight))))
+  else if (page && ((hit && click) || (pressed & (kLeft | kRight))))
   {
     const auto &r = page->rows[s.row];
-    int dir = wheel ? wheel : hit && click ? (x < 765 ? -1 : 1) : (pressed & kLeft ? -1 : 1);
+    int dir = hit && click ? (x < 867 ? -1 : 1) : (pressed & kLeft ? -1 : 1);
     Step(r, dir, r.kind == Kind::kToggle);
     ApplyVersus(ctx, base, s.page);
     redraw = true;
   }
   if (redraw)
   {
+    s.first = s.page < 0 ? 0 : std::clamp(s.first, std::max(0, s.row - kVisibleRows + 1), s.row);
     active = DrawVersus(ctx, base, s);
     if (entering) REXLOG_INFO("MP options: view {:08X}, custom list {}", view, active);
     if (!active)

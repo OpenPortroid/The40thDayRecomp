@@ -849,11 +849,12 @@ namespace
 
   // MP has no campaign frame recorder. Resolve the names registered by
   // AO3MPInput and the viewport directly from TU3 FName::Names.
+  std::atomic<uint32_t> mpDash{UINT32_MAX};
   uint32_t mpDirections[2]{};
   void LookupVersusKeys(uint8_t *base)
   {
     static uint32_t scanned = 0;
-    if (mpDirections[0] && mpDirections[1] && g_actions[kUse].name != UINT32_MAX &&
+    if (mpDash != UINT32_MAX && mpDirections[0] && mpDirections[1] && g_actions[kUse].name != UINT32_MAX &&
         g_actions[kRoll].name != UINT32_MAX && g_actions[kSprint].name != UINT32_MAX) return;
     uint32_t count = ao2::guest::LoadU32(base, 0x83A91FA8);
     if (count <= scanned || count > 0x100000 || !ao2::ue3::GNames(base)) return;
@@ -861,6 +862,7 @@ namespace
     for (; scanned < count; ++scanned)
     {
       auto name = ao2::ue3::Name(base, scanned);
+      if (!_stricmp(name.c_str(), "Dash")) mpDash = scanned;
       if (!_stricmp(name.c_str(), "XboxTypeS_DPad_Up")) mpDirections[0] = scanned;
       if (!_stricmp(name.c_str(), "XboxTypeS_DPad_Down")) mpDirections[1] = scanned;
       for (int i = kUse; i <= kSprint; ++i)
@@ -884,7 +886,13 @@ namespace
         static uint32_t cls = 0;
         if (!cls) cls = FindClass(base, "AO3MPPawn");
         if (pawn && cls && IsLive(base, pawn) && IsA(base, pawn, cls))
-          ao2::guest::Call(ctx, base, 0x8249C6B8, ao2::guest::ScratchStack(ctx), pawn, i, 0);
+        {
+          // MP reserves slot 0 for a pickup (82EA5EA0). The regular
+          // loadout starts at 1. Check occupancy like CycleWeapon (82EA6010).
+          const uint32_t slot = uint32_t(i) + 1;
+          if (ao2::guest::LoadU32(base, pawn + 6056 + slot * 4))
+            ao2::guest::Call(ctx, base, 0x8249C6B8, ao2::guest::ScratchStack(ctx), pawn, slot, 0);
+        }
       }
     }
   }
@@ -1175,6 +1183,25 @@ extern "C" REX_FUNC(sub_82CFCD78)
     Poll(ctx, base, viewport);
     // Online co-op: the mouse's turn into the lockstep record (mouse_aim.cpp).
     ao2::mouse::AfterPadPoll(ctx, base, viewport);
+  }
+}
+
+// MP TU3 has its own intention table (+220) and FName indices.
+extern "C" REX_FUNC(__imp__mp_sub_82F080B0);
+extern "C" REX_FUNC(mp_sub_82F080B0)
+{
+  const auto dash = mpDash.load();
+  if (ctx.r5.u8 != 0 || dash == UINT32_MAX || ctx.r4.u64 != (uint64_t(dash) << 32))
+    return __imp__mp_sub_82F080B0(ctx, base);
+
+  PPCContext held = ctx;
+  __imp__mp_sub_82F080B0(ctx, base);
+  if (ctx.r3.u32)
+  {
+    // An idle pad binding must not release a held keyboard Dash.
+    held.r5.u64 = 4;
+    __imp__mp_sub_82F080B0(held, base);
+    ctx.r3.u64 = held.r3.u32 == 0;
   }
 }
 

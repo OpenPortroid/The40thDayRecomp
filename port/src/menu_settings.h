@@ -32,5 +32,6 @@ namespace ao2::menusettings
 
 namespace ao2::menusettings
 {
-  bool VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad, int x, int y, bool click, int wheel, bool mainVisible, bool &active);
+  bool VersusPauseVisible(uint8_t *base);
+  bool VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad, int x, int y, bool click, int wheel, bool mainVisible, bool threeRows, bool chooseOptions, bool &active);
 }
