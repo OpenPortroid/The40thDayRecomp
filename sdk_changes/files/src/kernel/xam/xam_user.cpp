@@ -60,9 +60,16 @@ using namespace rex::system::xam;
 namespace {
 std::mutex contacts_mutex;
 std::vector<live::Contact> session_friends[4];
+std::vector<live::Contact> server_friends;
 
 std::vector<live::Contact> FriendsLocked(uint32_t slot) {
   auto friends = live::ParseContacts(REXCVAR_GET(net_live_friends), slot);
+  if (slot == 0) {
+    for (const auto& entry : server_friends) {
+      if (friends.size() >= 100) break;
+      if (!live::HasContact(friends, entry.xuid)) friends.push_back(entry);
+    }
+  }
   for (const auto& extra : session_friends[slot]) {
     if (friends.size() >= 100) break;
     if (!live::HasContact(friends, extra.xuid)) friends.push_back(extra);
@@ -70,6 +77,19 @@ std::vector<live::Contact> FriendsLocked(uint32_t slot) {
   return friends;
 }
 }  // namespace
+
+#ifdef _WIN32
+// Replace only the signed-in MP account's server list, leaving local overrides intact.
+extern "C" __declspec(dllexport) void rex_xam_set_mp_friends(
+    const uint64_t* ids, const char* const* names, uint32_t count) {
+  std::vector<live::Contact> contacts;
+  for (uint32_t i = 0; i < count && i < 100; ++i) {
+    if (ids[i]) contacts.push_back({ids[i], std::string(names[i]).substr(0, 15)});
+  }
+  std::lock_guard lock(contacts_mutex);
+  server_friends.swap(contacts);
+}
+#endif
 
 std::vector<live::Contact> live::LocalFriends(uint32_t slot) {
   if (slot >= 4) return {};

@@ -595,6 +595,9 @@ namespace ao2::ea
       {
         std::string group, tag, product, project, granted;
       };
+      // Full XUIDs. A request is directed, an accepted pair is stored once.
+      std::map<uint64_t, std::string> nicknames;
+      std::map<std::pair<uint64_t, uint64_t>, bool> links;
       std::map<uint64_t, std::vector<Entitlement>> entitlements; // userId -> granted
     };
 
@@ -608,6 +611,8 @@ namespace ao2::ea
     // NuGrantEntitlement, groupName Ao2TFD360_achievements). EA's servers kept
     // both; here they go to ea_server_data.txt in the working directory, one
     // tab-separated line each:
+    //   N <XUID> <gamertag>
+    //   P <sender XUID> <recipient XUID> (pending), F for accepted
     //   S <owner> <key> <value>
     //   E <userId> <group> <tag> <product> <project> <grant date>
     constexpr const char *kDataFile = "ea_server_data.txt";
@@ -625,6 +630,8 @@ namespace ao2::ea
           Log("ea data: cannot read %s, deferring replacement", kDataFile);
         return;
       }
+      decltype(st.nicknames) nicknames;
+      decltype(st.links) links;
       decltype(st.stats) stats;
       decltype(st.entitlements) grants;
       std::string line;
@@ -637,7 +644,11 @@ namespace ao2::ea
           parts.push_back(line.substr(start, tab - start));
         }
         parts.push_back(line.substr(start));
-        if (parts.size() == 4 && parts[0] == "S")
+        if (parts.size() == 3 && parts[0] == "N")
+          nicknames[ToU64(parts[1])] = parts[2];
+        else if (parts.size() == 3 && (parts[0] == "F" || parts[0] == "P"))
+          links[{ToU64(parts[1]), ToU64(parts[2])}] = parts[0] == "F";
+        else if (parts.size() == 4 && parts[0] == "S")
         {
           stats[ToU64(parts[1])][parts[2]] = parts[3];
         }
@@ -651,6 +662,9 @@ namespace ao2::ea
         Log("ea data: incomplete read of %s, deferring replacement", kDataFile);
         return;
       }
+      for (auto &[id, name] : st.nicknames) nicknames[id] = std::move(name);
+      st.nicknames = std::move(nicknames);
+      st.links = std::move(links);
       // A locked startup snapshot can become readable after clients sent
       // absolute totals. Keep the new values and the original grant dates.
       for (auto &[uid, updates] : st.stats)
@@ -687,6 +701,10 @@ namespace ao2::ea
           Log("ea data: cannot write %s", tmp.c_str());
           return;
         }
+        for (const auto &[id, name] : st.nicknames)
+          out << "N\t" << id << '\t' << name << '\n';
+        for (const auto &[pair, accepted] : st.links)
+          out << (accepted ? "F\t" : "P\t") << pair.first << '\t' << pair.second << '\n';
         for (const auto &[owner, stats] : st.stats)
           for (const auto &[k, v] : stats)
             out << "S\t" << owner << '\t' << k << '\t' << v << '\n';
@@ -933,6 +951,96 @@ namespace ao2::ea
       Progress({"rank", 0, fields}, uid);
     }
 
+    // Gamertags are UTF-8. Match Latin and Russian letters independently of
+    // the server's locale, preserving the original spelling in the result.
+    std::string FoldNick(std::string name)
+    {
+      for (size_t i = 0; i < name.size(); ++i)
+      {
+        unsigned char c = name[i];
+        if (c >= 'A' && c <= 'Z') name[i] += 32;
+        if (c != 0xd0 || i + 1 == name.size()) continue;
+        unsigned char d = name[i + 1];
+        if (d >= 0x90 && d <= 0x9f) name[i + 1] = char(d + 32);
+        else if ((d >= 0xa0 && d <= 0xaf) || d == 0x81)
+        {
+          name[i] = char(0xd1);
+          name[i + 1] = char(d == 0x81 ? 0x91 : d - 32);
+        }
+      }
+      return name;
+    }
+
+    Fields FriendsReply(uint64_t self, const Fields &request)
+    {
+      auto &st = state();
+      std::lock_guard lock(st.mutex);
+      LoadData(st);
+      if (!self || !st.data_loaded || !st.nicknames.contains(self)) return {{"status", "unavailable"}};
+      auto action = Get(request, "TXN");
+      auto target = ToU64(Get(request, "target"));
+      auto query = FoldNick(Get(request, "query").substr(0, 64));
+      std::string status = "ok";
+      if (action != "List")
+      {
+        auto outgoing = st.links.find({self, target});
+        auto incoming = st.links.find({target, self});
+        auto full = [&](uint64_t id) {
+          return std::count_if(st.links.begin(), st.links.end(), [id](const auto &entry) {
+            return entry.first.first == id || entry.first.second == id;
+          }) >= 100;
+        };
+        if (!target || target == self || !st.nicknames.contains(target)) status = "invalid";
+        else if (action == "Request" && outgoing == st.links.end() && incoming == st.links.end())
+        {
+          if (full(self) || full(target)) status = "full";
+          else st.links[{self, target}] = false;
+        }
+        else if (action == "Accept" && incoming != st.links.end() && !incoming->second)
+          incoming->second = true;
+        else if (action == "Decline" && incoming != st.links.end() && !incoming->second)
+          st.links.erase(incoming);
+        else if (action == "Cancel" && outgoing != st.links.end() && !outgoing->second)
+          st.links.erase(outgoing);
+        else status = "changed";
+        if (status == "ok")
+        {
+          st.data_dirty = true;
+          SaveOrRetry();
+          if (st.data_dirty) status = "saving";
+        }
+      }
+
+      Fields result = {{"status", status}, {"self", std::to_string(self)}, {"name", st.nicknames.at(self)}};
+      unsigned count = 0;
+      auto add = [&](uint64_t id, const char *kind) {
+        auto it = st.nicknames.find(id);
+        if (it == st.nicknames.end()) return;
+        auto prefix = std::to_string(count++) + ".";
+        result.emplace_back(prefix + "id", std::to_string(id));
+        result.emplace_back(prefix + "name", it->second);
+        result.emplace_back(prefix + "kind", kind);
+      };
+      for (auto &[pair, accepted] : st.links)
+      {
+        if (pair.first == self) add(pair.second, accepted ? "friend" : "sent");
+        if (pair.second == self) add(pair.first, accepted ? "friend" : "incoming");
+      }
+      if (!query.empty())
+      {
+        unsigned matches = 0;
+        for (auto &[id, name] : st.nicknames)
+        {
+          if (id == self || FoldNick(name) != query || st.links.contains({self, id}) ||
+              st.links.contains({id, self})) continue;
+          add(id, "match");
+          if (++matches == 32) break;
+        }
+      }
+      result.emplace_back("count", std::to_string(count));
+      return result;
+    }
+
     class FeslConn : public Conn
     {
     public:
@@ -990,9 +1098,18 @@ namespace ao2::ea
         {
           name_ = Get(p.fields, "gamertag", "Player");
           std::string xuid = Get(p.fields, "xuid", "1");
+          friend_id_ = ToU64(Get(p.fields, "xuid"));
           uint64_t uid = ToU64(xuid, 1) & 0x7FFFFFFF;
           {
             std::lock_guard lock(state().mutex);
+            auto nick = Clean(name_).substr(0, 64);
+            if (nick.empty()) friend_id_ = 0;
+            if (friend_id_ && state().nicknames[friend_id_] != nick)
+            {
+              state().nicknames[friend_id_] = nick;
+              state().data_dirty = true;
+              SaveOrRetry();
+            }
             state().names[uid] = name_;
             state().xuids[uid] = xuid;
             if (Get(p.fields, "localProgress") == "1")
@@ -1008,10 +1125,15 @@ namespace ao2::ea
                 {"lkey", lkey},
                 {"profileId", std::to_string(uid)},
                 {"userId", std::to_string(uid)},
+                {"friendService", "1"},
                 {"nuid", name_},
                 {"displayName", name_},
                 {"personaName", name_},
                 {"entitledGameFeatureWrappers.[]", "0"}});
+        }
+        else if (p.type == "frnd")
+        {
+          Send("frnd", reply, FriendsReply(friend_id_, p.fields));
         }
         else if (p.type == "acct" && txn == "NuLookupUserInfo")
         {
@@ -1047,7 +1169,7 @@ namespace ao2::ea
         }
         else if (p.type == "asso" && txn == "GetAssociations")
         {
-          // Friends / blocked / recent partners lists: empty.
+          // PlasmaBlock, RecentPartners and Rivals are separate from XAM friends.
           Send("asso", reply,
                {{"TXN", txn},
                 {"domainPartition.domain", Get(p.fields, "domainPartition.domain", "eagames")},
@@ -1174,6 +1296,7 @@ namespace ao2::ea
         }
       }
 
+      uint64_t friend_id_ = 0;
       uint64_t uid_ = 0; // userId of the login (XBL360Login / NuXBL360Login)
     };
 
@@ -2407,17 +2530,93 @@ namespace ao2::ea
       return s;
     }
 
+    // Only the active login can publish results. The upstream pump owns
+    // writes to the server so a query never splits a guest packet.
+    using FriendClock = std::chrono::steady_clock;
+    struct FriendChannel
+    {
+      std::mutex mutex;
+      FriendList list;
+      uint32_t serial = 0;
+      std::string queued, query;
+      FriendClock::time_point next{}, deadline{};
+    };
+    std::mutex active_mutex;
+    std::weak_ptr<FriendChannel> active_channel;
+
+    void PublishFriends(const FriendList &list)
+    {
+#ifdef _WIN32
+      using Update = void (*)(const uint64_t *, const char *const *, uint32_t);
+      static auto update = reinterpret_cast<Update>(
+          GetProcAddress(GetModuleHandleW(L"rexruntime.dll"), "rex_xam_set_mp_friends"));
+      if (!update) return;
+      std::vector<uint64_t> ids;
+      std::vector<const char *> names;
+      for (const auto &entry : list.entries)
+      {
+        if (entry.kind != "friend") continue;
+        ids.push_back(entry.id);
+        names.push_back(entry.name.c_str());
+      }
+      update(ids.data(), names.data(), uint32_t(ids.size()));
+#endif
+    }
+
     // Local reads and incoming network frames share the client socket.
     struct ProgressTunnel
     {
       std::mutex mutex;
       uint64_t uid = 0;
       std::mutex client_write;
+      std::shared_ptr<FriendChannel> channel = std::make_shared<FriendChannel>();
+      bool host = false, logged_in = false;
+
+      ~ProgressTunnel()
+      {
+        std::lock_guard lock(active_mutex);
+        if (active_channel.lock() == channel)
+        {
+          active_channel.reset();
+          PublishFriends({});
+        }
+      }
+
+      bool SendFriends(SOCKET server)
+      {
+        std::string frame;
+        {
+          std::lock_guard lock(channel->mutex);
+          frame.swap(channel->queued);
+        }
+        return frame.empty() || SendAll(server, frame);
+      }
+
+      void ReceiveFriends(uint32_t serial, const Fields &fields)
+      {
+        FriendList result;
+        result.status = Get(fields, "status", "unavailable");
+        result.name = Get(fields, "name");
+        auto count = std::min<uint64_t>(132, ToU64(Get(fields, "count")));
+        for (unsigned i = 0; i < count; ++i)
+        {
+          auto key = std::to_string(i) + ".";
+          result.entries.push_back({ToU64(Get(fields, key + "id")), Get(fields, key + "name"),
+                                    Get(fields, key + "kind")});
+        }
+        std::lock_guard guard(active_mutex);
+        if (active_channel.lock() != channel) return;
+        std::lock_guard lock(channel->mutex);
+        if (serial != channel->serial) return;
+        if (result.status != "unavailable") PublishFriends(result);
+        channel->list = std::move(result);
+        channel->next = FriendClock::now() + std::chrono::seconds(4);
+      }
 
       std::string Filter(std::string frame, bool upstream, std::string &local_reply)
       {
         auto type = frame.substr(0, 4);
-        if (type != "acct" && type != "rank" && type != "recp" && type != "mprg") return frame;
+        if (type != "acct" && type != "rank" && type != "recp" && type != "mprg" && type != "frnd") return frame;
         uint32_t flags;
         std::memcpy(&flags, frame.data() + 4, 4);
         flags = ntohl(flags);
@@ -2425,9 +2624,25 @@ namespace ao2::ea
         auto fields = ParseBody(frame.data() + 12, frame.size() - 12);
         auto txn = Get(fields, "TXN");
         std::lock_guard lock(mutex);
+        if (!upstream && type == "frnd")
+        {
+          ReceiveFriends(id, fields);
+          return {};
+        }
+        if (!upstream && type == "acct" && Get(fields, "friendService") == "1")
+        {
+          {
+            std::lock_guard guard(active_mutex);
+            active_channel = channel;
+            PublishFriends({});
+          }
+          Friends("");
+        }
         if (upstream && type == "acct" && (txn == "NuXBL360Login" || txn == "XBL360Login"))
         {
           uid = ToU64(Get(fields, "xuid"), 1) & 0x7FFFFFFF;
+          logged_in = true;
+          if (host) return frame;
           local_owner = uid;
           fields.emplace_back("localProgress", "1");
           return Build(type, flags, fields);
@@ -2437,7 +2652,7 @@ namespace ao2::ea
           ReceiveGuestStats(fields, uid);
           return {};
         }
-        if (type != "rank" && type != "recp") return frame;
+        if (host || (type != "rank" && type != "recp")) return frame;
         if (upstream)
         {
           // Keep the original request on the wire for other players and
@@ -2498,6 +2713,17 @@ namespace ao2::ea
         {
           if (!SendAll(to, buffer)) break;
           buffer.clear();
+        }
+        if (progress && upstream && progress->logged_in)
+        {
+          if (!progress->SendFriends(to)) goto done;
+          fd_set reads;
+          FD_ZERO(&reads);
+          FD_SET(from, &reads);
+          timeval wait{0, 100000};
+          int ready = select(int(from + 1), &reads, nullptr, nullptr, &wait);
+          if (!ready) continue;
+          if (ready < 0) goto done;
         }
         int n = recv(from, chunk, sizeof(chunk), 0);
         if (n <= 0) break;
@@ -2582,6 +2808,34 @@ namespace ao2::ea
     }
   } // namespace
 
+  FriendList Friends(const std::string &query, const char *action, uint64_t target)
+  {
+    std::lock_guard guard(active_mutex);
+    auto channel = active_channel.lock();
+    if (!channel) return {"offline", {}, {}};
+    std::lock_guard lock(channel->mutex);
+    auto now = FriendClock::now();
+    auto &list = channel->list;
+    if (list.busy && now >= channel->deadline)
+    {
+      list.status = "timeout";
+      list.busy = false;
+      channel->next = now + std::chrono::seconds(4);
+    }
+    if (!list.busy && (action || channel->query != query || now >= channel->next))
+    {
+      if (channel->query != query)
+        std::erase_if(list.entries, [](const auto &row) { return row.kind == "match"; });
+      channel->query = query;
+      channel->serial = channel->serial % 0xffffff + 1;
+      channel->queued = Build("frnd", 0xc0000000 | channel->serial, {{"TXN", action ? action : "List"},
+                              {"query", Clean(query)}, {"target", std::to_string(target)}});
+      list.busy = true;
+      channel->deadline = now + std::chrono::seconds(8);
+    }
+    return list;
+  }
+
   void GuestMatch(uint32_t controller, uint32_t pri)
   {
     auto owner = local_owner.load();
@@ -2649,7 +2903,7 @@ namespace ao2::ea
   // on different loopback addresses on one machine.
   uint16_t GuestLobbyPort(uint32_t server, uint32_t &local)
   {
-    if (REXCVAR_GET(ao2_net_mode) != "lan" || REXCVAR_GET(ao2_coop_server)) return 0;
+    if (REXCVAR_GET(ao2_net_mode) != "lan") return 0;
     sockaddr_in address = {};
     address.sin_family = AF_INET;
     auto bind_ip = ParseIp(rex::cvar::GetFlagByName("net_bind_ip"));
@@ -2690,6 +2944,7 @@ namespace ao2::ea
           !connect(remote, reinterpret_cast<sockaddr *>(&dst), sizeof(dst)))
       {
         ProgressTunnel progress;
+        progress.host = REXCVAR_GET(ao2_coop_server);
         std::thread up([&] { Pump(client, remote, &progress, true); });
         Pump(remote, client, &progress, false);
         up.join();

@@ -316,9 +316,14 @@ class Listener : public rex::ui::WindowInputListener {
 } listener;
 } // namespace
 
+namespace { bool FriendsWindow(); }
 namespace mp_ui {
 void Toggle() {
-  if (GetFlagByName("ao2_net_mode") != "steam") return;
+  if (GetFlagByName("ao2_net_mode") != "steam") {
+    if (ao2::menu::IsOpen()) ao2::menu::CloseWindow("mp_friends");
+    else ao2::menu::OpenWindow("mp_friends", FriendsWindow, true);
+    return;
+  }
   if (settings.exchange(!settings))
     ao2::menu::CloseWindow("versus");
   else
@@ -554,6 +559,87 @@ extern "C" REX_FUNC(mp_sub_826E35C8) {
 }
 
 namespace {
+bool FriendsWindow() {
+  using ao2::ea::Friends;
+  static char input[65]{};
+  static std::string query;
+  auto size = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowPos({size.x * .5f, size.y * .5f}, ImGuiCond_Always, {.5f, .5f});
+  ImGui::SetNextWindowSize({std::min(670.f, size.x * .94f), std::min(540.f, size.y * .94f)});
+  ImGui::Begin("##mp_friends", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
+  ImGui::TextColored({1, .72f, .2f, 1}, "%s", L("FRIENDS", "ДРУЗЬЯ"));
+  auto list = Friends(query);
+  if (!list.name.empty()) {
+    ImGui::SameLine();
+    ImGui::TextDisabled(" / %s", list.name.c_str());
+  }
+  ImGui::Separator();
+  if (list.status == "offline") {
+    ImGui::TextWrapped("%s", L("Connect to a game server with friends support.",
+                              "Подключитесь к игровому серверу с поддержкой друзей."));
+  } else {
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * .66f);
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    bool enter = ImGui::InputTextWithHint("##nickname", L("Exact gamertag", "Полный игровой ник"),
+                                         input, sizeof(input), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    if (ImGui::Button(L("Find", "Найти")) || enter) {
+      query = input;
+      query.erase(0, query.find_first_not_of(" "));
+      query.erase(query.find_last_not_of(" ") + 1);
+      list = Friends(query, "List");
+    }
+    if (list.busy && list.entries.empty()) ImGui::TextDisabled("%s", L("Loading…", "Загрузка…"));
+    if (list.status == "full") ImGui::TextUnformatted(L("Contact limit reached.", "Достигнут лимит контактов."));
+    else if (list.status == "saving") ImGui::TextUnformatted(L("Save pending.", "Ожидается сохранение."));
+    else if (!list.status.empty() && list.status != "ok")
+      ImGui::TextWrapped("%s", L("Request failed or list changed. Refreshing…",
+                                "Ошибка запроса или список изменился. Обновляем…"));
+    ImGui::BeginChild("##contacts", {0, -ImGui::GetFrameHeightWithSpacing()});
+    auto section = [&](const char *kind, const char *label) {
+      int count = 0;
+      for (auto &row : list.entries) if (row.kind == kind) ++count;
+      if (!count) return;
+      ImGui::TextColored({1, .72f, .2f, 1}, "%s (%d)", label, count);
+      for (auto &row : list.entries) {
+        if (row.kind != kind) continue;
+        ImGui::PushID(std::to_string(row.id).c_str());
+        ImGui::TextUnformatted(row.name.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("#%llu", (unsigned long long)row.id);
+        auto button = [&](const char *text, const char *action) {
+          if (ImGui::GetItemRectMax().x + ImGui::CalcTextSize(text).x + 30 <
+                  ImGui::GetWindowPos().x + ImGui::GetWindowWidth()) ImGui::SameLine();
+          ImGui::BeginDisabled(list.busy);
+          if (ImGui::SmallButton(text)) Friends(query, action, row.id);
+          ImGui::EndDisabled();
+        };
+        if (row.kind == "match") button(L("Add friend", "В друзья"), "Request");
+        if (row.kind == "incoming") {
+          button(L("Accept", "Принять"), "Accept");
+          button(L("Decline", "Отклонить"), "Decline");
+        }
+        if (row.kind == "sent") button(L("Cancel", "Отменить"), "Cancel");
+        ImGui::PopID();
+      }
+      ImGui::Separator();
+    };
+    if (!query.empty() && !list.busy && list.status == "ok" &&
+        std::none_of(list.entries.begin(), list.entries.end(), [](auto &e) { return e.kind == "match"; }))
+      ImGui::TextWrapped("%s", L("No new players with that name.", "Новых игроков с таким ником нет."));
+    if (list.entries.empty() && query.empty() && !list.busy && list.status == "ok")
+      ImGui::TextWrapped("%s", L("No friends or requests yet.", "Пока нет друзей и заявок."));
+    section("match", L("SEARCH", "ПОИСК"));
+    section("incoming", L("INCOMING", "ВХОДЯЩИЕ"));
+    section("sent", L("SENT", "ОТПРАВЛЕННЫЕ"));
+    section("friend", L("FRIENDS", "ДРУЗЬЯ"));
+    ImGui::EndChild();
+  }
+  bool close = ImGui::Button(L("Close", "Закрыть")) || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+  ImGui::End();
+  return !close;
+}
+
 bool LanInviteWindow() {
   const auto room = ao2::ea::LocalMpRoom();
   const auto size = ImGui::GetIO().DisplaySize;
@@ -593,7 +679,9 @@ bool LanInviteWindow() {
 
 bool MpGuide(bool invite) {
   REXLOG_INFO("MP guide: {} ({})", invite ? "invite" : "friends", GetFlagByName("ao2_net_mode"));
-  if (ao2::steam::MpRunning()) ao2::steam::OpenMpGuide(invite);
+  if (!invite && GetFlagByName("ao2_net_mode") != "steam")
+    ao2::menu::OpenWindow("mp_friends", FriendsWindow, true);
+  else if (ao2::steam::MpRunning()) ao2::steam::OpenMpGuide(invite);
   else if (GetFlagByName("ao2_net_mode") == "lan")
     ao2::menu::OpenWindow("mp_lan_invite", LanInviteWindow, true);
   else return false;

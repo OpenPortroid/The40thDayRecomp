@@ -12,6 +12,16 @@ namespace ao2::ea
   // server in this process. Call once at startup, before the game goes online.
   void Start();
   uint16_t GuestLobbyPort(uint32_t server, uint32_t &local);
+  struct FriendEntry {
+    uint64_t id;
+    std::string name, kind;
+  };
+  struct FriendList {
+    std::string status, name;
+    std::vector<FriendEntry> entries;
+    bool busy = false;
+  };
+  FriendList Friends(const std::string &query, const char *action = nullptr, uint64_t target = 0);
   void GuestMatch(uint32_t controller, uint32_t pri);
   void GuestCounter(uint64_t owner, const char *key, double value, bool add, bool record, bool replicated = false);
   void FlushGuestProgress();
