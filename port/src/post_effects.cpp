@@ -280,6 +280,8 @@ void VersusHdrRange(PPCRegister &adaptive)
   }
 }
 
+void SampleGuestProgress(const uint8_t *base);
+
 // MP CalcSceneView supplies the LocalPlayer directly. Only inspect the
 // active per-player chain. There is no dependency on the SP GEngine or HDR.
 extern "C" REX_FUNC(__imp__mp_sub_830981B0);
@@ -288,6 +290,7 @@ extern "C" REX_FUNC(mp_sub_830981B0)
   using namespace ao2::ue3;
   const auto player = ctx.r3.u32;
   mp_mouse::SetLocalController(player ? LoadU32(base, player + 64) : 0);
+  SampleGuestProgress(base);
   static uint32_t lastPlayer = 0, frames = 0;
   static Settings previous{};
   Settings s{REXCVAR_GET(ao2_antialiasing), REXCVAR_GET(ao2_depth_of_field), REXCVAR_GET(ao2_motion_blur)};

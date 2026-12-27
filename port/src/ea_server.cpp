@@ -73,6 +73,7 @@ inline int WSAGetLastError() { return errno; }
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
@@ -584,6 +585,7 @@ namespace ao2::ea
       std::string inviter_name;
       std::map<uint64_t, std::string> names;                  // userId -> gamertag
       std::map<uint64_t, std::string> xuids;                  // userId -> XUID (decimal)
+      std::map<uint64_t, std::weak_ptr<Conn>> progress_clients;
       bool data_loaded = false;
       bool data_dirty = false;
       bool retry_pending = false;
@@ -776,6 +778,161 @@ namespace ao2::ea
     // FESL: login
     // ---------------------------------------------------------------------
 
+    // A guest may receive a final report for counters already observed locally.
+    // Keep the pre-match value so a report replaces only this match's contribution.
+    struct GuestValue
+    {
+      double base = 0, current = 0;
+      bool native = false, reported = false;
+    };
+    struct GuestSession
+    {
+      uint64_t owner = 0;
+      uint32_t controller = 0, pri = 0;
+      std::map<std::string, GuestValue> counters;
+    };
+    GuestSession guest_session; // under state().mutex
+    std::atomic<uint64_t> local_owner{0};
+
+    std::string StatNumber(double value)
+    {
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "%.4f", value);
+      return buf;
+    }
+
+    // Shared by the local lobby and the client side of the OpenPortroid tunnel.
+    Fields Progress(const Packet &p, uint64_t uid)
+    {
+      std::string txn = Get(p.fields, "TXN");
+      Fields out = {{"TXN", txn}};
+      if (p.type == "rank" && txn == "UpdateStats")
+      {
+        // u.[] owners, each u.N.o with u.N.s.[] stats (k, v; ut 0 = the new value).
+        size_t changed = 0;
+        {
+          std::lock_guard lock(state().mutex);
+          LoadData(state());
+          uint64_t owners = ToU64(Get(p.fields, "u.[]"));
+          for (uint64_t u = 0; u < owners && u < 16; ++u)
+          {
+            std::string pre = "u." + std::to_string(u) + ".";
+            uint64_t owner = ToU64(Get(p.fields, pre + "o"), uid);
+            auto &stats = state().stats[owner];
+            uint64_t count = ToU64(Get(p.fields, pre + "s.[]"));
+            for (uint64_t i = 0; i < count && i < 1024; ++i)
+            {
+              std::string sp = pre + "s." + std::to_string(i) + ".";
+              std::string k = Clean(Get(p.fields, sp + "k")), v = Clean(Get(p.fields, sp + "v"));
+              if (k.empty() || (v.empty() && Get(p.fields, sp + "ut", "0") != "0"))
+              {
+                continue;
+              }
+              std::string ut = Get(p.fields, sp + "ut", "0");
+              if (owner == guest_session.owner && guest_session.pri && ut != "3")
+                guest_session.counters[k].reported = true;
+              if (ut == "1" || ut == "2")
+              {
+                auto it = stats.find(k);
+                if (it != stats.end())
+                {
+                  double previous = std::strtod(it->second.c_str(), nullptr);
+                  double next = std::strtod(v.c_str(), nullptr);
+                  if (ut == "1" ? next <= previous : next >= previous) continue;
+                }
+              }
+              else if (ut == "3")
+              {
+                // MP sends match deltas, including negative points.
+                double previous = std::strtod(stats[k].c_str(), nullptr);
+                if (owner == guest_session.owner && guest_session.pri)
+                {
+                  auto &counter = guest_session.counters[k];
+                  if (!counter.reported && (counter.native || counter.current != 0)) previous = counter.base;
+                  counter.reported = true;
+                }
+                v = StatNumber(previous + std::strtod(v.c_str(), nullptr));
+              }
+              if (stats[k] != v)
+              {
+                stats[k] = v;
+                ++changed;
+              }
+            }
+          }
+          if (changed)
+            state().data_dirty = true;
+          SaveOrRetry();
+        }
+        return out;
+      }
+      if (p.type == "recp" && Get(p.fields, "recordName") == "CurrentRanking" &&
+          (txn == "AddRecordAsMap" || txn == "UpdateRecordAsMap" || txn == "GetRecordAsMap"))
+      {
+        std::lock_guard lock(state().mutex);
+        LoadData(state());
+        auto &stats = state().stats[ToU64(Get(p.fields, "owner"), uid)];
+        const char *key = "values.{CurrentRanking}";
+        if (txn == "GetRecordAsMap")
+          out.emplace_back(key, stats.count("CurrentRanking") ? stats.at("CurrentRanking") : "0");
+        else
+        {
+          // Login issues two Add requests with zero, even for an existing player.
+          auto value = Clean(Get(p.fields, key));
+          if (!value.empty() && (txn == "UpdateRecordAsMap" || !stats.count("CurrentRanking")))
+          {
+            stats["CurrentRanking"] = value;
+            state().data_dirty = true;
+            SaveOrRetry();
+          }
+        }
+        return out;
+      }
+      bool ranked = txn == "GetRankedStatsForOwners";
+      if (p.type != "rank" || (!ranked && txn != "GetStats")) return {};
+      std::lock_guard lock(state().mutex);
+      LoadData(state());
+      auto keys = std::min<uint64_t>(ToU64(Get(p.fields, "keys.[]")), 1024);
+      auto owners = ranked ? std::min<uint64_t>(ToU64(Get(p.fields, "owners.[]")), 16) : 1;
+      if (ranked) out.emplace_back("rankedStats.[]", std::to_string(owners));
+      for (uint64_t u = 0; u < owners; ++u)
+      {
+        auto index = std::to_string(u);
+        auto owner = ToU64(Get(p.fields, ranked ? "owners." + index + ".ownerId" : "owner"), uid);
+        std::string prefix = "stats.";
+        if (ranked)
+        {
+          prefix = "rankedStats." + index + ".";
+          out.emplace_back(prefix + "ownerId", std::to_string(owner));
+          out.emplace_back(prefix + "ownerType", "1");
+          prefix += "rankedStats.";
+        }
+        out.emplace_back(prefix + "[]", std::to_string(keys));
+        const auto &stats = state().stats[owner];
+        for (uint64_t i = 0; i < keys; ++i)
+        {
+          auto k = Get(p.fields, "keys." + std::to_string(i));
+          auto it = stats.find(k);
+          auto path = prefix + std::to_string(i);
+          out.emplace_back(path + ".key", k);
+          out.emplace_back(path + ".value", it == stats.end() ? "0.0" : it->second);
+          if (ranked) out.emplace_back(path + ".rank", "0");
+        }
+      }
+      return out;
+    }
+
+    void ReceiveGuestStats(const Fields &fields, uint64_t uid)
+    {
+      if (!uid || Get(fields, "TXN") != "UpdateStats" || Get(fields, "u.[]") != "1" ||
+          ToU64(Get(fields, "u.0.o")) != uid) return;
+      auto count = ToU64(Get(fields, "u.0.s.[]"));
+      if (!count || count > 1024) return;
+      for (uint64_t i = 0; i < count; ++i)
+        if (!Get(fields, "u.0.s." + std::to_string(i) + ".k").starts_with("mp_")) return;
+      Progress({"rank", 0, fields}, uid);
+    }
+
     class FeslConn : public Conn
     {
     public:
@@ -838,8 +995,12 @@ namespace ao2::ea
             std::lock_guard lock(state().mutex);
             state().names[uid] = name_;
             state().xuids[uid] = xuid;
+            if (Get(p.fields, "localProgress") == "1")
+              state().progress_clients[uid] = shared_from_this();
           }
           uid_ = uid;
+          if (!tunneled_ && IsLoopback(peer_ip()) && REXCVAR_GET(ao2_net_mode) == "steam")
+            local_owner = uid;
           char lkey[32];
           std::snprintf(lkey, sizeof(lkey), "AO2LKEY%010llu", (unsigned long long)uid);
           Send("acct", reply,
@@ -979,71 +1140,31 @@ namespace ao2::ea
           }
           Send("acct", reply, {{"TXN", txn}});
         }
-        else if (p.type == "rank" && txn == "UpdateStats")
+        else if (auto result = Progress(p, uid_); !result.empty())
         {
-          // u.[] owners, each u.N.o with u.N.s.[] stats (k, v; ut 0 = the new value).
-          size_t changed = 0;
+          Send(p.type, reply, result);
+          // The match host also submits each guest's counters. Forward only
+          // that owner's block to tunnels that negotiated local persistence.
+          if (txn == "UpdateStats")
           {
-            std::lock_guard lock(state().mutex);
-            LoadData(state());
-            uint64_t owners = ToU64(Get(p.fields, "u.[]"));
-            for (uint64_t u = 0; u < owners && u < 16; ++u)
+            for (uint64_t i = 0; i < std::min<uint64_t>(16, ToU64(Get(p.fields, "u.[]"))); ++i)
             {
-              std::string pre = "u." + std::to_string(u) + ".";
-              uint64_t owner = ToU64(Get(p.fields, pre + "o"), uid_);
-              auto &stats = state().stats[owner];
-              uint64_t count = ToU64(Get(p.fields, pre + "s.[]"));
-              for (uint64_t i = 0; i < count && i < 1024; ++i)
+              auto prefix = "u." + std::to_string(i) + ".";
+              auto owner = ToU64(Get(p.fields, prefix + "o"), uid_);
+              if (owner == uid_) continue;
+              std::shared_ptr<Conn> guest;
               {
-                std::string sp = pre + "s." + std::to_string(i) + ".";
-                std::string k = Clean(Get(p.fields, sp + "k")), v = Clean(Get(p.fields, sp + "v"));
-                if (k.empty())
-                {
-                  continue;
-                }
-                std::string ut = Get(p.fields, sp + "ut", "0");
-                if (ut != "0")
-                {
-                  // Not seen from this game: taken as a change to add to the total.
-                  double sum = std::strtod(stats[k].c_str(), nullptr) + std::strtod(v.c_str(), nullptr);
-                  char buf[32];
-                  std::snprintf(buf, sizeof(buf), "%.4f", sum);
-                  v = buf;
-                  Log("FESL: stat %s update type %s, added", k.c_str(), ut.c_str());
-                }
-                if (stats[k] != v)
-                {
-                  stats[k] = v;
-                  ++changed;
-                }
+                std::lock_guard lock(state().mutex);
+                auto it = state().progress_clients.find(owner);
+                if (it != state().progress_clients.end()) guest = it->second.lock();
               }
-            }
-            if (changed)
-              state().data_dirty = true;
-            SaveOrRetry();
-          }
-          Log("FESL[\"%s\"]: %zu stats changed", name_.c_str(), changed);
-          Send("rank", reply, {{"TXN", txn}});
-        }
-        else if (p.type == "rank" && txn == "GetStats")
-        {
-          // keys.[] / keys.N of the owner (owner, else this player): stats.N.key / value.
-          uint64_t owner = ToU64(Get(p.fields, "owner"), uid_);
-          uint64_t keys = std::min<uint64_t>(ToU64(Get(p.fields, "keys.[]")), 1024);
-          Fields out = {{"TXN", txn}, {"stats.[]", std::to_string(keys)}};
-          {
-            std::lock_guard lock(state().mutex);
-            LoadData(state());
-            const auto &stats = state().stats[owner];
-            for (uint64_t i = 0; i < keys; ++i)
-            {
-              std::string k = Get(p.fields, "keys." + std::to_string(i));
-              auto it = stats.find(k);
-              out.emplace_back("stats." + std::to_string(i) + ".key", k);
-              out.emplace_back("stats." + std::to_string(i) + ".value", it != stats.end() ? it->second : "0.0");
+              if (!guest) continue;
+              Fields update = {{"TXN", txn}, {"u.[]", "1"}};
+              for (auto &[key, value] : p.fields)
+                if (key.starts_with(prefix)) update.emplace_back("u.0." + key.substr(prefix.size()), value);
+              guest->Send("mprg", 0x80000000, update, true);
             }
           }
-          Send("rank", reply, out);
         }
         else
         {
@@ -1071,8 +1192,9 @@ namespace ao2::ea
       std::atomic<bool> stopped_{false};
     public:
       const uint32_t local_gid, host_gid;
-      RemoteTheater(SOCKET s, std::weak_ptr<Conn> client, uint32_t local, uint32_t host)
-          : Conn(s, "STEAM-MP"), client_(client), local_gid(local), host_gid(host) {}
+      const uint64_t owner;
+      RemoteTheater(SOCKET s, std::weak_ptr<Conn> client, uint32_t local, uint32_t host, uint64_t uid)
+          : Conn(s, "STEAM-MP"), client_(client), local_gid(local), host_gid(host), owner(uid) {}
       void Stop()
       {
         stopped_ = true;
@@ -1084,6 +1206,11 @@ namespace ao2::ea
           return;
         if (auto client = client_.lock(); client && !client->closed())
         {
+          if (p.type == "mprg")
+          {
+            ReceiveGuestStats(p.fields, owner);
+            return;
+          }
           Fields fields = p.fields;
           if (local_gid && ToU64(Get(fields, "GID")) == host_gid)
             Set(fields, "GID", std::to_string(local_gid));
@@ -1364,9 +1491,10 @@ namespace ao2::ea
             closesocket(s);
             return fail();
           }
-          remote_ = std::make_shared<RemoteTheater>(s, self(), selected_, target_);
+          remote_ = std::make_shared<RemoteTheater>(s, self(), selected_, target_, uid_);
           remote_->Send("CONN", 0x40000000, {{"PROT", "2"}, {"PROD", "ao3-360"}, {"TID", "1"}});
-          remote_->Send("USER", 0x40000000, {{"NAME", name_}, {"LKEY", "AO2LKEY" + std::to_string(uid_)}, {"TID", "2"}});
+          remote_->Send("USER", 0x40000000, {{"NAME", name_}, {"LKEY", "AO2LKEY" + std::to_string(uid_)},
+                                             {"localProgress", "1"}, {"TID", "2"}});
           std::thread([r = remote_] { r->Run(); }).detach();
         }
         Fields fields = p.fields;
@@ -1412,6 +1540,11 @@ namespace ao2::ea
           {
             std::lock_guard lock(st.mutex);
             auto it = st.names.find(uid_);
+#ifdef AO2_STEAM
+            if (uid_ && !tunneled_ && steam::MpRunning() && Get(f, "localProgress") == "1" &&
+                std::find(mp_guests.begin(), mp_guests.end(), peer_ip()) != mp_guests.end())
+              st.progress_clients[uid_] = self();
+#endif
             if (uid_ && it != st.names.end() && !tunneled_ && REXCVAR_GET(ao2_net_mode) == "lan")
               st.lan_clients[uid_] = self();
             name_ = Get(f, "NAME");
@@ -2274,18 +2407,103 @@ namespace ao2::ea
       return s;
     }
 
-    // Copies one direction until it closes, then ends both.
-    void Pump(SOCKET from, SOCKET to)
+    // Local reads and incoming network frames share the client socket.
+    struct ProgressTunnel
+    {
+      std::mutex mutex;
+      uint64_t uid = 0;
+      std::mutex client_write;
+
+      std::string Filter(std::string frame, bool upstream, std::string &local_reply)
+      {
+        auto type = frame.substr(0, 4);
+        if (type != "acct" && type != "rank" && type != "recp" && type != "mprg") return frame;
+        uint32_t flags;
+        std::memcpy(&flags, frame.data() + 4, 4);
+        flags = ntohl(flags);
+        auto id = flags & 0xFFFFFF;
+        auto fields = ParseBody(frame.data() + 12, frame.size() - 12);
+        auto txn = Get(fields, "TXN");
+        std::lock_guard lock(mutex);
+        if (upstream && type == "acct" && (txn == "NuXBL360Login" || txn == "XBL360Login"))
+        {
+          uid = ToU64(Get(fields, "xuid"), 1) & 0x7FFFFFFF;
+          local_owner = uid;
+          fields.emplace_back("localProgress", "1");
+          return Build(type, flags, fields);
+        }
+        if (!upstream && type == "mprg")
+        {
+          ReceiveGuestStats(fields, uid);
+          return {};
+        }
+        if (type != "rank" && type != "recp") return frame;
+        if (upstream)
+        {
+          // Keep the original request on the wire for other players and
+          // leaderboards. Persist writes before waiting for a network reply.
+          if (txn == "UpdateStats" && Get(fields, "u.0.s.0.k").starts_with("mp_"))
+            Progress({type, flags, fields}, uid);
+          else if (type == "recp" && Get(fields, "recordName") == "CurrentRanking" &&
+                   Get(fields, "owner") == std::to_string(uid) && txn != "GetRecordAsMap")
+            Progress({type, flags, fields}, uid);
+          else if (((txn == "GetStats" || txn == "GetRankedStatsForOwners") &&
+                    Get(fields, "keys.0").starts_with("mp_") &&
+                    (txn != "GetRankedStatsForOwners" || Get(fields, "owners.[]") == "1")) ||
+                   (txn == "GetRecordAsMap" && Get(fields, "recordName") == "CurrentRanking"))
+          {
+            auto owner = Get(fields, txn == "GetRankedStatsForOwners" ? "owners.0.ownerId" : "owner");
+            if (uid && ToU64(owner, uid) == uid)
+            {
+              auto result = Progress({type, flags, fields}, uid);
+              if (!result.empty())
+              {
+                local_reply = Build(type, 0x80000000 | id, result);
+                return {};
+              }
+            }
+          }
+        }
+        return frame;
+      }
+    };
+
+    void Pump(SOCKET from, SOCKET to, ProgressTunnel *progress, bool upstream, std::string buffer = {})
     {
       char chunk[16384];
       while (true)
       {
-        int n = recv(from, chunk, sizeof(chunk), 0);
-        if (n <= 0 || !SendAll(to, std::string(chunk, size_t(n))))
+        if (progress)
         {
-          break;
+          while (buffer.size() >= 12)
+          {
+            uint32_t length;
+            std::memcpy(&length, buffer.data() + 8, 4);
+            length = ntohl(length);
+            if (length < 12 || length > (1u << 20)) goto done;
+            if (buffer.size() < length) break;
+            std::string reply;
+            auto frame = progress->Filter(buffer.substr(0, length), upstream, reply);
+            if (!reply.empty() || !upstream)
+            {
+              std::lock_guard lock(progress->client_write);
+              if (!reply.empty() && !SendAll(from, reply)) goto done;
+              if (!frame.empty() && !SendAll(to, frame)) goto done;
+            }
+            else if (!frame.empty() && !SendAll(to, frame)) goto done;
+            buffer.erase(0, length);
+          }
         }
+        else if (!buffer.empty())
+        {
+          if (!SendAll(to, buffer)) break;
+          buffer.clear();
+        }
+        int n = recv(from, chunk, sizeof(chunk), 0);
+        if (n <= 0) break;
+        buffer.append(chunk, size_t(n));
       }
+    done:
 #ifdef _WIN32
       shutdown(from, SD_BOTH);
       shutdown(to, SD_BOTH);
@@ -2319,12 +2537,10 @@ namespace ao2::ea
       int nodelay = 1;
       setsockopt(remote, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&nodelay), sizeof(nodelay));
       Log("tunnel %s open", kind.c_str());
-      if (!rest.empty())
-      {
-        SendAll(local, rest);
-      }
-      std::thread up([local, remote]() { Pump(local, remote); });
-      Pump(remote, local);
+      ProgressTunnel progress;
+      auto *filter = kind == "fesl" ? &progress : nullptr;
+      std::thread up([local, remote, filter]() { Pump(local, remote, filter, true); });
+      Pump(remote, local, filter, false, std::move(rest));
       up.join();
       closesocket(remote);
       closesocket(local);
@@ -2365,6 +2581,124 @@ namespace ao2::ea
       return true;
     }
   } // namespace
+
+  void GuestMatch(uint32_t controller, uint32_t pri)
+  {
+    auto owner = local_owner.load();
+    if (!owner || !controller || !pri) return;
+    std::lock_guard lock(state().mutex);
+    if (guest_session.owner == owner && guest_session.controller == controller && guest_session.pri == pri) return;
+    guest_session = {owner, controller, pri, {}};
+    Log("MP local guest profile %llu, PRI %08X", (unsigned long long)owner, pri);
+  }
+
+  void GuestCounter(uint64_t owner, const char *key, double value, bool add, bool record, bool replicated)
+  {
+    if (!std::isfinite(value) || !key) return;
+    bool rank = std::string_view(key) == "CurrentRanking";
+    if (!rank && !std::string_view(key).starts_with("mp_")) return;
+    auto uid = local_owner.load();
+    if (!uid || (!replicated && (owner & 0x7FFFFFFF) != uid)) return;
+    auto &st = state();
+    std::lock_guard lock(st.mutex);
+    if (guest_session.owner != uid || !guest_session.pri) return;
+    LoadData(st);
+    if (!st.data_loaded) return;
+    auto &stats = st.stats[uid];
+    auto [it, fresh] = guest_session.counters.try_emplace(key);
+    auto &counter = it->second;
+    if (counter.reported || (replicated && counter.native)) return;
+    if (fresh && stats.count(key)) counter.base = std::strtod(stats.at(key).c_str(), nullptr);
+    if (!replicated && !counter.native)
+    {
+      counter.native = true;
+      counter.current = 0;
+    }
+    if (record) counter.current = std::max(counter.current, value);
+    else if (add) counter.current += value;
+    else counter.current = value;
+    double total = record ? std::max(counter.base, counter.current) : counter.base + counter.current;
+    auto text = rank ? std::to_string(int(total)) : StatNumber(total);
+    if (stats[key] == text) return;
+    stats[key] = std::move(text);
+    st.data_dirty = true;
+    // Do not block the render or gameplay thread on a disk write per shot.
+    if (!st.retry_pending)
+    {
+      st.retry_pending = true;
+      std::thread([pending = ServerState()] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        std::lock_guard lock(pending->mutex);
+        pending->retry_pending = false;
+        SaveOrRetry();
+      }).detach();
+    }
+  }
+
+  void FlushGuestProgress()
+  {
+    if (!local_owner) return;
+    std::lock_guard lock(state().mutex);
+    SaveOrRetry();
+    guest_session = {};
+  }
+
+  // LAN normally connects straight to the host. Keep login and lobby traffic
+  // intact while resolving this player's progress through the same filter as
+  // OpenPortroid. Use a private, ephemeral listener, even for two PCs simulated
+  // on different loopback addresses on one machine.
+  uint16_t GuestLobbyPort(uint32_t server, uint32_t &local)
+  {
+    if (REXCVAR_GET(ao2_net_mode) != "lan" || REXCVAR_GET(ao2_coop_server)) return 0;
+    sockaddr_in address = {};
+    address.sin_family = AF_INET;
+    auto bind_ip = ParseIp(rex::cvar::GetFlagByName("net_bind_ip"));
+    address.sin_addr.s_addr = bind_ip ? bind_ip : htonl(INADDR_LOOPBACK);
+    SOCKET listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listener == INVALID_SOCKET) return 0;
+    socklen_t len = sizeof(address);
+    if (bind(listener, reinterpret_cast<sockaddr *>(&address), len) ||
+        getsockname(listener, reinterpret_cast<sockaddr *>(&address), &len) || listen(listener, 1))
+    {
+      closesocket(listener);
+      return 0;
+    }
+    local = ntohl(address.sin_addr.s_addr);
+    std::thread([listener, address, server, bind_ip]() {
+      fd_set set;
+      FD_ZERO(&set);
+      FD_SET(listener, &set);
+      timeval timeout{10, 0};
+      sockaddr_in peer = {};
+      socklen_t n = sizeof(peer);
+      SOCKET client = select(int(listener + 1), &set, nullptr, nullptr, &timeout) > 0
+                          ? accept(listener, reinterpret_cast<sockaddr *>(&peer), &n) : INVALID_SOCKET;
+      closesocket(listener);
+      if (client == INVALID_SOCKET) return;
+      if (peer.sin_addr.s_addr != address.sin_addr.s_addr)
+      {
+        closesocket(client);
+        return;
+      }
+      SOCKET remote = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+      sockaddr_in src = {}, dst = {};
+      src.sin_family = dst.sin_family = AF_INET;
+      src.sin_addr.s_addr = bind_ip;
+      dst.sin_addr.s_addr = htonl(server);
+      dst.sin_port = htons(kFeslPort);
+      if (remote != INVALID_SOCKET && (!bind_ip || !bind(remote, reinterpret_cast<sockaddr *>(&src), sizeof(src))) &&
+          !connect(remote, reinterpret_cast<sockaddr *>(&dst), sizeof(dst)))
+      {
+        ProgressTunnel progress;
+        std::thread up([&] { Pump(client, remote, &progress, true); });
+        Pump(remote, client, &progress, false);
+        up.join();
+      }
+      if (remote != INVALID_SOCKET) closesocket(remote);
+      closesocket(client);
+    }).detach();
+    return ntohs(address.sin_port);
+  }
 
   uint32_t ResolveIp(const std::string &address)
   {

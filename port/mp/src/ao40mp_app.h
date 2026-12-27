@@ -41,7 +41,7 @@ public:
     return std::unique_ptr<Ao40mpApp>(new Ao40mpApp(ctx, "ao40mp", MpImageConfig));
   }
 
-  void OnGuestThreadExit(rex::system::XThread *) override { ao2::mp::FinishSwitch(); }
+  void OnGuestThreadExit(rex::system::XThread *) override { ao2::ea::FlushGuestProgress(); ao2::mp::FinishSwitch(); }
 
   void OnPreSetup(rex::RuntimeConfig &config) override
   {

@@ -11,6 +11,10 @@ namespace ao2::ea
   // --ao2_coop_server=true, starts the built-in FESL / Theater / Messenger
   // server in this process. Call once at startup, before the game goes online.
   void Start();
+  uint16_t GuestLobbyPort(uint32_t server, uint32_t &local);
+  void GuestMatch(uint32_t controller, uint32_t pri);
+  void GuestCounter(uint64_t owner, const char *key, double value, bool add, bool record, bool replicated = false);
+  void FlushGuestProgress();
 
   // MP signs in before the menu opens. Keep that login and switch the
   // Theater connection when the player selects a Steam room.

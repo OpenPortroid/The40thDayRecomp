@@ -38,5 +38,6 @@ target_sources(ao40recomp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mp_ui.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/mp_mouse.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/mp_progress.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/physx_scene.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/extraction.cpp")
