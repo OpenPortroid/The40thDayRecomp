@@ -13,6 +13,12 @@ namespace fs = std::filesystem;
 
 int main()
 {
+  assert(cp::StoryDestination(5, "06_00") == "08_00");
+  assert(cp::StoryDestination(8, "09_00").empty());
+  assert(cp::StoryDestination(9, "") == "06_00");
+  assert(cp::StoryDestination(7, "").empty());
+  assert(cp::StoryDestination(5, "05_04").empty());
+  assert(cp::StoryDestination(9, "09_02").empty());
   const auto game = fs::path("port/assets");
   const auto user = fs::temp_directory_path() / ("ao40_cp_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   assert(!fs::exists(user));
@@ -38,7 +44,52 @@ int main()
   assert(cp::Installed(game, user, "08_01"));
   assert(!cp::Installed(game, user, "09_01"));
   assert(!cp::Installed(game, user, "08_02"));
+  assert(!cp::StoryInstalled(game, user));
+  const auto content = packages / "installed/AO3Game";
+  for (auto id : {"08_00", "08_05", "09_00", "09_022"})
+    std::ofstream(content / "Checkpoints" / id).put('x');
+  fs::create_directories(content / "CookedXenon");
+  for (auto map : {"10_map_world.xxx", "10_map_permanent.xxx", "09_map_world.xxx"})
+    std::ofstream(content / "CookedXenon" / map).put('x');
+  assert(!cp::StoryInstalled(game, user)); // incomplete installation
+  std::ofstream(content / "CookedXenon/09_map_permanent.xxx").put('x');
+  assert(cp::StoryInstalled(game, user));
+  fs::rename(packages / "installed", packages / "installing.tmp");
+  assert(!cp::StoryInstalled(game, user));
   fs::remove_all(user);
+
+  using Votes = cp::StoryVotes;
+  // Replay the two records in opposite orders, as host and guest.
+  for (unsigned flags = 0; flags < 16; ++flags)
+  {
+    auto host = (flags & 3) == 3 ? Votes::kYes : Votes::kNo;
+    auto guest = (flags & 12) == 12 ? Votes::kYes : Votes::kNo;
+    Votes a{}, b{};
+    a.Replay(0, 16, host);
+    b.Replay(1, 16, guest);
+    assert(!a.Agreed(20) && !b.Agreed(20));
+    a.Replay(1, 16, guest);
+    b.Replay(0, 16, host);
+    assert(a.Agreed(20) == (flags == 15));
+    assert(b.Agreed(20) == a.Agreed(20));
+  }
+  Votes votes{};
+  votes.Replay(0, 16, Votes::kYes);
+  votes.Replay(0, 32, Votes::kYes);
+  votes.Replay(1, 32, 255); // ordinary input
+  votes.Replay(1, UINT32_MAX, Votes::kYes);
+  assert(!votes.Agreed(36));
+  votes.Replay(1, 32, Votes::kYes);
+  assert(votes.Agreed(36));
+  votes.Replay(1, 37, Votes::kNo);
+  votes.Replay(1, 32, Votes::kYes); // stale retransmission
+  assert(!votes.Agreed(40));
+  votes.Replay(1, 48, Votes::kYes);
+  assert(votes.Agreed(50));
+  assert(!votes.Agreed(100)); // host stopped confirming
+  votes = {};
+  votes.Replay(1, 1, Votes::kYes);
+  assert(!votes.Agreed(2));
 
   std::string url = "Checkpoint?text=CheckpointToLoad=ignored?checkpointTOload=01_00?x=1";
   auto option = cp::FindOption(url);
@@ -90,5 +141,5 @@ int main()
   assert(!valid());
   field(472, 800, 2, 2);
   assert(valid());
-  std::cout << "PASS 72 campaign checkpoints, DLC, travel options and transition metadata\n";
+  std::cout << "PASS 72 campaign checkpoints, DLC, online story votes, travel options and transition metadata\n";
 }

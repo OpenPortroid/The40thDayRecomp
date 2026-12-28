@@ -63,6 +63,7 @@
 
 #include <rex/cvar.h>
 
+REXCVAR_DEFINE_BOOL(ao2_story_dlc, false, "Input", "Play DLC after chapter 5 when all players have it and opt in");
 REXCVAR_DEFINE_STRING(ao2_start_checkpoint, "", "Debug",
                       "Debug: load this campaign checkpoint (e.g. 02_01) as soon as the title screen is up");
 REXCVAR_DEFINE_STRING(ao2_coop_start_checkpoint, "", "Debug",
@@ -524,6 +525,63 @@ namespace ao2::console
     return g_travels;
   }
 } // namespace ao2::console
+
+bool ao2::coop::LocalStoryDlc()
+{
+  auto *runtime = rex::Runtime::instance();
+  return REXCVAR_GET(ao2_story_dlc) && runtime &&
+         ao2::checkpoints::StoryInstalled(runtime->game_data_root(), runtime->user_data_root());
+}
+
+namespace
+{
+  // TU3 UAO2SeqAct_BeginChapterTransition (constructor 824B2070).
+  // Only change the live Kismet action when it fires. Chapter select,
+  // save loads and the native transition between the two DLC maps stay intact.
+  void StoryTransition(PPCContext &ctx, uint8_t *base, uint32_t action)
+  {
+    constexpr auto cls = "AO2SeqAct_BeginChapterTransition";
+    const auto level = ao2::ue3::PropertyOffset(base, cls, "CurrentLevel", true);
+    const auto target = ao2::ue3::PropertyOffset(base, cls, "CheckpointToLoad", true);
+    if (level < 0 || target < 0)
+      return;
+
+    const auto chapter = LoadU32(base, action + level);
+    const auto field = action + target;
+    const auto data = LoadU32(base, field);
+    const auto count = LoadU32(base, field + 4);
+    if (count > 6 || (count && (!data || !ao2::ue3::IsReadableRange(base, data, count) || base[data + count - 1])))
+      return;
+    std::string_view original;
+    if (count)
+      original = {reinterpret_cast<const char *>(base + data), count - 1};
+    const auto next = ao2::checkpoints::StoryDestination(chapter, original);
+    if (next.empty())
+      return;
+    const bool online = ao2::coop::InNetworkGame(base);
+    // Never apply a second, machine-local veto after a lockstep decision.
+    if (online ? !ao2::coop::StoryDlcAgreed(base) : !ao2::coop::LocalStoryDlc())
+    {
+      if (online)
+        Logf("story DLC: chapter %u, no mutual confirmation, keeping original route\n", chapter);
+      return;
+    }
+
+    // The latent action owns its FString until the level is unloaded.
+    const auto top = ScratchStack(ctx);
+    Call(ctx, base, kFStringFree, top, field);
+    MakeString(ctx, base, top, field, top + 320, std::string(next));
+    Logf("story DLC: chapter %u -> %s\n", chapter, next.data());
+  }
+}
+
+extern "C" REX_FUNC(__imp__sub_82A557D0);
+extern "C" REX_FUNC(sub_82A557D0)
+{
+  if (LoadU32(base, ctx.r3.u32) == 0x82030EE0)
+    StoryTransition(ctx, base, ctx.r3.u32);
+  __imp__sub_82A557D0(ctx, base);
+}
 
 // The travel event (r3 = object, r4 = FString *url: data, count, max): every
 // URL the game travels to goes to console_cmd.log with the lockstep frame. In

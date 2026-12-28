@@ -72,6 +72,7 @@
 // record before the game's input sees it and asks for that weapon on the
 // record player's controller on the same frame.
 #include "action_keys.h"
+#include "campaign_checkpoints.h"
 #include "mp_mode.h"
 #include "../mp/src/mp_mouse.h"
 #include "../mp/src/mp_ui.h"
@@ -218,6 +219,8 @@ namespace
   std::atomic<uint32_t> g_weapon_key_name[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
   std::atomic<uint32_t> g_weapon_key_index[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
   constexpr uint32_t kGameplayInputAxis = 0x82BB3B38; // the gameplay viewport client's InputAxis (vtable +24)
+
+  ao2::checkpoints::StoryVotes g_story_votes;
 
   bool WeaponKeysKnown()
   {
@@ -1123,6 +1126,10 @@ namespace ao2::actionkeys
           std::memcpy(keys.saved, base + record + kRecordKeys, sizeof(keys.saved));
           keys.changed = true;
         }
+        // Normal weapon requests only use press/release. Older builds
+        // discard repeats on these reserved keys without switching weapons.
+        if (weapon == 0 && event == kRepeat)
+          g_story_votes.Replay(LoadU32(base, record + 616), LoadU32(base, record + 52), amount);
         if (event == kPressed)
         {
           keys.weapon = weapon;
@@ -1160,6 +1167,76 @@ namespace ao2::actionkeys
     }
   }
 } // namespace ao2::actionkeys
+
+bool ao2::coop::StoryDlcAgreed(const uint8_t *base)
+{
+  return SessionPlayers(base) == 2 && g_story_votes.Agreed(SyncFrame(base));
+}
+
+namespace
+{
+  // TU3 82C5C310 submits the local record(s) before 82C97D60 processes
+  // incoming ones. 82C65490 writes keys relative to recorder +4, and
+  // 82C690EC transmits each key, event and amount as one byte apiece.
+  void RecordStoryVote(uint8_t *base, uint32_t sync, uint32_t frame)
+  {
+    using namespace ao2::guest;
+    using Votes = ao2::checkpoints::StoryVotes;
+    static uint32_t last_frame = UINT32_MAX;
+    static bool enabled = false, available = false;
+    if (ao2::coop::SessionPlayers(base) != 2 || frame <= last_frame)
+    {
+      g_story_votes = {};
+      enabled = available = false;
+      last_frame = UINT32_MAX;
+      if (ao2::coop::SessionPlayers(base) != 2)
+        return;
+    }
+    const bool first = last_frame == UINT32_MAX;
+    last_frame = frame;
+    if (!WeaponKeysKnown())
+      return;
+
+    const bool option = rex::cvar::Query<bool>("ao2_story_dlc");
+    const bool changed = option != enabled;
+    if (!first && !changed && frame % Votes::kInterval != 0)
+      return;
+    if (first || changed || frame % 256 == 0)
+    {
+      enabled = option;
+      available = ao2::coop::LocalStoryDlc();
+    }
+
+    // One local player per online machine. Never issue two votes for
+    // one installation, or displace a real input when the record is full.
+    uint32_t recorder = 0;
+    for (uint32_t slot = 4; slot <= 16; slot += 4)
+      if (auto local = LoadU32(base, sync + slot))
+      {
+        if (recorder)
+          return;
+        recorder = local;
+      }
+    if (!recorder)
+      return;
+    const auto record = recorder + 4;
+    const auto count = LoadU32(base, record + ao2::actionkeys::kRecordKeyCount);
+    if (count >= ao2::actionkeys::kRecordKeyMax)
+      return;
+    const auto key = record + ao2::actionkeys::kRecordKeys + count * 12;
+    StoreU32(base, key, g_weapon_key_index[0].load());
+    StoreU32(base, key + 4, kRepeat);
+    StoreU32(base, key + 8, available ? Votes::kYes : Votes::kNo);
+    StoreU32(base, record + ao2::actionkeys::kRecordKeyCount, count + 1);
+  }
+}
+
+extern "C" REX_FUNC(__imp__sub_82C5C310);
+extern "C" REX_FUNC(sub_82C5C310)
+{
+  RecordStoryVote(base, ctx.r3.u32, ctx.r4.u32);
+  __imp__sub_82C5C310(ctx, base);
+}
 
 // The viewport's pad poll: every pad's buttons become key events
 // (r3 = the viewport, f1 = the frame's time).

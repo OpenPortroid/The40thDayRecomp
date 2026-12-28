@@ -51,6 +51,7 @@ namespace AO40Launcher
             ("mapping.toml", "toggle_aim", "ao2_aim_toggle", 'b', false),
             ("mapping.toml", "dash_smooth", "ao2_mouse_dash_smooth", 'b', false),
             ("mapping.toml", "camera_shake", "ao2_camera_shake", 'n', false),
+            ("mapping.toml", "story_dlc", "ao2_story_dlc", 'b', false),
             ("mapping.toml", "auto_skip_cutscenes", "ao2_auto_skip_cutscenes", 'b', false),
         };
 

@@ -117,6 +117,7 @@ REXCVAR_DECLARE(bool, ao2_subtitles);
 REXCVAR_DECLARE(std::string, ao2_subtitles_language);
 REXCVAR_DECLARE(bool, ao2_achievement_notices);
 REXCVAR_DECLARE(double, ao2_achievement_sound);
+REXCVAR_DECLARE(bool, ao2_story_dlc);
 REXCVAR_DECLARE(bool, ao2_auto_skip_cutscenes);
 REXCVAR_DECLARE(bool, ao2_mouse_aim);
 REXCVAR_DECLARE(bool, ao2_keyboard_prompts);
@@ -438,6 +439,9 @@ namespace
            Toggle("ACHIEVEMENT NOTICES", "УВЕДОМЛ. О ДОСТИЖЕНИЯХ", "Shows a notice when an achievement unlocks.",
                   "Показывает уведомление при открытии достижения.", AO2_GET_BOOL(ao2_achievement_notices),
                   AO2_SET_BOOL(ao2_achievement_notices)),
+           Toggle("DLC AFTER CHAPTER 5", "DLC ПОСЛЕ ГЛАВЫ 5", "DLC conflicts with the main story and breaks its continuity. Online, both players must have DLC and enable this option.",
+                  "Главы DLC противоречат сюжету и нарушают логику повествования. В сети обоим игрокам нужны DLC и включённая опция.",
+                  AO2_GET_BOOL(ao2_story_dlc), AO2_SET_BOOL(ao2_story_dlc)),
            Toggle("SKIP CUTSCENES", "ПРОПУСКАТЬ РОЛИКИ", "Skips skippable cutscenes automatically.",
                   "Автоматически пропускает ролики, которые можно пропустить.", AO2_GET_BOOL(ao2_auto_skip_cutscenes),
                   AO2_SET_BOOL(ao2_auto_skip_cutscenes)),
@@ -608,6 +612,7 @@ namespace
     case kGameplay:
       if (mapping)
         return {{"ao2_auto_skip_cutscenes", Bool(REXCVAR_GET(ao2_auto_skip_cutscenes))},
+                {"ao2_story_dlc", Bool(REXCVAR_GET(ao2_story_dlc))},
                 {"ao2_keyboard_prompts", Bool(REXCVAR_GET(ao2_keyboard_prompts))},
                 {"ao2_mouse_aim", Bool(REXCVAR_GET(ao2_mouse_aim))}};
       return {{"ao2_subtitles", Bool(REXCVAR_GET(ao2_subtitles))},

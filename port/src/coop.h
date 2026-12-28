@@ -46,6 +46,10 @@ namespace ao2::coop
     return SessionPlayers(base) >= 2;
   }
 
+  // Campaign route, game thread only.
+  bool LocalStoryDlc();
+  bool StoryDlcAgreed(const uint8_t *base);
+
   // Updated on the game thread, read by the network overlay.
   void UpdateNetworkStats(const uint8_t *base);
   bool NetworkStatsActive();

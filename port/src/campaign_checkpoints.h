@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <set>
@@ -8,6 +9,51 @@
 
 namespace ao2::checkpoints
 {
+  inline std::string_view StoryDestination(unsigned chapter, std::string_view original)
+  {
+    if (chapter == 5 && original == "06_00")
+      return "08_00";
+    if (chapter == 9 && original.empty())
+      return "06_00";
+    return {};
+  }
+
+  // Both machines count only replayed input, including their own. Local
+  // settings can change several ticks before the partner sees the change.
+  struct StoryVotes
+  {
+    static constexpr uint32_t kYes = 83, kNo = 84;
+    static constexpr uint32_t kInterval = 16;
+    struct Vote
+    {
+      uint32_t player = UINT32_MAX;
+      uint32_t frame = 0;
+      bool yes = false;
+    } votes[2];
+
+    void Replay(uint32_t player, uint32_t frame, uint32_t amount)
+    {
+      if (player == UINT32_MAX || frame == UINT32_MAX || (amount != kYes && amount != kNo))
+        return;
+      for (auto &vote : votes)
+        if (vote.player == player || vote.player == UINT32_MAX)
+        {
+          if (vote.player == player && frame <= vote.frame)
+            return;
+          vote = {player, frame, amount == kYes};
+          return;
+        }
+    }
+
+    bool Agreed(uint32_t frame) const
+    {
+      for (const auto &vote : votes)
+        if (!vote.yes || frame < vote.frame || frame - vote.frame > 4 * kInterval)
+          return false;
+      return true;
+    }
+  };
+
   inline bool ValidId(std::string_view id)
   {
     // The six 00_00..00_05 files target map_vs_world, absent from the campaign.
@@ -37,6 +83,24 @@ namespace ao2::checkpoints
     return ValidId(id) && VisitRoots(game, user, [&](const fs::path &dir) {
       std::error_code ec;
       return fs::is_regular_file(dir / id, ec);
+    });
+  }
+
+  inline bool StoryInstalled(const fs::path &game, const fs::path &user)
+  {
+    if (!Installed(game, user, "06_00"))
+      return false;
+    return VisitRoots(game, user, [](const fs::path &dir) {
+      std::error_code ec;
+      for (auto id : {"08_00", "08_05", "09_00", "09_022"})
+        if (!fs::is_regular_file(dir / id, ec))
+          return false;
+      // The first DLC chapter uses map 10 despite its checkpoint prefix.
+      auto cooked = dir.parent_path() / "CookedXenon";
+      for (auto map : {"10_map_world.xxx", "10_map_permanent.xxx", "09_map_world.xxx", "09_map_permanent.xxx"})
+        if (!fs::is_regular_file(cooked / map, ec))
+          return false;
+      return true;
     });
   }
 

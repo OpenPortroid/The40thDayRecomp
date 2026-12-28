@@ -1237,6 +1237,7 @@ namespace AO40Launcher
                 Toggle("Achievement notices", "ach_notices", "Shows a notice when an achievement unlocks."),
                 SharedSlider("Notice sound", "achievement_sound", 0, 1, 0.01, "Adjusts the achievement notification volume."),
                 SharedSlider("Camera shake", "camera_shake", 0, 1, 0.01, "Adjusts camera shake. Online co-op uses 50%."),
+                Toggle("DLC chapters after Chapter 5", "story_dlc", "DLC conflicts with the main story and breaks its continuity. Online, both players must have DLC and enable this option."),
                 Toggle("Skip cutscenes automatically", "auto_skip_cutscenes", "Skips skippable cutscenes automatically."),
                 Toggle("God mode (cheat)", "god_mode", "The player takes no damage. Single player only."),
             };

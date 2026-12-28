@@ -45,6 +45,7 @@ namespace AO40Launcher
             { "toggle_aim", "0" },
             { "dash_smooth", "1" },
             { "camera_shake", "0.5" },
+            { "story_dlc", "0" },
             { "auto_skip_cutscenes", "0" },
             { "fps_overlay", "0" },
             { "language", "auto" },

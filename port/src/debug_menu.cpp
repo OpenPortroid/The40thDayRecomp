@@ -125,6 +125,7 @@ REXCVAR_DECLARE(bool, ao2_interp_camera);
 REXCVAR_DECLARE(bool, ao2_interp_objects);
 REXCVAR_DECLARE(bool, ao2_predict_camera);
 REXCVAR_DECLARE(bool, ao2_decouple_world_time);
+REXCVAR_DECLARE(bool, ao2_story_dlc);
 REXCVAR_DECLARE(bool, ao2_auto_skip_cutscenes);
 REXCVAR_DECLARE(double, ao2_mouse_sensitivity);
 REXCVAR_DECLARE(bool, ao2_mouse_dash_smooth);
@@ -1466,7 +1467,7 @@ namespace
 
     portsettings::Values GameplayInputSettings()
     {
-      return {SETTING_BOOL(ao2_auto_skip_cutscenes), SETTING_BOOL(ao2_keyboard_prompts)};
+      return {SETTING_BOOL(ao2_story_dlc), SETTING_BOOL(ao2_auto_skip_cutscenes), SETTING_BOOL(ao2_keyboard_prompts)};
     }
 
 #undef SETTING_NUMBER
@@ -1789,6 +1790,9 @@ namespace
       AO2_TOGGLE_ROW(ao2_keyboard_prompts, L("Keyboard prompts", "Подсказки клавиш"),
                      L("Shows keyboard prompts when using keyboard and mouse.",
                        "Показывает подсказки клавиш при игре с клавиатуры и мыши."), true);
+      AO2_TOGGLE_ROW(ao2_story_dlc, L("DLC chapters after Chapter 5", "Главы DLC после главы 5"),
+                     L("DLC conflicts with the main story and breaks its continuity. Online, both players must have DLC and enable this option.",
+                       "Главы DLC противоречат сюжету и нарушают логику повествования. В сети обоим игрокам нужны DLC и включённая опция."), true);
       AO2_TOGGLE_ROW(ao2_auto_skip_cutscenes, L("Skip cutscenes automatically", "Пропускать ролики автоматически"),
                      L("Skips skippable cutscenes automatically.", "Автоматически пропускает ролики, которые можно пропустить."), true);
       EndRows();
