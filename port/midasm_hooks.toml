@@ -68,3 +68,16 @@ name = "AO2MissingAttachmentScene"
 registers = ["r11"]
 after_instruction = true
 jump_address_on_true = 0x8282016C
+
+# AO2SaveGameExists (FName 0x58C). Keep the game's own contest01 and
+# contest02 part grants, including its checks for already owned parts.
+[[midasm_hook]]
+address = 0x82508A68
+name = "AO2FirstGameBonus"
+registers = ["r3"]
+
+# Report the same result to the options menu for a valid profile.
+[[midasm_hook]]
+address = 0x82C86D80
+name = "AO2FirstGameBonus"
+registers = ["r3"]

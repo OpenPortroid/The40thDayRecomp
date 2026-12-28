@@ -103,6 +103,11 @@ bool AO2MissingAttachmentScene(PPCRegister &scene)
   return scene.u32 == 0;
 }
 
+void AO2FirstGameBonus(PPCRegister &has_save)
+{
+  has_save.u64 = 1;
+}
+
 extern "C" REX_FUNC(__imp__sub_8243BF40);
 extern "C" REX_FUNC(sub_8243BF40)
 {
