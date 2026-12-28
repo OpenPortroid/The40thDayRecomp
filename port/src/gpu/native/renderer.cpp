@@ -80,12 +80,24 @@ REXCVAR_DECLARE(int32_t, ao2_scope_trace_frames);
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_trace_ring);
 REXCVAR_DECLARE(bool, ao2_native_gpu_occlusion_depth_snap);
 REXCVAR_DECLARE(bool, ao2_native_gpu_conservative_box_visibility);
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_immediate_boxes, false, "GPU",
+                    "Report conservative scene box visibility without waiting for the GPU");
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_writeback_texels);
 REXCVAR_DECLARE(bool, ao2_native_gpu_debug_layer);
 REXCVAR_DECLARE(bool, ao2_native_gpu_async_pipelines);
 REXCVAR_DECLARE(bool, ao2_native_gpu_edram_mirrors);
 REXCVAR_DECLARE(double, ao2_native_gpu_resolution_scale);
 REXCVAR_DECLARE(int32_t, ao2_native_gpu_small_target_width);
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_compare_particles, false, "Debug", "Capture a reference particle composite alongside the optimized draw");
+// Experimental: saves GPU bandwidth, but delaying query submissions can
+// increase frame latency even when the GPU is busy at the time of the check.
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_hdr_elision, false, "GPU", "Cancel unread HDR resolves overwritten before submission");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_fxaa_rotate, true, "GPU", "Render FXAA directly into a replacement scene target");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_fxaa_reuse, true, "GPU", "Use the scene resolve as FXAA input when lossless");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_video_reuse, true, "GPU", "Reuse unchanged full-screen YUV conversions");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_stencil_in_place, true, "GPU", "Clear stencil in the current scene depth surface");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_direct_clears, true, "GPU", "Clear whole tiles directly in their single-sample surface");
+REXCVAR_DEFINE_BOOL(ao2_native_gpu_tonemap_overwrite, true, "GPU", "Discard fully overwritten EDRAM tiles under the tone mapper");
 REXCVAR_DECLARE(bool, ao2_native_gpu_capture_draws);
 REXCVAR_DECLARE(std::string, ao2_native_gpu_capture_after_draws);
 REXCVAR_DECLARE(std::string, ao2_native_gpu_skip_shaders);
@@ -258,7 +270,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       // EDRAM placement (see ClaimEdram).
       uint32_t edram_base = 0, edram_pitch = 0, edram_format = 0, edram_id = 0;
       bool is_64bpp = false;
-      uint64_t claim_generation = UINT64_MAX;
+      // Valid until this target actually loses a tile to another surface.
       D3D12_RECT claimed = {};
       // EDRAM tiles known to hold one value (after clears), so transfers from
       // them become clears. Component 0: the color cell / depth bits (raw cell
@@ -307,6 +319,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     // Texture loaded from guest memory.
     struct CachedTexture
     {
+      uint64_t upload_id = 0;
       ComPtr<ID3D12Resource> resource;
       D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
       GuestTextureDesc desc;
@@ -461,6 +474,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       // Descriptor tables used by earlier draws must survive until this
       // frame slot's fence, even if they were bound in a previous list.
       std::vector<ComPtr<ID3D12DescriptorHeap>> retired_samplers;
+      std::vector<ComPtr<ID3D12PipelineState>> capture_pipelines;
     };
 
     struct State
@@ -617,6 +631,16 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       std::unordered_map<uint64_t, ComPtr<ID3D12Resource>> overlay_textures;
 
       ComPtr<ID3D12RootSignature> resolve_root;
+      ComPtr<ID3D12CommandSignature> resolve_draw;
+      // Only the open list's argument buffer may be edited. A read or a
+      // submission commits the draw by dropping this handle, never by waiting.
+      struct PendingHdr
+      {
+        uint64_t serial = 0;
+        void *args = nullptr;
+        uint64_t draw = 0;
+      } pending_hdr;
+      uint64_t hdr_candidates = 0, hdr_cancelled = 0;
       std::vector<uint8_t> resolve_vs, resolve_ps[5];
       std::unordered_map<uint32_t, ComPtr<ID3D12PipelineState>> resolve_pipelines;
       ComPtr<ID3D12DescriptorHeap> transient_rtv_heap;
@@ -678,7 +702,6 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       // and scale, where a transfer there and back is lossless.
       RenderTarget *edram_mirror[2048][2] = {};
       uint64_t transfers_mirrored = 0; // tile parts taken back from an unchanged mirror
-      uint64_t edram_generation = 0;
       uint32_t next_rt_id = 1;
       ComPtr<ID3D12RootSignature> transfer_root;
       std::vector<uint8_t> transfer_vs, transfer_ps[12];
@@ -930,15 +953,15 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         // Include stalls in the tail statistics even if the pacing
         // diagnostics below exclude them as level transitions.
         double ms = std::chrono::duration<double, std::milli>(now - last_present_).count();
-        if (last_present_ != clock::time_point{} && ao2::mp::IsVersus())
+        if (last_present_ != clock::time_point{})
         {
           intervals_[interval_count_++] = ms;
           if (interval_count_ == intervals_.size())
           {
             std::sort(intervals_.begin(), intervals_.end());
             const auto on_time = std::upper_bound(intervals_.begin(), intervals_.end(), 1000.0 / 150.0);
-            NativeLog("MP present ms (600): p50 %.2f p95 %.2f p99 %.2f max %.2f | within 150 FPS budget %u/600\n",
-                      intervals_[299], intervals_[569], intervals_[593], intervals_.back(),
+            NativeLog("%s present ms (600): p50 %.2f p95 %.2f p99 %.2f max %.2f | within 150 FPS budget %u/600\n",
+                      ao2::mp::IsVersus() ? "MP" : "Campaign", intervals_[299], intervals_[569], intervals_[593], intervals_.back(),
                       unsigned(on_time - intervals_.begin()));
             interval_count_ = 0;
           }
@@ -2005,9 +2028,19 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         return;
       }
       uint32_t last = (address + std::min(size, kPhysicalSize - address) - 1) >> kPageShift;
-      for (uint32_t page = address >> kPageShift; page <= last; ++page)
+      // Resolve pages accumulate until reset. Most frames repeat the same
+      // ranges, so avoid an atomic read-modify-write for every 4 KiB page.
+      const uint32_t first = address >> kPageShift;
+      for (uint32_t word = first >> 6; word <= (last >> 6); ++word)
       {
-        g.resolve_pages[page >> 6].fetch_or(uint64_t(1) << (page & 63), std::memory_order_relaxed);
+        uint64_t mask = UINT64_MAX;
+        if (word == (first >> 6))
+          mask <<= first & 63;
+        if (word == (last >> 6))
+          mask &= UINT64_MAX >> (63 - (last & 63));
+        auto &bits = g.resolve_pages[word];
+        if ((bits.load(std::memory_order_relaxed) & mask) != mask)
+          bits.fetch_or(mask, std::memory_order_relaxed);
       }
     }
 
@@ -2922,7 +2955,6 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       g.render_targets.clear();
       std::fill(std::begin(g.edram_owner), std::end(g.edram_owner), nullptr);
       std::memset(g.edram_mirror, 0, sizeof(g.edram_mirror));
-      ++g.edram_generation;
       g.bound = {};
       g.scale4 = want;
       g.small_scale4 = (want + 3) & ~3u;
@@ -3480,12 +3512,16 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       {
         return;
       }
+      // Never hold work back from an idle GPU. While the previous
+      // batch is still running we can coalesce optional query submits
+      // during translucency. The explicit idle drain remains immediate.
       bool ended = !g.occlusion_ended.empty();
+      bool coalesce = g.pending_hdr.args && g.draws - g.pending_hdr.draw < 192;
       // Recheck at the next eight draws instead of blocking the command
       // thread on an optional submit during a burst of texture uploads.
       if (!ended && g.frame_uploads >= 32 && g.draws_since_submit < 512 && ConversionsPending())
         return;
-      if (ended || g.fence->GetCompletedValue() >= g.fence_value)
+      if ((ended && !coalesce) || g.fence->GetCompletedValue() >= g.fence_value)
       {
         SubmitOpenList();
         ++g.early_submits;
@@ -3504,6 +3540,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       for (auto &heap : f.retired_samplers)
         g.free_sampler_heaps.push_back(std::move(heap));
       f.retired_samplers.clear();
+      f.capture_pipelines.clear();
       // This slot's occlusion results are read before its range is reused.
       PublishOcclusion();
       f.oq_count = f.oq_resolved = 0;
@@ -3611,6 +3648,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
 
     bool CloseList()
     {
+      g.pending_hdr = {};
       WaitConversions();
       Frame &tf = CurrentFrame();
       if (g.timestamp_heap && tf.ts_count > tf.ts_resolved)
@@ -5556,6 +5594,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           auto upload_start = std::chrono::steady_clock::now();
           RingOcclusion("texture upload", desc.base_address, desc.width, desc.height);
           t.loaded = UploadTexture(t);
+          static uint64_t next_upload_id = 0;
+          t.upload_id = t.loaded ? ++next_upload_id : 0;
           uint64_t upload_ns = Elapsed(upload_start);
           g.time_upload_ns += upload_ns;
           g.frame_upload_ns += upload_ns;
@@ -5579,6 +5619,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
         return nullptr;
       }
       HostTexture &t = *it->second;
+      if (g.pending_hdr.serial == t.serial)
+        g.pending_hdr = {};
       // Checked again only after some CPU write happened anywhere.
       uint32_t now = g.write_epoch.load(std::memory_order_relaxed);
       if (t.checked_epoch == now)
@@ -5755,6 +5797,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     // command list while uploading), written to a descriptor table later.
     struct TextureTable
     {
+      uint64_t plane_uploads[3] = {};
       ID3D12Resource *resources[kMaxTextureBindings] = {};
       // Only slots in used are read. Depth-only draws often have none.
       D3D12_SHADER_RESOURCE_VIEW_DESC views[kMaxTextureBindings];
@@ -5778,6 +5821,54 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
     constexpr uint64_t kSceneBloomBrightPassShader = 0x1D7DD77AD7376D02ull;
     constexpr uint64_t kSceneToneMapShader = 0xB7489F2F7490DD64ull;
     constexpr uint64_t kSceneToneMapWithoutLutShader = 0x70A83DB156739367ull;
+
+    // The tone mapper replaces the HDR surface with an opaque LDR quad.
+    // Validate its two triangles before dropping the old contents. This VS
+    // passes through float4 position at byte 0 of fetch 95, stride 32.
+    bool ToneMapCoversScissor(const RegisterFile &r, const DrawPacket &d, const Viewport &vp)
+    {
+      auto mode = r.Get<reg::PA_SU_SC_MODE_CNTL>();
+      auto depth = r.Get<reg::RB_DEPTHCONTROL>();
+      if (mode.cull_front || mode.cull_back || depth.z_enable || depth.stencil_enable ||
+          r.Get<reg::PA_CL_CLIP_CNTL>().ucp_ena || r.Get<reg::RB_COLORCONTROL>().alpha_test_enable ||
+          d.prim_type != xenos::PrimitiveType::kTriangleList || !d.indexed || d.index_count != 6 ||
+          d.index_format == xenos::IndexFormat::kInt32 || d.index_words < 3 || (d.index_base & 3) ||
+          r.v[XE_GPU_REG_VGT_INDX_OFFSET] || r.v[XE_GPU_REG_VGT_MIN_VTX_INDX] ||
+          r.v[XE_GPU_REG_VGT_MAX_VTX_INDX] < 3 || !IsGuestPhysicalReadable(d.index_base, 12))
+        return false;
+      uint16_t indices[6];
+      std::memcpy(indices, Mem()->TranslatePhysical(d.index_base), sizeof(indices));
+      constexpr uint16_t expected[] = {0, 1, 3, 0, 3, 2};
+      for (int i = 0; i < 6; ++i)
+      {
+        if (d.index_endian == xenos::Endian::k8in16 || d.index_endian == xenos::Endian::k8in32)
+          indices[i] = __builtin_bswap16(indices[i]);
+        if (indices[i] != expected[i])
+          return false;
+      }
+      auto fetch = r.Get<xenos::xe_gpu_vertex_fetch_t>(XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0 + 95 * 2);
+      uint32_t base = (fetch.address << 2) & 0x1FFFFFFF;
+      if (fetch.type != xenos::FetchConstantType::kVertex || fetch.size != 32 || !IsGuestPhysicalReadable(base, 128))
+        return false;
+      const auto &v = vp.viewport;
+      for (int i = 0; i < 4; ++i)
+      {
+        uint32_t raw[4];
+        std::memcpy(raw, Mem()->TranslatePhysical(base + 32 * i), sizeof(raw));
+        auto component = [&](int j) { return std::bit_cast<float>(SwapEndian(raw[j], fetch.endian)); };
+        if (component(2) != 0.0f || component(3) != 1.0f || !(vp.ndc_offset[2] >= 0 && vp.ndc_offset[2] <= 1))
+          return false;
+        float x = component(0) * vp.ndc_scale[0] + vp.ndc_offset[0];
+        float y = component(1) * vp.ndc_scale[1] + vp.ndc_offset[1];
+        float px = v.TopLeftX + (0.5f + 0.5f * x) * v.Width;
+        float py = v.TopLeftY + (0.5f - 0.5f * y) * v.Height;
+        // Less than a quarter of a pixel even at the maximum 4x scale.
+        if (!(std::abs(px - ((i & 1) ? vp.scissor.right : vp.scissor.left)) < 0.05f &&
+              std::abs(py - ((i & 2) ? vp.scissor.bottom : vp.scissor.top)) < 0.05f))
+          return false;
+      }
+      return true;
+    }
     constexpr uint64_t kCinematicBlurCompositeShader = 0x6669C7E4F8323F5Dull;
 
     // `lowres`: the draw renders into a small target (see SmallTarget).
@@ -5951,6 +6042,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
                 break;
               }
               table.resources[index] = t->resource.Get();
+              if (index < 3 && !t->replaced)
+                table.plane_uploads[index] = t->upload_id;
               ++g.texture_binds;
               float split_keys[4], split_pad[4];
               CachedTexture *o = t->replaced && dimension == xenos::FetchOpDimension::k2D &&
@@ -7530,9 +7623,8 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
         return;
       }
       rt.exact_depth_clear = {};
-      // Fast path: nothing changed hands since this render target claimed a
-      // rectangle containing this one.
-      if (rt.claim_generation == g.edram_generation && rect.left >= rt.claimed.left &&
+      // Transfers between unrelated surfaces leave this claim intact.
+      if (rect.left >= rt.claimed.left &&
           rect.top >= rt.claimed.top && rect.right <= rt.claimed.right && rect.bottom <= rt.claimed.bottom)
       {
         return;
@@ -7633,12 +7725,101 @@ float4 ps(float4 pos : SV_Position, uint sample : SV_SampleIndex) : SV_Target {
           {
             SetMirrors(tile, g.edram_owner[tile], rt, nullptr, nullptr);
           }
+          if (auto *old = g.edram_owner[tile]; old && old != &rt)
+            old->claimed = {};
           g.edram_owner[tile] = &rt;
         });
-        ++g.edram_generation;
       }
-      rt.claim_generation = g.edram_generation;
       rt.claimed = rect;
+    }
+
+    // The full scene Z/S clear and bloom's black clear also use a 4x
+    // alias, then immediately return to the 1x surface. For whole tiles,
+    // both layouts clear exactly the same samples. Preserve the depth
+    // conversion that TransferOrClear would perform on the change of owner.
+    bool ClearAlias(RenderTarget &alias, const D3D12_RECT &rect, uint32_t depth24, uint8_t stencil)
+    {
+      if (alias.samples != 4 || rect.left || rect.top || !TileAligned(alias, rect) ||
+          rect.right <= 0 || rect.bottom <= 0 || rect.right > LONG(alias.width) || rect.bottom > LONG(alias.height))
+        return false;
+      if (alias.depth)
+      {
+        if (alias.edram_base || alias.edram_pitch != 640 || rect.right != 640 || rect.bottom != 360 ||
+            alias.edram_format != 1)
+          return false;
+      }
+      else if (alias.edram_base != 1624 || !alias.fixed16 || !alias.is_64bpp ||
+               (alias.edram_pitch != 200 && alias.edram_pitch != 120 && alias.edram_pitch != 40))
+        return false;
+      auto *dst = GetRenderTarget(alias.edram_base, alias.edram_format, alias.depth, alias.edram_pitch * 2,
+                                  xenos::MsaaSamples::k1X);
+      D3D12_RECT area = {0, 0, rect.right * 2, rect.bottom * 2};
+      if (!dst || !LosslessPair(alias, *dst) || area.bottom > LONG(dst->height) || !TileAligned(*dst, area) ||
+          GetEdramLayout(*dst).pitch_tiles != GetEdramLayout(alias).pitch_tiles)
+        return false;
+      D3D12_RECT host = ScaleRect(area, dst->scale4);
+      if (dst->depth)
+        dst->stencil_used = true;
+      ClaimEdram(*dst, area, dst->depth ? 3u : 1u);
+      ForgetUniform(*dst, 0, area);
+      GpuMark(kGpuClear);
+      if (dst->depth)
+      {
+        ForgetUniform(*dst, 1, area);
+        Transition(dst->resource.Get(), dst->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        g.list->ClearDepthStencilView(dst->view, D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL,
+                                      DecodeDepth24(depth24, dst->edram_format), stencil, 1, &host);
+        static std::vector<uint32_t> tiles;
+        TilesInside(*dst, area, tiles);
+        SetUniform(*dst, 0, tiles, depth24 << 8);
+        SetUniform(*dst, 1, tiles, stencil);
+        dst->exact_depth_clear = area;
+        dst->exact_depth24 = depth24;
+      }
+      else
+      {
+        Transition(dst->resource.Get(), dst->state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        constexpr float black[4] = {};
+        g.list->ClearRenderTargetView(dst->view, black, 1, &host);
+      }
+      Trace("    direct alias clear base %u pitch %u\n", dst->edram_base, dst->edram_pitch);
+      return true;
+    }
+
+    // D3D clears the stencil through a 4x alias of the live 1x depth
+    // surface. A whole 4x pixel covers a 2x2 block in the same EDRAM
+    // tiles. Keep the 1x surface authoritative instead of transferring
+    // depth to the alias and back for a stencil-only operation.
+    bool ClearSceneStencil(RenderTarget &alias, const D3D12_RECT &rect, uint8_t value)
+    {
+      if (alias.samples != 4 || alias.edram_base != 0 || alias.edram_pitch != 640 ||
+          rect.left || rect.top || rect.right != 640 || rect.bottom != 360)
+        return false;
+      RenderTarget *owner = g.edram_owner[0];
+      if (!owner || !owner->depth || owner->samples != 1 || owner->edram_base != 0 ||
+          owner->edram_pitch != 1280 || owner->height < 720 || !LosslessPair(alias, *owner))
+        return false;
+      // 1280/80 tiles per row, 720/16 rows. Both ends are tile aligned.
+      constexpr uint32_t count = (1280 / 80) * (720 / 16);
+      for (uint32_t t = 0; t < count; ++t)
+        if (g.edram_owner[t] != owner)
+          return false;
+      const D3D12_RECT scene = {0, 0, 1280, 720};
+      D3D12_RECT host = ScaleRect(scene, owner->scale4);
+      Transition(owner->resource.Get(), owner->state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+      GpuMark(kGpuClear);
+      g.list->ClearDepthStencilView(owner->view, D3D12_CLEAR_FLAG_STENCIL, 0.0f, value, 1, &host);
+      owner->stencil_used = true;
+      ForgetMirrors(*owner, 1, scene);
+      if (owner->uniform_value[1] != value)
+      {
+        owner->uniform_tiles[1].reset();
+        owner->uniform_value[1] = value;
+      }
+      for (uint32_t t = 0; t < count; ++t)
+        owner->uniform_tiles[1].set(t);
+      Trace("    stencil clear in scene depth, value %u\n", unsigned(value));
+      return true;
     }
 
     // ------------------------------------------------------------ Resolve write back
@@ -7964,6 +8145,20 @@ float4 ps(float4 p : SV_Position) : SV_Target {
   [branch] if (s == 12) return WholeBox(int2(p.xy), 3);
   [branch] if (s == 16) return WholeBox(int2(p.xy), 4);
   int2 lo = int2(p.xy) * s, hi = lo + s;
+  // At 2.25x all four phases span exactly three texels per axis.
+  // The middle texel is whole, the outer two share five quarters.
+  [branch] if (s == 9) {
+    int2 base = lo >> 2;
+    int2 phase = lo & 3;
+    float3 wx = float3(4 - phase.x, 4, 1 + phase.x);
+    float3 wy = float3(4 - phase.y, 4, 1 + phase.y);
+    float4 box = 0.0;
+    [unroll] for (int j = 0; j < 3; ++j) {
+      [unroll] for (int i = 0; i < 3; ++i)
+        box += src.Load(int3(base + int2(i, j), 0)) * (wx[i] * wy[j]);
+    }
+    return box / 81.0;
+  }
   float4 sum = 0.0;
   for (int y = lo.y >> 2; y * 4 < hi.y; ++y) {
     float wy = float(min(y * 4 + 4, hi.y) - max(y * 4, lo.y));
@@ -7978,6 +8173,14 @@ float4 ps(float4 p : SV_Position) : SV_Target {
 
     bool InitResolvePipelines()
     {
+      D3D12_INDIRECT_ARGUMENT_DESC arg = {};
+      arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
+      D3D12_COMMAND_SIGNATURE_DESC draw = {};
+      draw.ByteStride = sizeof(D3D12_DRAW_ARGUMENTS);
+      draw.NumArgumentDescs = 1;
+      draw.pArgumentDescs = &arg;
+      if (FAILED(g.device->CreateCommandSignature(&draw, nullptr, IID_PPV_ARGS(&g.resolve_draw))))
+        NativeLog("HDR indirect draw unavailable, using direct resolves\n");
       D3D12_DESCRIPTOR_RANGE range = {};
       range.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
       range.NumDescriptors = 1;
@@ -8054,18 +8257,27 @@ float4 ps(float4 p : SV_Position) : SV_Target {
     // exponent bias / sample averaging / format conversion applied.
     // `rect`: the destination rectangle; the source rectangle is it moved
     // back by the destination offset (guest texels).
-    bool ResolveWithShader(RenderTarget &src, HostTexture &dest, const ResolveFormat &rf, const D3D12_RECT &rect,
+    template <class Source, class Destination>
+    bool ResolveWithShader(Source &src, Destination &dest, DXGI_FORMAT rtv_format, const D3D12_RECT &rect,
                            float scale, xenos::CopySampleSelect sample_select, bool swap_red_blue,
-                           uint32_t dest_x_offset, uint32_t dest_y_offset, bool quantize_7e3)
+                           uint32_t dest_x_offset, uint32_t dest_y_offset, bool quantize_7e3, bool border_only = false,
+                           uint64_t cancellable_serial = 0)
     {
       Frame &f = CurrentFrame();
       if (f.views_used >= kViewsPerFrame)
       {
         return false;
       }
-      bool ms = src.samples > 1;
-      uint32_t variant = (src.depth ? 2u : 0u) + (ms ? 1u : 0u);
-      ID3D12PipelineState *pso = GetResolvePipeline(variant, rf.rtv);
+      uint32_t samples = 1;
+      bool depth = false;
+      if constexpr (std::is_same_v<Source, RenderTarget>)
+      {
+        samples = src.samples;
+        depth = src.depth;
+      }
+      bool ms = samples > 1;
+      uint32_t variant = (depth ? 2u : 0u) + (ms ? 1u : 0u);
+      ID3D12PipelineState *pso = GetResolvePipeline(variant, rtv_format);
       if (!pso)
       {
         return false;
@@ -8076,7 +8288,7 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       D3D12_GPU_DESCRIPTOR_HANDLE srv_gpu = g.view_heap->GetGPUDescriptorHandleForHeapStart();
       srv_gpu.ptr += uint64_t(slot) * g.view_size;
       D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
-      sd.Format = src.depth ? DepthSrvFormat(src.format) : src.format;
+      sd.Format = depth ? DepthSrvFormat(src.format) : src.format;
       sd.ViewDimension = ms ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
       sd.Texture2D.MipLevels = 1;
       sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -8086,7 +8298,7 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       D3D12_CPU_DESCRIPTOR_HANDLE rtv = g.transient_rtv_heap->GetCPUDescriptorHandleForHeapStart();
       rtv.ptr += uint64_t(g.transient_rtvs_used++ % kTransientRtvCount) * g.rtv_size;
       D3D12_RENDER_TARGET_VIEW_DESC rd = {};
-      rd.Format = rf.rtv;
+      rd.Format = rtv_format;
       rd.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
       g.device->CreateRenderTargetView(dest.resource.Get(), &rd, rtv);
 
@@ -8094,7 +8306,7 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       uint32_t constants[7];
       std::memcpy(&constants[0], &scale, 4);
       constants[1] = kSampleMasks[uint32_t(sample_select) & 7];
-      constants[2] = src.samples;
+      constants[2] = samples;
       constants[3] = swap_red_blue ? 1u : 0u;
       constants[4] = ScaleSize(dest_x_offset, dest.scale4);
       constants[5] = ScaleSize(dest_y_offset, dest.scale4);
@@ -8117,8 +8329,106 @@ float4 ps(float4 p : SV_Position) : SV_Target {
       list->SetGraphicsRoot32BitConstants(1, uint32_t(std::size(constants)), constants, 0);
       list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       GpuMark(kGpuResolve);
-      Crumb("resolve draw", uint64_t(src.resource.Get()), uint64_t(dest.resource.Get()), variant, rf.rtv);
+      Crumb("resolve draw", uint64_t(src.resource.Get()), uint64_t(dest.resource.Get()), variant, rtv_format);
+      if (border_only)
+      {
+        D3D12_RECT top = {0, 0, host_rect.right, ScaleEdge(1, dest.scale4)};
+        D3D12_RECT left = {0, top.bottom, top.bottom, host_rect.bottom};
+        list->RSSetScissorRects(1, &top);
+        list->DrawInstanced(3, 1, 0, 0);
+        list->RSSetScissorRects(1, &left);
+      }
+      if (cancellable_serial)
+      {
+        D3D12_DRAW_ARGUMENTS draw = {3, 1, 0, 0};
+        void *args = nullptr;
+        if (auto gpu = Upload(&draw, sizeof(draw), 16, &args))
+        {
+          g.pending_hdr = {cancellable_serial, args, g.draws};
+          ++g.hdr_candidates;
+          list->ExecuteIndirect(g.resolve_draw.Get(), 1, f.upload.Get(),
+                                gpu - f.upload->GetGPUVirtualAddress(), nullptr, 0);
+          return true;
+        }
+      }
       list->DrawInstanced(3, 1, 0, 0);
+      return true;
+    }
+
+    // A movie frame is often displayed for several scene frames. Its previous
+    // resolve already contains the converted RGBA pixels. Restore them to
+    // EDRAM (including the inverse channel swap) and refresh only the edges
+    // that may still contain pixels from the previous EDRAM owner.
+    struct VideoInputs
+    {
+      uint64_t uploads[3];
+      uint32_t fetches[18], constants[24];
+      int32_t anisotropy;
+      uint32_t scale4;
+    };
+    struct VideoHistory
+    {
+      VideoInputs inputs = {};
+      uint64_t serial = 0;
+      uint32_t address = 0;
+    } g_video;
+    struct VideoDraw
+    {
+      VideoInputs inputs = {};
+      RenderTarget *target = nullptr;
+      uint64_t frame = 0, restored = 0;
+    } g_video_draw;
+
+    bool RestoreVideo(const RegisterFile &r, const DrawPacket &d, const Viewport &vp,
+                      const TextureTable &textures, RenderTarget &rt)
+    {
+      if (d.indexed || d.index_count != 4 || d.prim_type != xenos::PrimitiveType::kTriangleStrip ||
+          rt.samples != 1 || rt.format != DXGI_FORMAT_R8G8B8A8_UNORM || rt.scale4 < 8 ||
+          vp.scissor.left || vp.scissor.top || vp.scissor.right != 1280 || vp.scissor.bottom != 720 ||
+          vp.viewport.TopLeftX || vp.viewport.TopLeftY || vp.viewport.Width != 1280 || vp.viewport.Height < 720 ||
+          r.v[XE_GPU_REG_VGT_INDX_OFFSET] || r.v[XE_GPU_REG_VGT_MIN_VTX_INDX] || r.v[XE_GPU_REG_VGT_MAX_VTX_INDX] < 3 ||
+          r.v[XE_GPU_REG_PA_SU_SC_MODE_CNTL] != 0x18000 || r.v[XE_GPU_REG_PA_CL_VTE_CNTL] != 0x400 ||
+          r.v[XE_GPU_REG_PA_SU_VTX_CNTL] != 4 || r.v[XE_GPU_REG_PA_CL_CLIP_CNTL] != 0x90000 ||
+          r.v[XE_GPU_REG_PA_SC_WINDOW_OFFSET] || textures.used != 7 || !textures.plane_uploads[0] ||
+          !textures.plane_uploads[1] || !textures.plane_uploads[2])
+        return false;
+      const auto fetch = r.Get<xenos::xe_gpu_vertex_fetch_t>(XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0 + 95 * 2);
+      uint32_t base = (fetch.address << 2) & 0x1FFFFFFF;
+      if (fetch.type != xenos::FetchConstantType::kVertex || fetch.size != 20 || !IsGuestPhysicalReadable(base, 80))
+        return false;
+      constexpr float quad[] = {0, 0, 0, 0, 0, 1280, 0, 0, 1, 0, 0, 720, 0, 0, 1, 1280, 720, 0, 1, 1};
+      uint32_t vertices[20];
+      std::memcpy(vertices, Mem()->TranslatePhysical(base), sizeof(vertices));
+      for (size_t i = 0; i < std::size(vertices); ++i)
+        if (std::bit_cast<float>(SwapEndian(vertices[i], fetch.endian)) != quad[i])
+          return false;
+      const uint32_t *c = &r.v[0x4000 + 4 * std::min(r.v[XE_GPU_REG_SQ_PS_CONST] & 511u, 256u)];
+      const auto control = r.Get<reg::RB_COLORCONTROL>();
+      // Output alpha is saturate(c3.w). Require the test to pass everywhere.
+      if (control.alpha_test_enable && (c[15] != 0x3F800000 || r.F(XE_GPU_REG_RB_ALPHA_REF) != 0 ||
+          uint32_t(control.alpha_func) < 4))
+        return false;
+      VideoInputs &inputs = g_video_draw.inputs;
+      std::memcpy(inputs.uploads, textures.plane_uploads, sizeof(inputs.uploads));
+      std::memcpy(inputs.fetches, &r.v[XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0], sizeof(inputs.fetches));
+      std::memcpy(inputs.constants, c, 5 * 16);
+      std::memcpy(inputs.constants + 20, c + 255 * 4, 16);
+      inputs.anisotropy = g_samplers_anisotropy;
+      inputs.scale4 = rt.scale4;
+      g_video_draw.target = &rt;
+      g_video_draw.frame = g.frame_number;
+      g_video_draw.restored = 0;
+      if (!g_video.serial || std::memcmp(&inputs, &g_video.inputs, sizeof(inputs)))
+        return false;
+      auto it = g.resolved.find(g_video.address);
+      if (it == g.resolved.end() || !it->second || it->second->serial != g_video.serial)
+        return false;
+      auto &saved = *it->second;
+      if (!ResolveWithShader(saved, rt, rt.format, {1, 1, 1280, 720}, 1.0f, xenos::CopySampleSelect::k0,
+                             saved.red_blue_swapped, 0, 0, false))
+        return false;
+      g_video_draw.restored = saved.serial;
+      Trace("    restored unchanged video %08X\n", g_video.address);
       return true;
     }
 
@@ -8241,17 +8551,21 @@ float LumaAt(float2 uv) { return Luma(t0.SampleLevel(lin, uv, 0).rgb); }
 float4 fxaa(float4 pos : SV_Position) : SV_Target {
   float2 lo = (rect.xy + 0.5) * rcp_size, hi = (rect.xy + rect.zw - 0.5) * rcp_size;
   float2 uv = pos.xy * rcp_size;
-  float4 m = t0.SampleLevel(lin, uv, 0);
+  // The initial neighbourhood is texel-aligned. Keep filtering only for
+  // the fractional edge search and final blend.
+  int2 p = int2(pos.xy);
+  int2 a = max(p - 1, int2(rect.xy)), b = min(p + 1, int2(rect.xy + rect.zw) - 1);
+  float4 m = t0.Load(int3(p, 0));
   float lm = Luma(m.rgb);
-  float ln = LumaAt(clamp(uv + float2(0, -rcp_size.y), lo, hi)), ls = LumaAt(clamp(uv + float2(0, rcp_size.y), lo, hi));
-  float lw = LumaAt(clamp(uv + float2(-rcp_size.x, 0), lo, hi)), le = LumaAt(clamp(uv + float2(rcp_size.x, 0), lo, hi));
+  float ln = Luma(t0.Load(int3(p.x, a.y, 0)).rgb), ls = Luma(t0.Load(int3(p.x, b.y, 0)).rgb);
+  float lw = Luma(t0.Load(int3(a.x, p.y, 0)).rgb), le = Luma(t0.Load(int3(b.x, p.y, 0)).rgb);
   float mx = max(lm, max(max(ln, ls), max(lw, le))), mn = min(lm, min(min(ln, ls), min(lw, le)));
   float range = mx - mn;
   if (range < max(0.0312, mx * 0.125)) return m;
   if (debug > 0.0) return float4(1.0, 0.0, 0.0, m.a);
-  float lnw = LumaAt(clamp(uv - rcp_size, lo, hi)), lse = LumaAt(clamp(uv + rcp_size, lo, hi));
-  float lne = LumaAt(clamp(uv + float2(rcp_size.x, -rcp_size.y), lo, hi));
-  float lsw = LumaAt(clamp(uv + float2(-rcp_size.x, rcp_size.y), lo, hi));
+  float lnw = Luma(t0.Load(int3(a, 0)).rgb), lse = Luma(t0.Load(int3(b, 0)).rgb);
+  float lne = Luma(t0.Load(int3(b.x, a.y, 0)).rgb);
+  float lsw = Luma(t0.Load(int3(a.x, b.y, 0)).rgb);
   float sub = saturate(abs(((ln + ls + lw + le) * 2.0 + lnw + lne + lsw + lse) / 12.0 - lm) / range);
   sub = smoothstep(0.0, 1.0, sub);
   sub = sub * sub * 0.75;
@@ -8273,6 +8587,7 @@ float4 fxaa(float4 pos : SV_Position) : SV_Target {
   bool done1 = abs(e1) >= grad, done2 = abs(e2) >= grad;
   static const float kSteps[11] = {1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0, 4.0, 8.0};
   [unroll] for (int i = 0; i < 11; ++i) {
+    [branch] if (done1 && done2) break;
     if (!done1) { uv1 -= off * kSteps[i]; e1 = LumaAt(clamp(uv1, lo, hi)) - avg; done1 = abs(e1) >= grad; }
     if (!done2) { uv2 += off * kSteps[i]; e2 = LumaAt(clamp(uv2, lo, hi)) - avg; done2 = abs(e2) >= grad; }
   }
@@ -8471,6 +8786,8 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       RenderTarget *scene = nullptr;
       D3D12_RECT scene_rect = {};
       uint64_t scene_frame = UINT64_MAX;
+      uint64_t fxaa_serial = 0;
+      uint32_t fxaa_address = 0;
       // Destroy first so an outstanding compiler finishes before its outputs.
       std::future<bool> preparation;
     } g_post;
@@ -8658,7 +8975,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     // Two shader views from this frame's part of the view heap (t0, t1); a
     // null resource gives a view that reads 0.
     bool PostViews(ID3D12Resource *r0, DXGI_FORMAT f0, ID3D12Resource *r1, DXGI_FORMAT f1,
-                   D3D12_GPU_DESCRIPTOR_HANDLE &table)
+                   D3D12_GPU_DESCRIPTOR_HANDLE &table, bool swap_rb = false)
     {
       Frame &f = CurrentFrame();
       if (f.views_used + 2 > kViewsPerFrame)
@@ -8679,7 +8996,8 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         sd.Format = fmt[i];
         sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
         sd.Texture2D.MipLevels = 1;
-        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        sd.Shader4ComponentMapping = i == 0 && swap_rb ? D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(2, 1, 0, 3)
+                                                       : D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
         g.device->CreateShaderResourceView(res[i], &sd, cpu);
         cpu.ptr += g.view_size;
       }
@@ -8717,7 +9035,43 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
              uint32_t(rect.bottom - rect.top) * 20 >= sh * 9;
     }
 
-    bool PostFxaa(RenderTarget &rt, const D3D12_RECT &rect)
+    // A render target extends to the end of EDRAM, often well past the
+    // viewport. Replace its backing store only if the pass writes every
+    // live tile. A mirror is live too: another surface may reclaim it later.
+    bool CanReplaceScene(const RenderTarget &rt, const D3D12_RECT &rect)
+    {
+      if (rect.left || rect.top || rect.right != LONG(rt.width) || rect.bottom <= 0 ||
+          rect.bottom % 16 || rt.width % 80 || rt.edram_pitch != rt.width ||
+          rt.is_64bpp || rt.samples != 1 || rt.depth)
+        return false;
+      const uint32_t count = (rt.width / 80) * (uint32_t(rect.bottom) / 16);
+      if (rt.edram_base + count > std::size(g.edram_owner))
+        return false;
+      for (uint32_t i = 0; i < std::size(g.edram_owner); ++i)
+      {
+        const bool inside = i >= rt.edram_base && i < rt.edram_base + count;
+        if ((g.edram_owner[i] == &rt) != inside || g.edram_mirror[i][0] == &rt ||
+            g.edram_mirror[i][1] == &rt)
+          return false;
+      }
+      return true;
+    }
+
+    // RTVs are CPU descriptors consumed at command recording time. The
+    // shader-visible SRV already recorded for the old resource stays valid.
+    void RotateScene(RenderTarget &rt)
+    {
+      std::swap(rt.resource, g_post.copy);
+      std::swap(rt.state, g_post.copy_state);
+      D3D12_RENDER_TARGET_VIEW_DESC view = {};
+      view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+      view.Format = rt.format;
+      g.device->CreateRenderTargetView(rt.resource.Get(), &view, rt.view);
+      view.Format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+      g.device->CreateRenderTargetView(rt.resource.Get(), &view, rt.view_srgb);
+    }
+
+    bool PostFxaa(RenderTarget &rt, const D3D12_RECT &rect, bool reference = false)
     {
       if (rt.samples != 1 || rt.format != DXGI_FORMAT_R8G8B8A8_UNORM)
       {
@@ -8725,27 +9079,48 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       }
       D3D12_RECT host_rect = ScaleRect(rect, rt.scale4);
       D3D12_RESOURCE_DESC rd = rt.resource->GetDesc();
+      // The game's edge pass normally follows a lossless scene resolve.
+      // Reuse it until the next draw or resolve. Reacquire by serial because
+      // guest memory invalidation may have retired the destination meanwhile.
+      HostTexture *input = nullptr;
+      if (g_post.fxaa_serial && REXCVAR_GET(ao2_native_gpu_fxaa_reuse))
+      {
+        auto it = g.resolved.find(g_post.fxaa_address);
+        if (it != g.resolved.end() && it->second && it->second->serial == g_post.fxaa_serial)
+          input = it->second.get();
+      }
       if (!RectFits(rt.resource.Get(), host_rect, "fxaa") ||
-          !EnsurePostTexture(g_post.copy, g_post.copy_desc, g_post.copy_state, rd.Format, rd.Width, rd.Height, false))
+          (!input && !EnsurePostTexture(g_post.copy, g_post.copy_desc, g_post.copy_state, rd.Format, rd.Width, rd.Height, true)))
       {
         return false;
       }
       ID3D12PipelineState *pso = GetPostPipeline(PostPass::kFxaa, rt.format);
       D3D12_GPU_DESCRIPTOR_HANDLE table;
-      if (!pso || !PostViews(g_post.copy.Get(), rt.format, nullptr, DXGI_FORMAT_R32_FLOAT, table))
+      const bool rotate = !reference && !input && REXCVAR_GET(ao2_native_gpu_fxaa_rotate) &&
+                          g_post.copy_desc.Width == rd.Width && g_post.copy_desc.Height == rd.Height &&
+                          CanReplaceScene(rt, rect);
+      auto *source = input ? input->resource.Get() : (rotate ? rt.resource.Get() : g_post.copy.Get());
+      Trace("    FXAA source: %s\n", input ? "scene resolve" : (rotate ? "rotated scene" : "private copy"));
+      if (!pso || !PostViews(source, rt.format, nullptr, DXGI_FORMAT_R32_FLOAT, table, input && input->red_blue_swapped))
       {
         return false;
       }
-      Transition(rt.resource.Get(), rt.state, D3D12_RESOURCE_STATE_COPY_SOURCE);
-      Transition(g_post.copy.Get(), g_post.copy_state, D3D12_RESOURCE_STATE_COPY_DEST);
-      D3D12_TEXTURE_COPY_LOCATION s = {rt.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-      D3D12_TEXTURE_COPY_LOCATION t = {g_post.copy.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
-      D3D12_BOX box = {UINT(host_rect.left), UINT(host_rect.top), 0, UINT(host_rect.right), UINT(host_rect.bottom), 1};
-      g.list->CopyTextureRegion(&t, UINT(host_rect.left), UINT(host_rect.top), 0, &s, &box);
-      Transition(g_post.copy.Get(), g_post.copy_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+      if (rotate)
+        RotateScene(rt);
+      else if (!input)
+      {
+        Transition(rt.resource.Get(), rt.state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Transition(source, g_post.copy_state, D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_TEXTURE_COPY_LOCATION s = {rt.resource.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+        D3D12_TEXTURE_COPY_LOCATION t = {source, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+        D3D12_BOX box = {UINT(host_rect.left), UINT(host_rect.top), 0, UINT(host_rect.right), UINT(host_rect.bottom), 1};
+        g.list->CopyTextureRegion(&t, UINT(host_rect.left), UINT(host_rect.top), 0, &s, &box);
+      }
+      const auto desc = source->GetDesc();
+      Transition(source, input ? input->state : g_post.copy_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
       Transition(rt.resource.Get(), rt.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
-      float c[12] = {1.0f / float(g_post.copy_desc.Width),
-                     1.0f / float(g_post.copy_desc.Height),
+      float c[12] = {1.0f / float(desc.Width),
+                     1.0f / float(desc.Height),
                      0.0f,
                      0.0f,
                      float(host_rect.left),
@@ -8756,7 +9131,19 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
                      0.0f,
                      0.0f,
                      REXCVAR_GET(ao2_fxaa_debug) ? 1.0f : 0.0f};
+      ForgetUniform(rt, 0, rect);
       DrawPost(PostPass::kFxaa, pso, rt.view, rd.Width, rd.Height, host_rect, table, c);
+      // A full capture can compare both paths on the exact same input.
+      // The old backing still contains the original unfiltered scene.
+      if (rotate && g_trace && !g_trace_text_only)
+      {
+        CaptureTexture(rt.resource.Get(), rt.state, rt.format, "fxaa_rotated");
+        RotateScene(rt);
+        if (PostFxaa(rt, rect, true))
+          CaptureTexture(rt.resource.Get(), rt.state, rt.format, "fxaa_reference");
+        else
+          RotateScene(rt);
+      }
       return true;
     }
 
@@ -9478,6 +9865,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
           int(vp.scissor.right), int(vp.scissor.bottom));
     // Bring in what other surfaces left in this draw's EDRAM area, then make
     // sure the targets are bound in the right states again.
+    g_video_draw.target = nullptr;
     D3D12_RECT covered = vp.scissor;
     bool exact_rect = RectListExtent(r, vs, d, vp, covered);
     if (exact_rect)
@@ -9489,11 +9877,31 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     // covers: what other surfaces left in that EDRAM need not be brought in.
     bool may_discard =
         exact_rect && !(ps && (ps->shader->kills_pixels() || r.Get<reg::RB_COLORCONTROL>().alpha_test_enable));
+    if (ps && ps->shader->ucode_data_hash() == kSceneToneMapShader &&
+        vs->shader->ucode_data_hash() == 0xB6161BC9D3939FBAull && !ps->shader->kills_pixels() &&
+        key.samples == 1 && rtv_count == 1 && REXCVAR_GET(ao2_native_gpu_tonemap_overwrite) &&
+        ToneMapCoversScissor(r, d, vp))
+    {
+      may_discard = true;
+      Trace("    tone map covers scissor\n");
+    }
     // D3D's clear draws: values from the vertices (position z, color at dword 3).
     ClearDrawValues clear_values;
     if (exact_rect)
     {
       GetClearDrawValues(r, vs, ps, d, vp, clear_values);
+    }
+    const bool clear_quad = may_discard && clear_values.vertices_ok && d.index_count == 3 && !g.occlusion_active &&
+                            !mode.cull_front && !mode.cull_back && !r.Get<reg::PA_CL_CLIP_CNTL>().ucp_ena;
+    if (clear_quad && !ds && rtv_count == 1 && key.blend[0] == 0 && key.write_mask[0] == 15 &&
+        clear_values.color_ok && clear_values.color[0] == 0 && clear_values.color[1] == 0 &&
+        clear_values.color[2] == 0 && clear_values.color[3] == 0 && REXCVAR_GET(ao2_native_gpu_direct_clears) &&
+        ClearAlias(*color_rts[0], covered, 0, 0))
+    {
+      g_post.fxaa_serial = 0;
+      ++g.draws;
+      MaybeSubmitEarly();
+      return;
     }
     static std::vector<uint32_t> covered_tiles;
     for (uint32_t i = 0; i < 4; ++i)
@@ -9527,6 +9935,17 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       if (depth_control.stencil_enable)
       {
         ds->stencil_used = true;
+      }
+      if (clear_quad && stencil_overwrite && !ps && !rtv_count &&
+          ((!depth_control.z_enable && REXCVAR_GET(ao2_native_gpu_stencil_in_place) &&
+            ClearSceneStencil(*ds, covered, uint8_t(sref.stencilref))) ||
+           (depth_overwrite && clear_values.depth_ok && depth_offset == 0.0f && REXCVAR_GET(ao2_native_gpu_direct_clears) &&
+            ClearAlias(*ds, covered, EncodeDepth24(clear_values.Depth(vp), ds->edram_format), uint8_t(sref.stencilref)))))
+      {
+        g_post.fxaa_serial = 0;
+        ++g.draws;
+        MaybeSubmitEarly();
+        return;
       }
       ClaimEdram(*ds, covered, (depth_overwrite ? 1u : 0u) | (stencil_overwrite ? 2u : 0u));
       // Partially covered tiles hold mixed values: only whole ones become uniform.
@@ -9600,6 +10019,12 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     }
     timer.Mark(8);
 
+    const bool video_hit = ps && ps->shader->ucode_data_hash() == 0x7F5DA80D5F1E4194ull &&
+                     vs->shader->ucode_data_hash() == 0xD395CD5B21DBF8F9ull &&
+                     rtv_count == 1 && color_rts[0] && key.rt_formats[0] == DXGI_FORMAT_R8G8B8A8_UNORM &&
+                     key.blend[0] == 0 && key.write_mask[0] == 15 && !ds && !split_draw && !g.occlusion_active &&
+                     sys.color_exp_bias[0] == 1.0f && REXCVAR_GET(ao2_native_gpu_video_reuse) &&
+                     RestoreVideo(r, d, vp, ps_textures, *color_rts[0]);
     auto *list = g.list.Get();
     auto &b = g.bound;
     bool fresh = !b.valid;
@@ -9706,9 +10131,87 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         list->DrawIndexedInstanced(UINT(indices.size()), 1, 0, 0, 0);
       }
     };
-    if (!split_draw)
+    // Compare the composite before subsequent translucency changes the
+    // scene. Use a private copy for blending and leave the stencil intact.
+    const bool compare_particles = g_trace && !g_trace_text_only && ps && !ps->particle_reference.empty() &&
+        REXCVAR_GET(ao2_native_gpu_compare_particles) &&
+        !split_draw && !g.occlusion_active && rtv_count == 1 && color_rts[0] && key.samples == 1 &&
+        !depth_control.z_write_enable;
+    if (compare_particles)
+    {
+      auto &target = *color_rts[0];
+      D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
+      BuildPipelineDesc(key, vs, ps, desc);
+      desc.DepthStencilState.StencilWriteMask = 0;
+      ComPtr<ID3DBlob> code, errors;
+      const auto &hlsl = ps->particle_reference;
+      HRESULT hr = ShaderCompiler()(hlsl.data(), hlsl.size(), nullptr, nullptr, nullptr, "main", "ps_5_1",
+                                    D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &errors);
+      if (SUCCEEDED(hr))
+      {
+        desc.PS = {code->GetBufferPointer(), code->GetBufferSize()};
+        ComPtr<ID3D12PipelineState> reference;
+        ComPtr<ID3D12Resource> scratch;
+        auto td = target.resource->GetDesc();
+        D3D12_HEAP_PROPERTIES heap = {D3D12_HEAP_TYPE_DEFAULT};
+        auto state = D3D12_RESOURCE_STATE_COPY_DEST;
+        if (SUCCEEDED(g.device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&reference))) &&
+            SUCCEEDED(g.device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &td, state, nullptr,
+                                                        IID_PPV_ARGS(&scratch))))
+        {
+          Transition(target.resource.Get(), target.state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+          list->CopyResource(scratch.Get(), target.resource.Get());
+          Transition(target.resource.Get(), target.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+          Transition(scratch.Get(), state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+          auto handle = g.transient_rtv_heap->GetCPUDescriptorHandleForHeapStart();
+          handle.ptr += uint64_t(g.transient_rtvs_used++ % kTransientRtvCount) * g.rtv_size;
+          D3D12_RENDER_TARGET_VIEW_DESC view = {};
+          view.Format = target.format;
+          view.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+          g.device->CreateRenderTargetView(scratch.Get(), &view, handle);
+          list->OMSetRenderTargets(1, &handle, FALSE, ds ? &ds->view : nullptr);
+          list->SetPipelineState(reference.Get());
+          issue();
+          list->SetPipelineState(pso);
+          list->OMSetRenderTargets(1, rtvs, FALSE, ds ? &ds->view : nullptr);
+          CaptureTexture(scratch.Get(), state, target.format, "particles_reference_" + std::to_string(g.draws));
+          CurrentFrame().capture_pipelines.push_back(std::move(reference));
+          DeferRelease(std::move(scratch));
+        }
+      }
+    }
+    if (video_hit)
+    {
+      // The half-pixel origin can leave the first host row/column untouched.
+      // Rasterize the first guest row and column with the original shader.
+      const LONG edge = ScaleEdge(1, scale4);
+      D3D12_RECT top = {0, 0, host_scissor.right, edge}, left = {0, edge, edge, host_scissor.bottom};
+      list->RSSetScissorRects(1, &top);
+      issue();
+      list->RSSetScissorRects(1, &left);
+      issue();
+      list->RSSetScissorRects(1, &host_scissor);
+      // When inspecting this draw, make an independent reference using
+      // the same three plane uploads. Comparing different frames of a
+      // playing movie would not test conversion reuse.
+      if (g_trace && !g_trace_text_only && CaptureDrawRequested(g.draws, vs->shader->ucode_data_hash()))
+      {
+        auto &target = *color_rts[0];
+        CaptureTexture(target.resource.Get(), target.state, target.format,
+                       "video_cached_" + std::to_string(g.draws));
+        Transition(target.resource.Get(), target.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        issue();
+      }
+    }
+    else if (!split_draw)
     {
       issue();
+      if (compare_particles)
+      {
+        auto &target = *color_rts[0];
+        CaptureTexture(target.resource.Get(), target.state, target.format, "particles_fast_" + std::to_string(g.draws));
+        Transition(target.resource.Get(), target.state, D3D12_RESOURCE_STATE_RENDER_TARGET);
+      }
     }
     else
     {
@@ -9836,6 +10339,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         CaptureTexture(ds->resource.Get(), ds->state, DXGI_FORMAT_R8_UINT, name, 1);
       }
     }
+    g_post.fxaa_serial = 0;
     ++g.draws;
     MaybeSubmitEarly();
   }
@@ -9844,6 +10348,8 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
 
   void RendererResolve(Pm4Consumer &pm4, const DrawPacket &)
   {
+    auto *video_target = std::exchange(g_video_draw.target, nullptr);
+    g_post.fxaa_serial = 0;
     CommandTimer command_timer{g.frame_resolve_ticks};
     if (!Ready())
     {
@@ -10093,6 +10599,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         tex->scale4 = src->scale4;
       }
       tex->last_frame = g.frame_number;
+      const uint64_t previous_serial = tex->serial;
       ++tex->generation;
       tex->from_depth = is_depth;
       tex->serial = ++g_resolve_serial;
@@ -10128,7 +10635,23 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
                               xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT;
       // Red and blue swapped on the way (e.g. ABGR render target -> ARGB texture).
       bool swap_red_blue = !is_depth && dest_info.copy_dest_swap;
+      const bool video = video_target == src && g_video_draw.frame == g.frame_number &&
+                         rect.left == 0 && rect.top == 0 && rect.right == 1280 && rect.bottom == 720 &&
+                         !dest_x_offset && !dest_y_offset && scale == 1.0f && !quantize_7e3 &&
+                         rf.rtv == DXGI_FORMAT_R8G8B8A8_UNORM && swap_red_blue;
+      const bool video_border = video && g_video_draw.restored && g_video_draw.restored == previous_serial;
       tex->red_blue_swapped = swap_red_blue;
+      // UE3 snapshots opaque HDR, then replaces it after translucency.
+      // Keep the first draw in order, even across intervening writes to
+      // EDRAM. Suppress its pixels only after a successful whole replacement.
+      const bool full_hdr = quantize_7e3 && !dest_x_offset && !dest_y_offset &&
+                            !rect.left && !rect.top && rect.right == LONG(tex->width) &&
+                            rect.bottom == LONG(tex->height) && src->samples == 1 &&
+                            rf.rtv == DXGI_FORMAT_R16G16B16A16_FLOAT;
+      const bool speculative = full_hdr && g.resolve_draw && (!g_trace || g_trace_text_only) &&
+          color_info.color_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT &&
+          uint32_t(rect.right * rect.bottom) > uint32_t(REXCVAR_GET(ao2_native_gpu_writeback_texels)) &&
+          REXCVAR_GET(ao2_native_gpu_hdr_elision);
       // Traced frame: the resolve's GPU time goes to gpu_draws.txt like a draw's.
       uint32_t stamp_begin = g_trace ? GpuStamp(kGpuResolve) : UINT32_MAX;
       if (same_family && src->samples == 1 && scale == 1.0f && !swap_red_blue && !quantize_7e3)
@@ -10150,12 +10673,36 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         }
         ++g.resolves_copied;
       }
-      else if (ResolveWithShader(*src, *tex, rf,
+      else if (ResolveWithShader(*src, *tex, rf.rtv,
                                  D3D12_RECT{rect.left + LONG(dest_x_offset), rect.top + LONG(dest_y_offset),
                                             rect.right + LONG(dest_x_offset), rect.bottom + LONG(dest_y_offset)},
-                                 scale, copy.copy_sample_select, swap_red_blue, dest_x_offset, dest_y_offset, quantize_7e3))
+                                 scale, copy.copy_sample_select, swap_red_blue, dest_x_offset, dest_y_offset,
+                                 quantize_7e3, video_border, speculative ? tex->serial : 0))
       {
         ++g.resolves_drawn;
+        if (full_hdr && g.pending_hdr.args && g.pending_hdr.serial == previous_serial)
+        {
+          std::memset(g.pending_hdr.args, 0, sizeof(D3D12_DRAW_ARGUMENTS));
+          g.pending_hdr = {};
+          ++g.hdr_cancelled;
+          --g.resolves_drawn;
+          Trace("    cancelled unread HDR resolve %08X\n", merged_base);
+        }
+        if (video)
+        {
+          g_video = {g_video_draw.inputs, tex->serial, merged_base};
+          Trace("    video resolve %s\n", video_border ? "border" : "full");
+        }
+        if (g_post.scene == src && g_post.scene_frame == g.frame_number && !is_depth &&
+            !copy.color_clear_enable && !copy.depth_clear_enable && !dest_x_offset && !dest_y_offset &&
+            !quantize_7e3 && scale == 1.0f && src->samples == 1 && rf.rtv == DXGI_FORMAT_R8G8B8A8_UNORM &&
+            src->format == rf.rtv && tex->scale4 == src->scale4 && rect.left == g_post.scene_rect.left &&
+            rect.top == g_post.scene_rect.top && rect.right == g_post.scene_rect.right &&
+            rect.bottom == g_post.scene_rect.bottom)
+        {
+          g_post.fxaa_address = merged_base;
+          g_post.fxaa_serial = tex->serial;
+        }
       }
       if (stamp_begin != UINT32_MAX)
       {
@@ -10356,6 +10903,17 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
         ++g.occlusion_unknown;
       }
       WriteOcclusionResult(address, q.unknown ? fallback_samples : 0, q.expect);
+      NotifyOcclusionResults();
+      return true;
+    }
+    // Conservative boxes always pass the visibility test. Only decide at
+    // the end event: a query can cover more than one draw. Keep the real
+    // counts for mixed queries, exposure, tracing and depth diagnostics.
+    if (q.box_visibility && !q.unknown && !g_trace && !ao2::mp::IsVersus() &&
+        REXCVAR_GET(ao2_native_gpu_immediate_boxes) && REXCVAR_GET(ao2_native_gpu_conservative_box_visibility) &&
+        !REXCVAR_GET(ao2_native_gpu_occlusion_depth_snap))
+    {
+      WriteOcclusionResult(address, 1, q.expect);
       NotifyOcclusionResults();
       return true;
     }
@@ -11167,6 +11725,9 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       g.stats_frame = g.frame_number;
       g.time_pso_ns = g.time_hash_ns = g.time_upload_ns = 0;
       g.pso_created = 0;
+      NativeLog("  unread HDR resolves cancelled %llu/%llu\n",
+                (unsigned long long)g.hdr_cancelled, (unsigned long long)g.hdr_candidates);
+      g.hdr_candidates = g.hdr_cancelled = 0;
       NativeLog("native frame %llu: draws=%llu skipped=%llu pending=%llu pipelines=%zu rts=%zu resolved=%zu "
                 "front=%08X present=%08X vertex_upload=%.1fMB textures=%zu binds tex/resolved/null="
                 "%llu/%llu/%llu uploads=%llu (%.1fMB) flushes=%llu sampler switches=%u fallbacks=%u resolves copy/draw=%llu/%llu guest-res copies=%llu transfers=%llu (skipped %llu, cleared %llu, mirrored tile parts %llu) writebacks=%llu\n",

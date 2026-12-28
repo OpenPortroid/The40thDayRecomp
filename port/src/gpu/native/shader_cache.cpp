@@ -121,7 +121,7 @@ namespace ao2::gpu
              std::strchr("xyzw", comp[1]) && comp[0] != comp[1];
     }
 
-    bool PatchSmokeComposite(std::string &hlsl)
+    bool PatchSmokeComposite(std::string &hlsl, bool fast)
     {
       size_t k0 = hlsl.find(kKillTest);
       size_t k1 = k0 == std::string::npos ? k0 : hlsl.find(kKillTest, k0 + 1);
@@ -187,11 +187,38 @@ namespace ao2::gpu
       remap += "        float xe_best = 3.0e38;\n";
       remap += "        float xe_best_dist = 3.0e38;\n";
       remap += "        int2 xe_bt = clamp(xe_i0, int2(0, 0), xe_last);\n";
-      remap += "        float4 xe_depths = 0.0; uint xe_pick = 0;\n";
+      // Fetch the same four red values in raster order. Keep the gather
+      // inside the active rectangle and duplicate its boundary samples,
+      // independently of sampler addressing and texture padding.
+      remap += "        int2 xe_q = clamp(xe_i0, int2(0, 0), max(xe_last - 1, 0));\n";
+      remap += "        float2 xe_guv = float2(xe_q + 1) / xe_tex_size[" + H + "].xy;\n";
+      remap += "        float4 xe_depths = xe_tex" + H + ".GatherRed(xe_smp" + H + ", xe_guv).wzxy;\n";
+      remap += "        if (xe_i0.x < 0 || xe_last.x == 0) xe_depths = xe_depths.xxzz;\n";
+      remap += "        else if (xe_i0.x >= xe_last.x) xe_depths = xe_depths.yyww;\n";
+      remap += "        if (xe_i0.y < 0 || xe_last.y == 0) xe_depths = xe_depths.xyxy;\n";
+      remap += "        else if (xe_i0.y >= xe_last.y) xe_depths = xe_depths.zwzw;\n";
+      remap += "        uint4 xe_di = xe_tex_info[" + H + "]; xe_di.x = (xe_di.x & 3u) * 0x55u;\n";
+      remap += "        xe_depths = xe_tex_post(xe_depths, xe_di); uint xe_pick = 0;\n";
+      // Equal depths give the original bilinear position regardless of
+      // the winning corner. For a unique nearest depth, the tie breaker
+      // cannot affect the result. Keep the original loop for all ties.
+      if (fast)
+      {
+        remap += R"(
+        float2 xe_safe = clamp(xe_hp, 0.0, float2(xe_last));
+        float2 xe_pos = xe_safe;
+        [branch] if (!all(xe_depths == xe_depths.xxxx)) {
+          float4 xe_diff = abs(xe_depths - xe_full);
+          float xe_min = min(min(xe_diff.x, xe_diff.y), min(xe_diff.z, xe_diff.w));
+          bool4 xe_win = xe_diff == xe_min;
+          [branch] if (xe_min < 3.0e38 && dot(float4(xe_win), 1.0.xxxx) == 1.0) {
+            xe_pick = xe_win.x ? 0u : (xe_win.y ? 1u : (xe_win.z ? 2u : 3u));
+            xe_bt = clamp(xe_i0 + int2(xe_pick & 1, xe_pick >> 1), int2(0, 0), xe_last);
+          } else {
+)";
+      }
       remap += "        [unroll] for (int xe_k = 0; xe_k < 4; ++xe_k) {\n";
       remap += "          int2 xe_t = clamp(xe_i0 + int2(xe_k & 1, xe_k >> 1), int2(0, 0), xe_last);\n";
-      remap += "          xe_depths[xe_k] = xe_tex_post(xe_tex" + H + ".Load(int3(xe_t, 0)), xe_tex_info[" + H +
-               "]).x;\n";
       remap += "          float xe_d = abs(xe_depths[xe_k] - xe_full);\n";
       // Equal depths are common on flat surfaces. Prefer the texel nearest
       // the pixel center instead of always picking the upper left sample.
@@ -205,12 +232,16 @@ namespace ao2::gpu
       remap += "        }\n";
       // Preserve linear filtering along a flat edge. Never interpolate
       // across a depth discontinuity, including the opposite diagonal.
-      remap += "        float2 xe_safe = clamp(xe_hp, 0.0, float2(xe_last));\n";
-      remap += "        float2 xe_pos = float2(xe_bt);\n";
+      if (fast)
+        remap += "          }\n          xe_pos = float2(xe_bt);\n";
+      else
+        remap += "        float2 xe_safe = clamp(xe_hp, 0.0, float2(xe_last));\n        float2 xe_pos = float2(xe_bt);\n";
       remap += "        bool4 xe_same = xe_depths == xe_depths[xe_pick];\n";
       remap += "        if (all(xe_same)) xe_pos = xe_safe;\n";
       remap += "        else if (xe_same[xe_pick ^ 1u]) xe_pos.x = xe_safe.x;\n";
       remap += "        else if (xe_same[xe_pick ^ 2u]) xe_pos.y = xe_safe.y;\n";
+      if (fast)
+        remap += "        }\n";
       remap += "        float2 xe_buv = (xe_pos + 0.5) / xe_hs;\n";
       remap += "        " + reg + "." + comp[0] + " = xe_buv.x;\n";
       remap += "        " + reg + "." + comp[1] + " = xe_buv.y;\n";
@@ -229,28 +260,30 @@ namespace ao2::gpu
       return true;
     }
 
-    void PatchHlsl(uint64_t hash, std::string &hlsl, bool smoke_edges)
+    bool PatchHlsl(uint64_t hash, std::string &hlsl, bool smoke_edges, bool fast)
     {
       if (!smoke_edges || hlsl.find(kKillTest) == std::string::npos)
       {
-        return;
+        return false;
       }
       static const uint64_t kSeen[] = {0xD2119A8BC0131E15ull, 0x77367CE8B9DE1A63ull, 0x54D68CBE314E9701ull,
                                        0xBA8C9B775BF75A77ull};
       bool seen = std::find(std::begin(kSeen), std::end(kSeen), hash) != std::end(kSeen);
-      if (PatchSmokeComposite(hlsl))
+      if (PatchSmokeComposite(hlsl, fast))
       {
         if (!seen)
         {
           std::fprintf(stderr, "ao2: smoke composite edges patched in another variant, ps %016llX\n",
                        (unsigned long long)hash);
         }
+        return true;
       }
-      else if (seen)
+      if (seen)
       {
         std::fprintf(stderr, "ao2: smoke composite shader patch did not apply, ps %016llX\n",
                      (unsigned long long)hash);
       }
+      return false;
     }
 
     bool ReadFile(const std::string &path, std::vector<uint8_t> &out)
@@ -500,7 +533,11 @@ namespace ao2::gpu
     std::string hlsl = translation.GetTranslatedBinaryString();
     if (type == xenos::ShaderType::kPixel)
     {
-      PatchHlsl(hash, hlsl, patch_smoke_edges);
+      if (PatchHlsl(hash, hlsl, patch_smoke_edges, true))
+      {
+        out.particle_reference = translation.GetTranslatedBinaryString();
+        PatchHlsl(hash, out.particle_reference, true, false);
+      }
     }
     std::string cache_path;
     if (!disk_cache_dir.empty())

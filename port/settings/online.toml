@@ -20,8 +20,9 @@
 #               steamworks/sdk): Steam friends and the players of this game's
 #               Steam lobbies get virtual addresses (127.64.0.0/10) and all
 #               traffic goes through Steam's relays, no VPN or open ports. A
-#               hosted game gets a Steam lobby; whoever enters it is invited
-#               and accepts by itself (src/steam_net.cpp). A draft: not tested.
+#               hosted campaign invites the joining player automatically.
+#               For Versus and Extraction use F1 to select a Steam room,
+#               then Browse in the game to enter the match.
 #
 # Both players need the same build of the game (co-op is a lockstep
 # simulation: both PCs must compute identical results). Allow ao40recomp.exe

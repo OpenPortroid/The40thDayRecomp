@@ -2,6 +2,7 @@
 #include "../../src/mp_launch.h"
 #include "mp_mouse.h"
 #include "guest_call.h"
+#include "ue3_reflect.h"
 #include "steam_net.h"
 #include "ea_server.h"
 #include <cstring>
@@ -317,12 +318,95 @@ class Listener : public rex::ui::WindowInputListener {
 } listener;
 } // namespace
 
-namespace { bool FriendsWindow(); }
+namespace {
+bool FriendsWindow(bool invite = false);
+bool MpGuide(bool invite);
+
+bool InMatchLobby(uint8_t *base) {
+  // Ao3Lobby remains loaded after the match starts. TU3 stores
+  // AO3MPPlayerController.bIsInLobby in the high bit at +0x60c.
+  const auto controller = mp_mouse::LocalController();
+  return controller && ao2::ue3::IsLive(base, controller) &&
+         ao2::ue3::IsReadableRange(base, controller + 0x60c, 4) &&
+         (ao2::guest::LoadU32(base, controller + 0x60c) & 0x80000000u);
+}
+
+std::mutex lanJoinLock;
+ao2::steam::MpInvite lanJoin;
+Clock::time_point lanJoinUntil{};
+
+bool ReadLanJoin(ao2::steam::MpInvite &out) {
+  std::lock_guard guard(lanJoinLock);
+  if (Clock::now() >= lanJoinUntil) return false;
+  out = lanJoin;
+  return true;
+}
+
+bool LanOfferWindow(uint64_t id) {
+  const auto offer = ao2::ea::CurrentLanInvitation();
+  if (offer.id != id) return false;
+  const auto size = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowPos({size.x * .5f, size.y * .5f}, ImGuiCond_Always, {.5f, .5f});
+  ImGui::SetNextWindowSize({std::min(500.f, size.x * .91f), 0});
+  ImGui::Begin("##lan_offer", nullptr, ImGuiWindowFlags_NoDecoration |
+               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+  ImGui::TextColored({1, .72f, .2f, 1}, "%s", L("LAN  /  MATCH INVITE", "LAN  /  ПРИГЛАШЕНИЕ В МАТЧ"));
+  ImGui::Separator();
+  ImGui::TextWrapped(L("%s invites you to a match.", "%s приглашает вас в матч."), offer.host.c_str());
+  ImGui::Spacing();
+  bool close = false;
+  if (offer.waiting) {
+    ImGui::TextUnformatted(L("Joining…", "Подключение…"));
+  } else {
+    const bool ready = !ImGui::IsWindowAppearing();
+    if (offer.failed) {
+      ImGui::TextWrapped("%s", L("Could not join. The match may be full or closed.",
+                                "Не удалось подключиться. Возможно, матч закрыт или нет мест."));
+    } else {
+      if (ImGui::Button(L("Accept", "Принять"), {145, 36}) ||
+          (ready && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                     ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false))))
+        ao2::ea::AnswerLanInvitation(id, true);
+      ImGui::SameLine();
+    }
+    if (ImGui::Button(offer.failed ? L("Close", "Закрыть") : L("Decline", "Отклонить"), {145, 36}) ||
+        (ready && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+                   ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)))) {
+      ao2::ea::AnswerLanInvitation(id, false);
+      close = true;
+    }
+  }
+  ImGui::End();
+  return !close;
+}
+
+void CheckLanInvites() {
+  auto *kernel = rex::system::kernel_state();
+  if (!kernel) return;
+  ao2::ea::HostedGame game;
+  if (ao2::ea::TakeLanJoin(game)) {
+    {
+      std::lock_guard guard(lanJoinLock);
+      lanJoin.host = game.host_xuid;
+      lanJoin.session = game.session_id;
+      std::copy_n(game.xnaddr.begin(), lanJoin.address.size(), lanJoin.address.begin());
+      // The title reads this twice during a single join.
+      lanJoinUntil = Clock::now() + 30s;
+    }
+    REXLOG_INFO("LAN: accepted match invitation, notifying title");
+    kernel->BroadcastNotification(0x02000002, 0);
+    return;
+  }
+  if (ao2::menu::IsOpen()) return;
+  const auto id = ao2::ea::CurrentLanInvitation().id;
+  if (id) ao2::menu::OpenWindow("mp_lan_offer", [id] { return LanOfferWindow(id); }, true);
+}
+} // namespace
 namespace mp_ui {
 void Toggle() {
   if (GetFlagByName("ao2_net_mode") != "steam") {
     if (ao2::menu::IsOpen()) ao2::menu::CloseWindow("mp_friends");
-    else ao2::menu::OpenWindow("mp_friends", FriendsWindow, true);
+    else ao2::menu::OpenWindow("mp_friends", [] { return FriendsWindow(); }, true);
     return;
   }
   if (settings.exchange(!settings))
@@ -345,6 +429,30 @@ void Label(float x, float y, float alpha, unsigned vertices) {
                      360 - .5f * ao2::aspect::GuestHeight() * y, alpha, vertices});
 }
 void EndFrame() {
+  static auto nextLanCheck = Clock::now();
+  if (Clock::now() >= nextLanCheck) {
+    nextLanCheck = Clock::now() + 150ms;
+    if (GetFlagByName("ao2_net_mode") == "lan") CheckLanInvites();
+  }
+  static auto nextCheck = Clock::now();
+  static std::string lastHost;
+  if (Clock::now() >= nextCheck) {
+    nextCheck = Clock::now() + 1s;
+    if (GetFlagByName("ao2_net_mode") == "openportroid" && !ao2::menu::IsOpen()) {
+      auto host = ao2::ea::Friends("").inviter;
+      if (!host.empty() && host != lastHost) {
+        ao2::menu::SetNotice([host, until = Clock::now() + 10s] {
+          ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x * .5f, 35}, ImGuiCond_Always, {.5f, 0});
+          ImGui::Begin("##mp_invited", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+          ImGui::Text(L("%s invited you. Refresh Browse to join.", "%s приглашает в матч. Обновите список в Browse."), host.c_str());
+          ImGui::End();
+          return Clock::now() < until;
+        });
+      }
+      lastHost = host;
+    }
+  }
   std::lock_guard guard(lock);
   rows.clear();
   std::sort(frame.begin(), frame.end(),
@@ -434,6 +542,20 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
     if (!visible && window->HasFocus()) {
       p[4] |= uint8_t(extra >> 8);
       p[5] |= uint8_t(extra);
+    }
+  }
+  // The match lobby handles Y itself and opens Ao3PlayerInvite without
+  // calling XamShowGameInviteUI. Route that press to the LAN host picker.
+  if (!user && state && !ctx.r3.u32 && uint32_t(ctx.lr) == 0x82F910B4 &&
+      window && window->HasFocus() && !ao2::menu::IsOpen()) {
+    static bool heldInvite = false;
+    auto &buttons = base[state + 4];
+    if (!(buttons & 0x80)) heldInvite = false;
+    else if (heldInvite || (GetFlagByName("ao2_net_mode") == "lan" &&
+                            InMatchLobby(base) && ao2::ea::LocalMpRoom().gid)) {
+      buttons &= ~0x80;
+      if (!heldInvite) MpGuide(true);
+      heldInvite = true;
     }
   }
   if (user || ctx.r3.u32 || !state || !visible || !window ||
@@ -537,7 +659,7 @@ extern "C" REX_FUNC(mp_sub_825ACDA0);
 extern "C" REX_FUNC(mp_sub_826E35C8) {
   const uint32_t info = ctx.r4.u32;
   ao2::steam::MpInvite invite;
-  if (ctx.r3.u32 || !info || !ao2::steam::ReadMpInvite(invite)) {
+  if (ctx.r3.u32 || !info || (!ReadLanJoin(invite) && !ao2::steam::ReadMpInvite(invite))) {
     __imp__mp_sub_826E35C8(ctx, base);
     return;
   }
@@ -561,7 +683,7 @@ extern "C" REX_FUNC(mp_sub_826E35C8) {
 }
 
 namespace {
-bool FriendsWindow() {
+bool FriendsWindow(bool invite) {
   using ao2::ea::Friends;
   static char input[65]{};
   static std::string query;
@@ -569,7 +691,7 @@ bool FriendsWindow() {
   ImGui::SetNextWindowPos({size.x * .5f, size.y * .5f}, ImGuiCond_Always, {.5f, .5f});
   ImGui::SetNextWindowSize({std::min(670.f, size.x * .94f), std::min(540.f, size.y * .94f)});
   ImGui::Begin("##mp_friends", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings);
-  ImGui::TextColored({1, .72f, .2f, 1}, "%s", L("FRIENDS", "ДРУЗЬЯ"));
+  ImGui::TextColored({1, .72f, .2f, 1}, "%s", invite ? L("INVITE TO MATCH", "ПРИГЛАСИТЬ В МАТЧ") : L("FRIENDS", "ДРУЗЬЯ"));
   auto list = Friends(query);
   if (!list.name.empty()) {
     ImGui::SameLine();
@@ -592,7 +714,14 @@ bool FriendsWindow() {
       list = Friends(query, "List");
     }
     if (list.busy && list.entries.empty()) ImGui::TextDisabled("%s", L("Loading…", "Загрузка…"));
-    if (list.status == "full") ImGui::TextUnformatted(L("Contact limit reached.", "Достигнут лимит контактов."));
+    if (!list.inviter.empty())
+      ImGui::TextWrapped(L("%s invited you. Refresh Browse to join.", "%s приглашает в матч. Обновите список в Browse."), list.inviter.c_str());
+    if (list.status == "invited") ImGui::TextUnformatted(L("Invitation sent.", "Приглашение отправлено."));
+    else if (list.status == "noMatch") ImGui::TextWrapped("%s", L("Host a match first.", "Сначала создайте матч."));
+    else if (list.status == "matchFull") ImGui::TextUnformatted(L("Match full.", "В матче нет мест."));
+    else if (list.status == "notOnline") ImGui::TextUnformatted(L("Player is offline.", "Игрок не в сети."));
+    else if (list.status == "alreadyJoined") ImGui::TextUnformatted(L("Already in match.", "Игрок уже в матче."));
+    else if (list.status == "full") ImGui::TextUnformatted(L("Contact limit reached.", "Достигнут лимит контактов."));
     else if (list.status == "saving") ImGui::TextUnformatted(L("Save pending.", "Ожидается сохранение."));
     else if (!list.status.empty() && list.status != "ok")
       ImGui::TextWrapped("%s", L("Request failed or list changed. Refreshing…",
@@ -616,6 +745,11 @@ bool FriendsWindow() {
           if (ImGui::SmallButton(text)) Friends(query, action, row.id);
           ImGui::EndDisabled();
         };
+        if (invite) {
+          button(L("Invite", "Пригласить"), "Invite");
+          ImGui::PopID();
+          continue;
+        }
         if (row.kind == "match") button(L("Add friend", "В друзья"), "Request");
         if (row.kind == "incoming") {
           button(L("Accept", "Принять"), "Accept");
@@ -626,7 +760,7 @@ bool FriendsWindow() {
       }
       ImGui::Separator();
     };
-    if (!query.empty() && !list.busy && list.status == "ok" &&
+    if ((!invite || list.entries.empty()) && !query.empty() && !list.busy && list.status == "ok" &&
         std::none_of(list.entries.begin(), list.entries.end(), [](auto &e) { return e.kind == "match"; }))
       ImGui::TextWrapped("%s", L("No new players with that name.", "Новых игроков с таким ником нет."));
     if (list.entries.empty() && query.empty() && !list.busy && list.status == "ok")
@@ -661,12 +795,12 @@ bool LanInviteWindow() {
     if (guests.empty())
       ImGui::TextWrapped("%s", L("No other players in the LAN menu.", "В меню LAN нет других игроков."));
     else
-      ImGui::TextWrapped("%s", L("Choose a player to show this match in their Browse list. Ask them to refresh it.",
-                                "Выберите игрока и попросите его обновить список матчей в Browse."));
+      ImGui::TextWrapped("%s", L("Choose a player to invite. Accepting joins this match directly.",
+                                "Выберите игрока. Приняв приглашение, он сразу подключится к матчу."));
     for (const auto &guest : guests) {
       ImGui::PushID(std::to_string(guest.uid).c_str());
       ImGui::BeginDisabled(guest.invited);
-      if (ImGui::Button(guest.invited ? L("Visible", "Доступно") : L("Invite", "Пригласить")))
+      if (ImGui::Button(guest.invited ? L("Sent", "Отправлено") : L("Invite", "Пригласить")))
         ao2::ea::InviteLanGuest(room.gid, guest.uid);
       ImGui::EndDisabled();
       ImGui::SameLine();
@@ -682,11 +816,16 @@ bool LanInviteWindow() {
 bool MpGuide(bool invite) {
   REXLOG_INFO("MP guide: {} ({})", invite ? "invite" : "friends", GetFlagByName("ao2_net_mode"));
   if (!invite && GetFlagByName("ao2_net_mode") != "steam")
-    ao2::menu::OpenWindow("mp_friends", FriendsWindow, true);
+    ao2::menu::OpenWindow("mp_friends", [] { return FriendsWindow(); }, true);
+  else if (GetFlagByName("ao2_net_mode") == "openportroid")
+    ao2::menu::OpenWindow("mp_friends", [] { return FriendsWindow(true); }, true);
   else if (ao2::steam::MpRunning()) ao2::steam::OpenMpGuide(invite);
   else if (GetFlagByName("ao2_net_mode") == "lan")
     ao2::menu::OpenWindow("mp_lan_invite", LanInviteWindow, true);
-  else return false;
+  else {
+    settings = true;
+    ao2::menu::OpenWindow("versus", Settings, true);
+  }
   return true;
 }
 }

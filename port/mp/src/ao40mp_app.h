@@ -77,15 +77,19 @@ public:
     ao2::mp::SetGameRoot(game_data_root());
     ao2::MountUtilityDrive(runtime());
     ao2::actionkeys::MountInputConfig(runtime());
-    const bool steam = rex::cvar::GetFlagByName("ao2_net_mode") == "steam";
-    if (steam)
+    if (rex::cvar::GetFlagByName("ao2_net_mode") == "lan")
     {
-      rex::cvar::SetFlagByName("ao2_coop_host", "");
-      rex::cvar::SetFlagByName("ao2_coop_server", "true");
-      rex::cvar::SetFlagByName("net_title_server_ip", "127.0.0.1");
+      ao2::ea::Start();
     }
-    ao2::ea::Start();
-    if (steam) ao2::steam::Start(true);
+    else
+    {
+      ao2::mp::ConfigureSteamVersus();
+      ao2::steam::Start(true);
+      if (ao2::steam::MpRunning())
+        ao2::ea::StartServer(false, true);
+      else
+        REXLOG_WARN("Versus: Steam unavailable, networking disabled");
+    }
     if (window())
     {
       ao2::gpu::SetPresentWindow(window()->GetNativeWindowHandle());

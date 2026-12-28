@@ -363,6 +363,10 @@ static void PadPoll(PPCContext &ctx, uint8_t *base, uint32_t user, uint32_t stat
     return;
   }
   user &= 0xFF;
+  // Filter before PlayerOnePoll can start F13 and before the gamepad-only
+  // second player returns without going through the keyboard menu handler.
+  if (ctx.r3.u32 == 0 && ao2::split::ConsumeJoinA(user, (base[state + 4] & 0x10) != 0))
+    base[state + 4] &= ~0x10;
   // Split-screen: who pressed last (a pause menu or the shop shows their
   // button pictures, keyboard_prompts.cpp).
   if (user < 2 && ao2::split::Diagnose())

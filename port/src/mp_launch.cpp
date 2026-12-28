@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <map>
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -24,6 +25,7 @@
 namespace
 {
   std::filesystem::path game_root;
+  std::map<std::string, std::string> campaign_network;
   std::mutex switch_mutex;
   bool switching = false;
   // Published by StartMode before the guest starts its normal title shutdown.
@@ -59,7 +61,8 @@ namespace
           (rex::cvar::GetFlagSource(key) == rex::cvar::Source::kDefault ||
            (versus && rex::cvar::Query<bool>(key))))
         continue;
-      auto value = rex::cvar::GetFlagByName(key);
+      auto saved = campaign_network.find(key);
+      auto value = saved == campaign_network.end() ? rex::cvar::GetFlagByName(key) : saved->second;
       if (!value.empty()) append(rex::to_path(std::string("--") + key + "=" + value).wstring());
     }
     cmd += L" --ao2_relaunch_wait_pid=" + std::to_wstring(GetCurrentProcessId());
@@ -135,6 +138,18 @@ namespace ao2::mp
   }
 
   void SetGameRoot(const std::filesystem::path &root) { game_root = root; }
+
+  void ConfigureSteamVersus()
+  {
+    // The return trip starts a fresh campaign process with its original network settings.
+    for (auto key : {"ao2_net_mode", "ao2_coop_host", "ao2_coop_server", "net_gamertag", "net_bind_ip"})
+      campaign_network.emplace(key, rex::cvar::GetFlagByName(key));
+    rex::cvar::SetFlagByName("ao2_net_mode", "steam");
+    rex::cvar::SetFlagByName("ao2_coop_host", "");
+    rex::cvar::SetFlagByName("ao2_coop_server", "true");
+    rex::cvar::SetFlagByName("net_bind_ip", "");
+    rex::cvar::SetFlagByName("net_title_server_ip", "127.0.0.1");
+  }
 
   bool Available()
   {

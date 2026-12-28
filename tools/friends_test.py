@@ -19,6 +19,28 @@ def run(phase):
 
         alice = login(901, "Alice")
         bob = login(902, "Боб")
+        if phase == "invite":
+            from versus_lobby_test import Client
+
+            def visible(client):
+                count = int(client.request("GLST", **{"FILTER-NOT-PRIVATE": 1})["NUM-GAMES"])
+                return [client.receive("GDAT")["GID"] for _ in range(count)]
+
+            host = Client(stack, 901)
+            assert alice("Invite", 902)["status"] == "noMatch"
+            gid = host.request("CGAM", LID=1, **{"MAX-PLAYERS": 4, "B-U-Mode": "VERSUS",
+                                                "B-U-Private": "true"})["GID"]
+            assert alice("Invite", 902)["status"] == "notOnline"
+            guest, other = Client(stack, 902), Client(stack, 903)
+            assert visible(guest) == []
+            assert alice("Invite", alice(query="боб")["0.id"])["status"] == "invited"
+            assert bob()["inviter"] == "Test901"
+            assert visible(guest) == [gid] and visible(other) == []
+            guest.close()
+            assert visible(Client(stack, 902)) == []
+            assert "inviter" not in bob()
+            print("PASS", phase)
+            return
         if phase == "send":
             assert alice(query="бОБ")["0.id"] == "902"
             assert alice("Request", 901)["status"] == "invalid"

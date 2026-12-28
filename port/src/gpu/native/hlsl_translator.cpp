@@ -1340,8 +1340,12 @@ float4 xe_tex_post(float4 v, uint4 info) {
     // Shadow kernels and post effects reuse the same binding for many
     // samples. Test all four sign modes together before doing per-channel
     // conversion. Unsigned and signed views already have the right range.
-    // Keep the short shaders (and their disk cache keys) unchanged.
-    if (is_pixel_shader() && texture_samples_ >= 6)
+    // The full-screen tone mapper and YUV converter also sample several
+    // signed/unsigned inputs per pixel. Keep other short shaders' cache keys.
+    constexpr uint64_t kToneMap = 0xB7489F2F7490DD64ull;
+    constexpr uint64_t kVideo = 0x7F5DA80D5F1E4194ull;
+    if (is_pixel_shader() && (texture_samples_ >= 6 || shader.ucode_data_hash() == kToneMap ||
+                              shader.ucode_data_hash() == kVideo))
     {
       s += "  [branch] if ((info.x & 0xAAu) == 0u) return v * asfloat(info.y);\n";
     }

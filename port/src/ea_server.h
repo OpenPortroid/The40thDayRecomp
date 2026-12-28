@@ -20,6 +20,7 @@ namespace ao2::ea
     std::string status, name;
     std::vector<FriendEntry> entries;
     bool busy = false;
+    std::string inviter;
   };
   FriendList Friends(const std::string &query, const char *action = nullptr, uint64_t target = 0);
   void GuestMatch(uint32_t controller, uint32_t pri);
@@ -44,6 +45,14 @@ namespace ao2::ea
   };
   std::vector<LanGuest> LanGuests(uint32_t gid);
   bool InviteLanGuest(uint32_t gid, uint64_t uid);
+  struct LanInvitation
+  {
+    uint64_t id = 0;
+    std::string host;
+    bool waiting = false, failed = false;
+  };
+  LanInvitation CurrentLanInvitation();
+  void AnswerLanInvitation(uint64_t id, bool accept);
   void SetMpInviter(uint64_t xuid, const std::string &name);
   void SelectMpServer(uint32_t ip);
   uint32_t MpServer();
@@ -52,7 +61,7 @@ namespace ao2::ea
   // The server alone (the standalone server is in ArmyOfTwoOpenPortroid, ao2/lobby/):
   // listens on TCP 18131, 18485 and 13505 on all interfaces. Embedded LAN can
   // advertise an alternate Messenger port. Failure releases all TCP listeners.
-  bool StartServer(bool log_to_console);
+  bool StartServer(bool log_to_console, bool loopback_only = false);
 
   // The server's address on the internet ("1.2.3.4" or a host name), for a
   // server behind NAT: players outside the LAN are sent it instead of the
@@ -112,5 +121,6 @@ namespace ao2::ea
     std::string map;     // B-U-Map (the Steam lobby's mission; empty when the game gives none)
     std::string chapter; // B-U-Friendly: the checkpoint the game starts at ("01_02")
   };
+  bool TakeLanJoin(HostedGame &game);
   bool FindHostedGame(const std::string &host_name, HostedGame *out);
 } // namespace ao2::ea

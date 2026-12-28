@@ -397,13 +397,17 @@ namespace
   };
   bool Contains(const std::string &text, const char *part) { return text.find(part) != std::string::npos; }
 
-  // "Split-Screen Co-op" in any case, or the Russian "на одном экране": its
+  // F02 SplitScreen labels from Coalesced.*. Match ASCII fragments so
+  // French accents survive either GFx encoding. Russian "на одном экране": its
   // CP1251 bytes on Latin-1 code points (as UTF-8) or real Cyrillic, either case.
   bool IsSplitLabel(const std::string &label)
   {
     std::string lower = label;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    return Contains(lower, "split") ||
+    return Contains(lower, "split") || // English and German
+           Contains(lower, "cran partag") || // French: écran partagé
+           Contains(lower, "pantalla dividida") ||
+           Contains(lower, "schermo condiviso") ||
            Contains(label, "\xC3\xAE\xC3\xA4\xC3\xAD\xC3\xAE\xC3\xAC") || // "odnom", CP1251 on Latin-1
            Contains(label, "\xC3\x8E\xC3\x84\xC3\x8D\xC3\x8E\xC3\x8C") || // "ODNOM", CP1251 on Latin-1
            Contains(label, "\xD0\xBE\xD0\xB4\xD0\xBD\xD0\xBE\xD0\xBC") || // "odnom", Cyrillic
@@ -473,6 +477,23 @@ namespace ao2::split
   }
 
   bool Active() { return g_window_open || g_active; }
+
+  bool ConsumeJoinA(uint32_t user, bool down)
+  {
+    // F02 accepts input from both controllers. The modal closes before
+    // sign-in completes, so its last A can otherwise reach F02 or F13.
+    static std::atomic<bool> held[2]{};
+    if (user >= 2)
+      return false;
+    if (!down)
+    {
+      held[user] = false;
+      return false;
+    }
+    if (g_window_open || g_inject_from.load(std::memory_order_acquire) != 0)
+      held[user] = true;
+    return held[user];
+  }
 
   bool Playing() { return g_active; }
 

@@ -2745,7 +2745,7 @@ namespace AO40Launcher
         {
             bool install = !Installed;
 
-            // Bottom left, with the lit item on the red slanted bar.
+            // Keep the full hit area even for short translated labels.
             const float mx = 46;
             string playText = L.T(searching ? searchLabel : install ? "INSTALL" : "PLAY");
             var items = new[]
@@ -2776,8 +2776,10 @@ namespace AO40Launcher
                 float focus = MotionValue(it.Id + ":focus", lit ? 1 : 0);
                 float shift = 8 * focus;
                 var bar = new RectangleF(mx + shift, y + 3, w, it.H - 6);
-                FillBrush(g, bar, true, false, focus);
-                Color tc = Blend(disabled || (searching && it.Sel == 0) ? TextDim : Color.FromArgb(205, Paper), Color.White, focus);
+                float strip = Math.Min(w, 54 + CapsWidth(g, it.Text, it.Font, it.Sel == 0 ? 2.4f : 1.6f));
+                Fill(g, Color.FromArgb((int)(108 + focus * 85), Color.Black), new RectangleF(bar.X, bar.Y, strip, bar.Height));
+                if (focus > 0) Chevron(g, bar.X + 16, y + it.H / 2, 1, Color.FromArgb((int)(255 * focus), Signal), 5);
+                Color tc = Blend(disabled || (searching && it.Sel == 0) ? TextDim : Ochre, Signal, focus);
                 Caps(g, it.Text, it.Font, tc, new RectangleF(bar.X + 34, y, w - 40, it.H), it.Sel == 0 ? 2.4f : 1.6f, StringAlignment.Near);
                 if (it.Side.Length > 0)
                 {
@@ -3205,7 +3207,7 @@ namespace AO40Launcher
             string sub = achievements ? (achTotal > 0 ? L.F("{0} OF {1} UNLOCKED", achGot, achTotal) : "") : L.T("LAUNCHER SETTINGS");
             Caps(g, sub, fSection, TextDim, new RectangleF(titleX + 2, 40 + stamp.Height + 8, 400, 16), 3f, StringAlignment.Near);
 
-            // A slanted red marker identifies the current section. Hairlines separate the groups.
+            // A slanted marker identifies the current section. Hairlines separate the groups.
             // Achievements open from the main menu.
             float ty = 132;
             foreach (int i in SettingsTabOrder)
@@ -3219,9 +3221,9 @@ namespace AO40Launcher
                 var bar = new RectangleF(r.X + 6 * active, r.Y + 2, r.Width, r.Height - 4);
                 if (active > 0)
                 {
-                    FillSkew(g, Color.FromArgb((int)(255 * active), Blood), new RectangleF(bar.X + 8, r.Y + 10, 11, 12));
+                    RowArrow(g, bar.X + 10, r.Y + 16, active);
                 }
-                Color tc = Blend(Blend(TextDim, PaperHi, focus), Color.White, active);
+                Color tc = Blend(Blend(Ochre, PaperHi, focus), Signal, active);
                 Caps(g, L.T(tabNames[i]), fNav, tc, new RectangleF(bar.X + 28, r.Y, r.Width - 30, r.Height), 1.2f, StringAlignment.Near);
                 int t = i;
                 AddHot(r, "tab" + i, () => SetTab(t));
@@ -3329,13 +3331,13 @@ namespace AO40Launcher
                 DrawAchievementRow(g, r, rr, selected, "row" + tab + "_" + index, index);
                 return;
             }
-            Color labelColor = !enabled ? TextOff : selected ? Color.White : TextLight;
+            Color labelColor = !enabled ? TextOff : selected ? Signal : TextLight;
             var lfmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
             DrawText(g, r.Caption, fLabel, labelColor, new RectangleF(ColX + 22, r.Y, ValueX - ColX - 26, r.H), lfmt);
 
             float vx = ValueX;
             var vr = new RectangleF(vx, r.Y, ValueW, r.H);
-            Color valColor = !enabled ? TextOff : selected ? Color.White : Color.FromArgb(226, 218, 212);
+            Color valColor = !enabled ? TextOff : selected ? Signal : Color.FromArgb(226, 218, 212);
 
             switch (r.Kind)
             {
@@ -3393,7 +3395,7 @@ namespace AO40Launcher
                     number.Height -= 10;
                     FieldPlate(g, number, selected, editingNumber == r);
                     if (enabled && (selected || IsHover(id + "#")))
-                        Line(g, editingNumber == r ? Blood : Paper, number.Right - 22, number.Bottom - 3,
+                        Line(g, editingNumber == r ? Signal : Paper, number.Right - 22, number.Bottom - 3,
                              number.Right - 9, number.Bottom - 3, 1.5f);
                     using (var fmt = CenterFmt())
                     {
@@ -3449,7 +3451,7 @@ namespace AO40Launcher
                     if (hb && enabled && !selected)
                     {
                         float uw = CapsWidth(g, bt, fValue, 1.4f);
-                        Line(g, Blood, br.Right - 6 - uw, br.Bottom - 4, br.Right - 6, br.Bottom - 4, 2f);
+                        Line(g, Signal, br.Right - 6 - uw, br.Bottom - 4, br.Right - 6, br.Bottom - 4, 2f);
                     }
                     AddHot(rr, id, null, index);
                     AddHot(br, id + "!", () => Change(r, 0), index);

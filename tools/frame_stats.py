@@ -40,6 +40,9 @@ def main():
     p99 = times[math.ceil(0.99 * len(times)) - 1]
     print(f"frames {frames[0][0]}..{frames[-1][0]}: {len(times)} samples, "
           f"{sum(times)/1000:.3f} s, prepared {sum(r[-1] == 1 for r in frames)}")
+    print(f"{1000 * len(times) / sum(times):.1f} FPS, "
+          f"{100 * sum(t <= 1000 / 150 for t in times) / len(times):.1f}% within 150 FPS budget, "
+          f"{100 * sum(t <= 5 for t in times) / len(times):.1f}% within 200 FPS budget")
     print(f">50 ms: {sum(t > 50 for t in times)}, p99 {p99:.2f} ms, max {times[-1]:.2f} ms")
     worst = max(frames, key=lambda row: row[1])
     print(f"worst frame {worst[0]}: command idle {worst[2]:.2f} ms, present wait {worst[3]:.2f} ms, "

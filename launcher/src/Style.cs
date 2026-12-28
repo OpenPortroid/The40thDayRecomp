@@ -7,11 +7,13 @@ using System.Drawing.Imaging;
 namespace AO40Launcher
 {
     // The game's menu language, shared by the launcher's screens: slanted plates (the options menu's items,
-    // 14 degrees), a blood red highlight with a white arrow, the logo's red "40 DAY" label as a stamp for titles
+    // 14 degrees), a yellow selection arrow, worn stamps for titles
     // and the version, the options meter (thin upright ticks: a dim track, the bright part cut to the value),
     // a taped paper note for a row's description and the gamepad's own coloured buttons in the hints.
     sealed partial class LauncherForm
     {
+        static readonly Color Signal = Color.FromArgb(255, 220, 18);
+        static readonly Color Ochre = Color.FromArgb(214, 181, 94);
         static readonly Color Blood = Color.FromArgb(224, 16, 16);
         static readonly Color BloodInk = Color.FromArgb(26, 5, 4);    // text on the red
         static readonly Color Ember = Color.FromArgb(242, 163, 58);   // group captions
@@ -180,9 +182,9 @@ namespace AO40Launcher
                     }
                     float grain = (float)(rnd.NextDouble() - 0.5) * 0.07f + grainCol[x] * 0.03f;
                     float tone = rowTone + grain;
-                    float cr = (224 + (255 - 224) * lift - 224 * 0.4f * sink) * tone;
-                    float cg = (16 + 60 * lift) * tone;
-                    float cb = (16 + 46 * lift) * tone;
+                    float cr = (30 + 22 * lift - 12 * sink) * tone;
+                    float cg = (26 + 18 * lift) * tone;
+                    float cb = (16 + 10 * lift) * tone;
                     // A brighter worn rim along the top edge.
                     if (y < top + 1.4f * k)
                     {
@@ -203,8 +205,8 @@ namespace AO40Launcher
         }
 
         // A field to type into or to press a key for: a dark slanted plate sunk into the screen (a shadow at its top
-        // left), a hairline rim, a red notch at its left end; selected: a brighter rim; active (typing, waiting
-        // for a key): a red rim and a red line under it.
+        // left), a hairline rim, a yellow notch at its left end; selected: a brighter rim; active (typing, waiting
+        // for a key): a yellow rim and a yellow line under it.
         void FieldPlate(Graphics g, RectangleF r, bool selected, bool active)
         {
             FillSkew(g, Color.FromArgb(150, 0, 0, 0), new RectangleF(r.X - 1.5f, r.Y - 1.5f, r.Width, r.Height));
@@ -217,22 +219,22 @@ namespace AO40Launcher
                 FillSkew(g, b, new RectangleF(r.X + d * 0.5f, r.Y, r.Width - d * 0.5f, r.Height * 0.5f));
             }
             using (GraphicsPath p = SkewPath(r))
-            using (var pen = new Pen(active ? Blood : selected ? Color.FromArgb(170, Paper) : Color.FromArgb(52, 255, 255, 255), active ? 1.6f : 1f))
+            using (var pen = new Pen(active ? Signal : selected ? Color.FromArgb(170, Paper) : Color.FromArgb(52, 255, 255, 255), active ? 1.6f : 1f))
             {
                 g.DrawPath(pen, p);
             }
-            // The notch: a short red slash at the left end.
-            FillSkew(g, active || selected ? Blood : Color.FromArgb(150, Blood), new RectangleF(r.X + 3, r.Y + 3, 5 + d * (r.Height - 6) / r.Height, r.Height - 6));
+            // The notch: a short yellow slash at the left end.
+            FillSkew(g, active || selected ? Signal : Color.FromArgb(150, Signal), new RectangleF(r.X + 3, r.Y + 3, 5 + d * (r.Height - 6) / r.Height, r.Height - 6));
             if (active)
             {
-                Line(g, Blood, r.X + 2, r.Bottom + 3, r.Right - d - 2, r.Bottom + 3, 2f);
+                Line(g, Signal, r.X + 2, r.Bottom + 3, r.Right - d - 2, r.Bottom + 3, 2f);
             }
         }
 
-        // The options menu's white arrow before the lit row.
+        // The options menu's yellow arrow before the lit row.
         static void RowArrow(Graphics g, float x, float cy, float opacity)
         {
-            using (var p = new Pen(Color.FromArgb((int)(255 * opacity), Color.White), 2.4f) { StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Miter })
+            using (var p = new Pen(Color.FromArgb((int)(255 * opacity), Signal), 2.4f) { StartCap = LineCap.Square, EndCap = LineCap.Square, LineJoin = LineJoin.Miter })
             {
                 g.DrawLines(p, new[] { new PointF(x, cy - 5), new PointF(x + 5, cy), new PointF(x, cy + 5) });
             }
@@ -278,7 +280,7 @@ namespace AO40Launcher
             return pts.ToArray();
         }
 
-        // The logo's red label: `text` in dark capitals on a worn red plate, turned by `angle` degrees about its
+        // Yellow capitals on a worn dark plate, turned by `angle` degrees about its
         // top left corner at (x, y). Returns the plate's size.
         SizeF Stamp(Graphics g, string text, Font font, float x, float y, float angle, float padX, float padY, float spacing)
         {
@@ -298,11 +300,11 @@ namespace AO40Launcher
                 }
                 g.FillPolygon(shadow, sh);
             }
-            using (var b = new SolidBrush(Blood))
+            using (var b = new SolidBrush(Color.FromArgb(156, Color.Black)))
             {
                 g.FillPolygon(b, edge);
             }
-            Caps(g, text, font, BloodInk, plate, spacing);
+            Caps(g, text, font, Signal, plate, spacing);
             g.Restore(st);
             return plate.Size;
         }

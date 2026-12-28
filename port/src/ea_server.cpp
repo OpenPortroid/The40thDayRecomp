@@ -468,7 +468,7 @@ namespace ao2::ea
             p.flags = u32(4);
             p.fields = ParseBody(buffer.data() + 12, length - 12);
             buffer.erase(0, length);
-            if (p.type != "PING" && !(p.type == "fsys" && Get(p.fields, "TXN") == "Ping"))
+            if (p.type != "PING" && p.type != "linv" && !(p.type == "fsys" && Get(p.fields, "TXN") == "Ping"))
             {
               Log("%s[%s] <- %s %08X %s", kind_, name_.c_str(), p.type.c_str(), p.flags,
                   Describe(p.fields).c_str());
@@ -558,6 +558,12 @@ namespace ao2::ea
     struct Game
     {
       uint32_t gid = 0;
+      struct Offer {
+        uint64_t id;
+        std::weak_ptr<TheaterConn> guest;
+        std::chrono::steady_clock::time_point expires;
+      };
+      std::map<uint64_t, Offer> offers;
       std::map<uint64_t, std::weak_ptr<TheaterConn>> invited;
       std::shared_ptr<TheaterConn> host;
       Fields fields; // CGAM, updated by UGAM
@@ -578,7 +584,8 @@ namespace ao2::ea
     {
       std::mutex mutex;
       std::map<uint32_t, Game> games;
-      std::map<uint64_t, std::weak_ptr<TheaterConn>> lan_clients;
+      std::map<uint64_t, std::weak_ptr<TheaterConn>> theater_clients;
+      uint64_t next_offer = 1;
       uint32_t next_gid = 1;
       uint32_t next_pid = 1;
       uint64_t inviter_xuid = 0;
@@ -971,6 +978,9 @@ namespace ao2::ea
       return name;
     }
 
+    std::string InviteToMatch(uint64_t self, uint64_t target);
+    std::string MatchInvitation(uint64_t self);
+
     Fields FriendsReply(uint64_t self, const Fields &request)
     {
       auto &st = state();
@@ -981,7 +991,9 @@ namespace ao2::ea
       auto target = ToU64(Get(request, "target"));
       auto query = FoldNick(Get(request, "query").substr(0, 64));
       std::string status = "ok";
-      if (action != "List")
+      if (action == "Invite")
+        status = InviteToMatch(self, target);
+      else if (action != "List")
       {
         auto outgoing = st.links.find({self, target});
         auto incoming = st.links.find({target, self});
@@ -1012,6 +1024,7 @@ namespace ao2::ea
       }
 
       Fields result = {{"status", status}, {"self", std::to_string(self)}, {"name", st.nicknames.at(self)}};
+      if (auto host = MatchInvitation(self); !host.empty()) result.emplace_back("inviter", host);
       unsigned count = 0;
       auto add = [&](uint64_t id, const char *kind) {
         auto it = st.nicknames.find(id);
@@ -1040,6 +1053,8 @@ namespace ao2::ea
       result.emplace_back("count", std::to_string(count));
       return result;
     }
+
+    Fields LanReply(uint64_t self, const Fields &request);
 
     class FeslConn : public Conn
     {
@@ -1126,10 +1141,15 @@ namespace ao2::ea
                 {"profileId", std::to_string(uid)},
                 {"userId", std::to_string(uid)},
                 {"friendService", "1"},
+                {"lanInvites", REXCVAR_GET(ao2_net_mode) == "lan" ? "1" : "0"},
                 {"nuid", name_},
                 {"displayName", name_},
                 {"personaName", name_},
                 {"entitledGameFeatureWrappers.[]", "0"}});
+        }
+        else if (p.type == "linv" && REXCVAR_GET(ao2_net_mode) == "lan")
+        {
+          Send("linv", reply, LanReply(friend_id_, p.fields), true);
         }
         else if (p.type == "frnd")
         {
@@ -1399,7 +1419,7 @@ namespace ao2::ea
         if (remote_) remote_->Stop();
         RemoveHostedGame(gid_);
         std::lock_guard lock(state().mutex);
-        std::erase_if(state().lan_clients, [this](const auto &entry) {
+        std::erase_if(state().theater_clients, [this](const auto &entry) {
           auto client = entry.second.lock();
           return !client || client.get() == this;
         });
@@ -1668,8 +1688,8 @@ namespace ao2::ea
                 std::find(mp_guests.begin(), mp_guests.end(), peer_ip()) != mp_guests.end())
               st.progress_clients[uid_] = self();
 #endif
-            if (uid_ && it != st.names.end() && !tunneled_ && REXCVAR_GET(ao2_net_mode) == "lan")
-              st.lan_clients[uid_] = self();
+            if (uid_ && it != st.names.end())
+              st.theater_clients[uid_] = self();
             name_ = Get(f, "NAME");
             if (name_.empty())
             {
@@ -2095,6 +2115,94 @@ namespace ao2::ea
     };
 
     // ---------------------------------------------------------------------
+    // FriendsReply holds the lobby lock. Bind access to the live Theater
+    // connection, just like LAN invitations. Never persist it in contacts.
+    std::shared_ptr<TheaterConn> OnlinePlayer(uint64_t xuid)
+    {
+      auto &st = state();
+      auto uid = xuid & 0x7FFFFFFF;
+      auto x = st.xuids.find(uid);
+      auto it = st.theater_clients.find(uid);
+      if (!uid || x == st.xuids.end() || ToU64(x->second) != xuid || it == st.theater_clients.end()) return {};
+      auto client = it->second.lock();
+      return client && !client->closed() && client->uid() == uid ? client : nullptr;
+    }
+
+    Fields LanReply(uint64_t self, const Fields &request)
+    {
+      auto &st = state();
+      std::lock_guard lock(st.mutex);
+      auto guest = OnlinePlayer(self);
+      if (!guest) return {};
+      const auto action = Get(request, "TXN");
+      const auto id = ToU64(Get(request, "id"));
+      for (auto &[gid, game] : st.games)
+      {
+        auto it = game.offers.find(guest->uid());
+        if (it == game.offers.end() || it->second.guest.lock() != guest ||
+            (action != "Poll" && it->second.id != id)) continue;
+        const auto offer = it->second;
+        if (offer.expires <= std::chrono::steady_clock::now() || game.host->closed() ||
+            uint64_t(game.Joined()) >= ToU64(Get(game.fields, "MAX-PLAYERS"), 2) ||
+            std::any_of(game.players.begin(), game.players.end(),
+                        [&](const Player &p) { return p.uid == guest->uid(); }))
+        {
+          game.offers.erase(it);
+          continue;
+        }
+        Fields result{{"id", std::to_string(offer.id)}, {"name", Clean(game.host->name())}};
+        if (action == "Poll") return result;
+        game.offers.erase(it);
+        if (action != "Accept") return {};
+        auto xuid = st.xuids.find(game.host->uid());
+        auto session = Get(game.fields, "XB360SESS");
+        if (xuid == st.xuids.end() || !ToU64(xuid->second) || !ToU64(session) ||
+            Base64Decode(game.xnaddr).size() != 36) return {};
+        game.invited[guest->uid()] = guest;
+        result.emplace_back("xuid", xuid->second);
+        result.emplace_back("session", session);
+        result.emplace_back("address", RewriteXnAddr(game.xnaddr, guest->server_ip()));
+        Log("LAN invite accepted: game %u by %s", gid, guest->name().c_str());
+        return result;
+      }
+      return {};
+    }
+
+    std::string InviteToMatch(uint64_t self, uint64_t target)
+    {
+      auto host = OnlinePlayer(self);
+      if (!host || self == target) return "noMatch";
+      for (auto &[gid, game] : state().games)
+      {
+        if (game.host != host || Get(game.fields, "B-U-Mode") == "CAMPAIGN") continue;
+        if (uint64_t(game.Joined()) >= ToU64(Get(game.fields, "MAX-PLAYERS"), 2)) return "matchFull";
+        auto guest = OnlinePlayer(target);
+        if (!guest) return "notOnline";
+        for (auto &player : game.players)
+          if (player.uid == guest->uid()) return "alreadyJoined";
+        game.invited[guest->uid()] = guest;
+        return "invited";
+      }
+      return "noMatch";
+    }
+
+    std::string MatchInvitation(uint64_t self)
+    {
+      auto guest = OnlinePlayer(self);
+      if (!guest) return {};
+      for (auto &[gid, game] : state().games)
+      {
+        auto it = game.invited.find(guest->uid());
+        if (it == game.invited.end() || it->second.lock() != guest || game.host->closed() ||
+            uint64_t(game.Joined()) >= ToU64(Get(game.fields, "MAX-PLAYERS"), 2)) continue;
+        if (std::none_of(game.players.begin(), game.players.end(),
+                         [&](const Player &p) { return p.uid == guest->uid(); }))
+          return Clean(game.host->name());
+      }
+      return {};
+    }
+
+    // ---------------------------------------------------------------------
     // Messenger: presence (accepted, otherwise ignored)
     // ---------------------------------------------------------------------
 
@@ -2160,16 +2268,24 @@ namespace ao2::ea
     }
 
     template <typename T>
-    void AcceptClients(SOCKET s)
+    void AcceptClients(SOCKET s, bool loopback_only)
     {
-      std::thread([s]() {
+      std::thread([s, loopback_only]() {
         while (true)
         {
-          SOCKET c = accept(s, nullptr, nullptr);
+          sockaddr_in peer{};
+          socklen_t len = sizeof(peer);
+          SOCKET c = accept(s, reinterpret_cast<sockaddr *>(&peer), &len);
           if (c == INVALID_SOCKET)
           {
             Log("accept failed (error %d)", WSAGetLastError());
             break;
+          }
+          // Steam forwards accepted peers from virtual addresses in 127.64.0.0/10.
+          if (loopback_only && (ntohl(peer.sin_addr.s_addr) >> 24) != 127)
+          {
+            closesocket(c);
+            continue;
           }
           int nodelay = 1;
           setsockopt(c, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&nodelay), sizeof(nodelay));
@@ -2539,6 +2655,12 @@ namespace ao2::ea
       FriendList list;
       uint32_t serial = 0;
       std::string queued, query;
+      bool lan = false;
+      LanInvitation offer;
+      uint64_t dismissed = 0;
+      HostedGame join;
+      std::string answer;
+      FriendClock::time_point poll{}, answer_deadline{};
       FriendClock::time_point next{}, deadline{};
     };
     std::mutex active_mutex;
@@ -2588,6 +2710,17 @@ namespace ao2::ea
         {
           std::lock_guard lock(channel->mutex);
           frame.swap(channel->queued);
+          auto now = FriendClock::now();
+          if (!channel->answer.empty())
+          {
+            frame += channel->answer;
+            channel->answer.clear();
+          }
+          else if (channel->lan && !channel->offer.waiting && now >= channel->poll)
+          {
+            frame += Build("linv", 0xc0000001, {{"TXN", "Poll"}});
+            channel->poll = now + std::chrono::seconds(1);
+          }
         }
         return frame.empty() || SendAll(server, frame);
       }
@@ -2597,6 +2730,7 @@ namespace ao2::ea
         FriendList result;
         result.status = Get(fields, "status", "unavailable");
         result.name = Get(fields, "name");
+        result.inviter = Get(fields, "inviter");
         auto count = std::min<uint64_t>(132, ToU64(Get(fields, "count")));
         for (unsigned i = 0; i < count; ++i)
         {
@@ -2616,7 +2750,7 @@ namespace ao2::ea
       std::string Filter(std::string frame, bool upstream, std::string &local_reply)
       {
         auto type = frame.substr(0, 4);
-        if (type != "acct" && type != "rank" && type != "recp" && type != "mprg" && type != "frnd") return frame;
+        if (type != "acct" && type != "rank" && type != "recp" && type != "mprg" && type != "frnd" && type != "linv") return frame;
         uint32_t flags;
         std::memcpy(&flags, frame.data() + 4, 4);
         flags = ntohl(flags);
@@ -2624,6 +2758,33 @@ namespace ao2::ea
         auto fields = ParseBody(frame.data() + 12, frame.size() - 12);
         auto txn = Get(fields, "TXN");
         std::lock_guard lock(mutex);
+        if (!upstream && type == "linv")
+        {
+          std::lock_guard guard(channel->mutex);
+          auto &offer = channel->offer;
+          auto token = ToU64(Get(fields, "id"));
+          // An older poll can arrive after the player has dismissed its popup.
+          if (id == 1 && (!token || token != channel->dismissed) && !offer.waiting && !offer.failed)
+            offer = {token, Get(fields, "name")};
+          if (id == 2 && offer.waiting)
+          {
+            HostedGame game;
+            game.host_xuid = ToU64(Get(fields, "xuid"));
+            game.session_id = ToU64(Get(fields, "session"));
+            game.xnaddr = Base64Decode(Get(fields, "address"));
+            if (token && token == offer.id && game.host_xuid && game.session_id && game.xnaddr.size() == 36)
+            {
+              channel->join = std::move(game);
+              offer = {};
+            }
+            else
+            {
+              offer.waiting = false;
+              offer.failed = true;
+            }
+          }
+          return {};
+        }
         if (!upstream && type == "frnd")
         {
           ReceiveFriends(id, fields);
@@ -2633,6 +2794,8 @@ namespace ao2::ea
         {
           {
             std::lock_guard guard(active_mutex);
+            std::lock_guard channel_lock(channel->mutex);
+            channel->lan = !host && REXCVAR_GET(ao2_net_mode) == "lan" && Get(fields, "lanInvites") == "1";
             active_channel = channel;
             PublishFriends({});
           }
@@ -2807,6 +2970,54 @@ namespace ao2::ea
       return true;
     }
   } // namespace
+
+  LanInvitation CurrentLanInvitation()
+  {
+    std::lock_guard guard(active_mutex);
+    auto channel = active_channel.lock();
+    if (!channel) return {};
+    std::lock_guard lock(channel->mutex);
+    auto &offer = channel->offer;
+    if (offer.waiting && FriendClock::now() >= channel->answer_deadline)
+    {
+      offer.waiting = false;
+      offer.failed = true;
+    }
+    return offer;
+  }
+
+  void AnswerLanInvitation(uint64_t id, bool accept)
+  {
+    std::lock_guard guard(active_mutex);
+    auto channel = active_channel.lock();
+    if (!channel) return;
+    std::lock_guard lock(channel->mutex);
+    auto &offer = channel->offer;
+    if (!id || id != offer.id || offer.waiting) return;
+    channel->answer = Build("linv", accept ? 0xc0000002 : 0xc0000003,
+                            {{"TXN", accept ? "Accept" : "Decline"}, {"id", std::to_string(id)}});
+    if (accept)
+    {
+      offer.waiting = true;
+      channel->answer_deadline = FriendClock::now() + std::chrono::seconds(6);
+    }
+    else
+    {
+      channel->dismissed = id;
+      offer = {};
+    }
+  }
+
+  bool TakeLanJoin(HostedGame &game)
+  {
+    std::lock_guard guard(active_mutex);
+    auto channel = active_channel.lock();
+    if (!channel) return false;
+    std::lock_guard lock(channel->mutex);
+    if (!channel->join.host_xuid) return false;
+    game = std::exchange(channel->join, {});
+    return true;
+  }
 
   FriendList Friends(const std::string &query, const char *action, uint64_t target)
   {
@@ -3036,7 +3247,7 @@ namespace ao2::ea
     return out;
   }
 
-  bool StartServer(bool log_to_console)
+  bool StartServer(bool log_to_console, bool loopback_only)
   {
     g_log_console = log_to_console;
 #ifdef _WIN32
@@ -3070,10 +3281,10 @@ namespace ao2::ea
       return false;
     }
     advertised_messenger_port = port;
-    AcceptClients<TheaterConn>(theater);
-    AcceptClients<MessengerConn>(messenger);
-    AcceptClients<FeslConn>(fesl);
-    StartDiscoveryResponder();
+    AcceptClients<TheaterConn>(theater, loopback_only);
+    AcceptClients<MessengerConn>(messenger, loopback_only);
+    AcceptClients<FeslConn>(fesl, loopback_only);
+    if (!loopback_only) StartDiscoveryResponder();
     return true;
   }
 
@@ -3109,14 +3320,15 @@ namespace ao2::ea
     auto it = st.games.find(gid);
     if (it == st.games.end()) return result;
     const auto &game = it->second;
-    for (auto &[uid, ref] : st.lan_clients)
+    for (auto &[uid, ref] : st.theater_clients)
     {
       auto client = ref.lock();
       if (!client || client->closed() || client == game.host || client->uid() != uid ||
           std::any_of(game.players.begin(), game.players.end(), [uid](const Player &p) { return p.uid == uid; }))
         continue;
-      auto grant = game.invited.find(uid);
-      result.push_back({uid, client->name(), grant != game.invited.end() && grant->second.lock() == client});
+      auto offer = game.offers.find(uid);
+      result.push_back({uid, client->name(), offer != game.offers.end() && offer->second.guest.lock() == client &&
+                                             offer->second.expires > std::chrono::steady_clock::now()});
     }
     return result;
   }
@@ -3126,14 +3338,14 @@ namespace ao2::ea
     auto &st = state();
     std::lock_guard lock(st.mutex);
     auto it = st.games.find(gid);
-    auto guest = st.lan_clients.find(uid);
-    if (it == st.games.end() || guest == st.lan_clients.end()) return false;
+    auto guest = st.theater_clients.find(uid);
+    if (it == st.games.end() || guest == st.theater_clients.end()) return false;
     auto client = guest->second.lock();
     auto &game = it->second;
     if (!client || client->closed() || client == game.host || client->uid() != uid ||
         uint64_t(game.Joined()) >= ToU64(Get(game.fields, "MAX-PLAYERS"), 2)) return false;
-    game.invited[uid] = client;
-    Log("LAN Browse: game %u visible to %s", gid, client->name().c_str());
+    game.offers[uid] = {st.next_offer++, client, std::chrono::steady_clock::now() + std::chrono::seconds(60)};
+    Log("LAN invitation: game %u to %s", gid, client->name().c_str());
     return true;
   }
 

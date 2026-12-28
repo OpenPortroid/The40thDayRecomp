@@ -24,6 +24,9 @@ namespace ao2::split
   // True while the players have the devices they picked (split-screen on).
   bool Playing();
 
+  // Consume the device selection press through sign-in and until release.
+  bool ConsumeJoinA(uint32_t user, bool down);
+
   // Logging the players' presses: split-screen on, or ended less than 60 s ago.
   bool Diagnose();
 

@@ -34,6 +34,7 @@ namespace ao2::gpu
     uint64_t modification = 0;
     std::vector<uint8_t> bytecode; // empty on failure; valid once ready
     std::string error;
+    std::string particle_reference; // unoptimized composite for same-frame captures
     // Vertex shaders: fetch exported unchanged as the position, if any.
     HlslShaderTranslator::PositionFetch position_passthrough;
     std::atomic<bool> ready{false};

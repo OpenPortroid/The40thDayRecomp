@@ -7,6 +7,7 @@
 namespace ao2::mp
 {
   void SetGameRoot(const std::filesystem::path &root);
+  void ConfigureSteamVersus();
   bool Available();
   // At start: when the game started itself again, waits for the old process to end.
   void WaitForPreviousProcess();
