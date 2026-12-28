@@ -548,7 +548,7 @@ namespace
   // movie that was not there before is the popup's. While one is up the
   // Versus guard and the exit item are off (its A answers it); none within
   // kPopupWait ms: the port's window instead (fallback).
-  constexpr int kVersusPopupId = 2999, kQuitPopupId = 2998, kRestartPopupId = 2997; // past every Shared_PopupDefines id
+  constexpr int kVersusPopupId = 2999, kQuitPopupId = 2998; // past every Shared_PopupDefines id
   constexpr uint32_t kPopupWait = 1500, kAnswerWait = 400;
   struct GamePopup
   {
@@ -975,44 +975,6 @@ namespace
 
   // The exit item taken: are you sure? The game's popup (OK / Cancel), or
   // the port's window; also the port's when the popup's answer was not seen.
-  // F01 closes itself before LoadMultiplayer. Ask while the menu is still
-  // active, then issue LoadMultiplayer only on explicit OK.
-  enum class ConfirmedMode { None, Versus, Extraction };
-  std::atomic<ConfirmedMode> g_mp_confirmed{ConfirmedMode::None};
-
-  void AskMultiplayer(PPCContext &ctx, uint8_t *base, uint32_t view, bool extraction)
-  {
-    const bool ru = ao2::lang::Russian();
-    const std::string title = extraction ? (ru ? "ЭВАКУАЦИЯ" : "EXTRACTION") : (ru ? "ПРОТИВОСТОЯНИЕ" : "VERSUS");
-    const std::string line1 = ru ? "Этот режим запускается из отдельного файла .exe."
-                                 : "This mode uses a separate .exe file.";
-    const std::string line2 = ru ? "Игра автоматически перезапустится за несколько секунд."
-                                 : "The game will restart automatically in a few seconds.";
-    const auto mode = extraction ? ConfirmedMode::Extraction : ConfirmedMode::Versus;
-    auto fallback = [=]() {
-      ao2::dialog::Spec spec;
-      spec.title = title;
-      spec.lines = {line1, line2};
-      spec.ok = ru ? "ОК" : "OK";
-      spec.cancel = ru ? "ОТМЕНА" : "CANCEL";
-      spec.done = [mode](bool ok) {
-        if (ok) g_mp_confirmed = mode;
-      };
-      ao2::dialog::Show("mp_restart", std::move(spec));
-    };
-    if (!REXCVAR_GET(ao2_game_popups))
-    {
-      fallback();
-      return;
-    }
-    const auto message = line1 + " " + line2;
-    OpenGamePopup(ctx, base, view, ru ? ao2::lang::GameText(title) : title,
-                  ru ? ao2::lang::GameText(message) : message, 2 /* PopupType_OkCancel */, kRestartPopupId,
-                  fallback, [mode](int button) {
-                    if (button == 0) g_mp_confirmed = mode;
-                  });
-  }
-
   void AskQuit(PPCContext &ctx, uint8_t *base, uint32_t view)
   {
     if (g_popup.open)
@@ -2353,6 +2315,7 @@ namespace ao2::menumouse
       ao2::subs::RadioPlaybackStopped();
     radio_screen = in_radio_screen;
     radio_playing = playing_radio;
+    if (top && (top->name == kTitleScreen || top->name == kMainMenu)) ao2::mp::MenuReady();
     ao2::split::OnTopScreen(top && (top->name == kMainMenu || top->name == kCampaignMenu),
                             top && top->name == "AO3Screens.F13_Save");
     // Both players have their devices and player 2 is signed in: what
@@ -2865,18 +2828,9 @@ namespace ao2::menumouse
       changed = true;
     }
     // F01 button IDs 1 and 2 use resizableRight_(ID + 3).
-    const auto confirmed = g_mp_confirmed.exchange(ConfirmedMode::None);
-    if (confirmed != ConfirmedMode::None)
-    {
-      // F01 can still be inactive after PopupClosed. TU3 LoadMultiplayer
-      // only reads r4 (0 = Versus, 1 = Extraction) and sets the launch flags.
-      ao2::guest::Call(ctx, base, 0x824BBEE0, ao2::guest::ScratchStack(ctx), 0,
-                       confirmed == ConfirmedMode::Extraction);
-      g_a_held = true;
-    }
     {
       bool a = (buttons & kButtonA) != 0;
-      if (confirmed == ConfirmedMode::None && a && !g_versus_a && !g_popup.open && top_menu &&
+      if (a && !g_versus_a && !g_popup.open && top_menu &&
           top_menu->name == kMainMenu && !g_exit.highlighted)
       {
         int sel = int(Number(ctx, base, top_menu->view, kScreen + ".mCurrentSelection", -1.0));
@@ -2889,7 +2843,9 @@ namespace ao2::menumouse
           g_click_until = 0;
           if (ao2::mp::Available())
           {
-            AskMultiplayer(ctx, base, top_menu->view, holder.s == "resizableRight_5");
+            // TU3 LoadMultiplayer: r4 selects Versus (0) or Extraction (1).
+            ao2::guest::Call(ctx, base, 0x824BBEE0, ao2::guest::ScratchStack(ctx), 0,
+                             holder.s == "resizableRight_5");
           }
           else if (REXCVAR_GET(ao2_game_popups))
           {

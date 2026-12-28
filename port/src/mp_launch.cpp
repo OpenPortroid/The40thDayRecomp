@@ -1,6 +1,7 @@
 // Both titles use this executable. A fresh process isolates guest address
 // spaces and the threads the SDK may leave behind during TerminateTitle.
 #include "mp_mode.h"
+#include "gpu/native/native_graphics_system.h"
 #include <rex/filesystem.h>
 #include "mp_launch.h"
 
@@ -11,7 +12,7 @@
 
 #include <windows.h>
 
-#include <atomic>
+#include <mutex>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -23,10 +24,17 @@
 namespace
 {
   std::filesystem::path game_root;
-  std::atomic<bool> switching{false};
+  std::mutex switch_mutex;
+  bool switching = false;
+  // Published by StartMode before the guest starts its normal title shutdown.
+  HANDLE curtain_ready = nullptr, incoming_process = nullptr;
+  ULONGLONG switch_start = 0;
   bool StartMode(bool versus)
   {
-    if (switching.exchange(true)) return true;
+    std::lock_guard lock(switch_mutex);
+    if (switching) return true;
+    switch_start = GetTickCount64();
+    REXLOG_INFO("mp_launch: switching to {}", versus ? "Versus" : "campaign");
     const auto exe = rex::filesystem::GetExecutablePath();
     std::wstring cmd = L"\"" + exe.wstring() + L"\"";
     // Only pass settings understood by both titles. Never forward a campaign
@@ -50,6 +58,12 @@ namespace
       if (!value.empty()) append(rex::to_path(std::string("--") + key + "=" + value).wstring());
     }
     cmd += L" --ao2_relaunch_wait_pid=" + std::to_wstring(GetCurrentProcessId());
+    HWND game = static_cast<HWND>(ao2::gpu::PresentWindow());
+    HANDLE ready = nullptr;
+    if (game && GetForegroundWindow() == game && !IsIconic(game))
+    {
+      ready = CreateEventW(nullptr, TRUE, FALSE, ao2::mp::TransitionEvent(GetCurrentProcessId()).c_str());
+    }
     STARTUPINFOW si = {sizeof(si)};
     if (GetEnvironmentVariableW(L"SDL_WINDOW_ACTIVATE_WHEN_SHOWN", nullptr, 0) > 0)
     {
@@ -60,13 +74,21 @@ namespace
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
     {
       const auto error = GetLastError();
-      switching = false;
+      if (ready) CloseHandle(ready);
       REXLOG_ERROR("mp_launch: failed to switch modes ({})", error);
       return false;
     }
     REXLOG_INFO("mp_launch: started {} (pid {})", versus ? "Versus" : "campaign", pi.dwProcessId);
+    if (ready)
+    {
+      // Let the guest shut down while the child loads and fades in its artwork.
+      curtain_ready = ready;
+      incoming_process = pi.hProcess;
+    }
+    else
+      CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
+    switching = true;
     return true;
   }
 
@@ -90,10 +112,19 @@ namespace ao2::mp
 {
   void FinishSwitch()
   {
+    std::lock_guard lock(switch_mutex);
     if (!switching) return;
     // The guest main thread has exited. Follow the SDK window-close path:
     // TerminateTitle may have left workers holding renderer or heap locks.
-    REXLOG_INFO("mp_launch: previous guest stopped");
+    if (curtain_ready)
+    {
+      HANDLE handles[] = {curtain_ready, incoming_process};
+      const auto result = WaitForMultipleObjects(2, handles, FALSE, 3000);
+      CloseHandle(curtain_ready);
+      CloseHandle(incoming_process);
+      if (result != WAIT_OBJECT_0) REXLOG_WARN("mp_launch: transition unavailable ({})", result);
+    }
+    REXLOG_INFO("mp_launch: previous guest stopped, handoff {} ms", GetTickCount64() - switch_start);
     rex::FlushLogging();
     std::_Exit(0);
   }

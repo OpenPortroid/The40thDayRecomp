@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "../../game_language.h"
+#include "../../mp_launch.h"
 #include "renderer.h"
 #include "shader_cache.h"
 
@@ -176,7 +177,7 @@ namespace ao2::gpu
         if (panel)
           InvalidateRect(panel, nullptr, FALSE);
       }
-      if (!tried_panel && owner &&
+      if (!tried_panel && owner && !ao2::mp::TransitionVisible() &&
           std::chrono::steady_clock::now() - start > std::chrono::milliseconds(350))
       {
         tried_panel = true;

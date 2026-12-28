@@ -1,4 +1,5 @@
 #include "mp_ui.h"
+#include "../../src/mp_launch.h"
 #include "mp_mouse.h"
 #include "guest_call.h"
 #include "steam_net.h"
@@ -399,6 +400,7 @@ void EndFrame() {
     layout.clear();
   }
   bool menu = optionsActive || now - lastMenu < 250ms;
+  if (menu) ao2::mp::MenuReady();
   if (visible.exchange(menu) != menu && menu)
     REXLOG_INFO("MP menu: {} rows, selected {}, main {}", rows.size(), selected,
                 Main());

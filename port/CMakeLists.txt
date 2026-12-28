@@ -181,7 +181,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 if(WIN32)
-    target_link_libraries(ao40recomp PRIVATE d3d12 dxgi d3dcompiler ws2_32 iphlpapi synchronization dbghelp pdh gdi32 winmm)
+    target_link_libraries(ao40recomp PRIVATE d3d12 dxgi d3dcompiler ws2_32 iphlpapi synchronization dbghelp pdh gdi32 winmm gdiplus windowscodecs ole32)
 
     # Use the redistributable compiler under Wine, where the built-in HLSL compiler differs from FXC.
     set(AO40_FXC_REDIST "$ENV{WindowsSdkDir}/Redist/D3D/x64/d3dcompiler_47.dll"

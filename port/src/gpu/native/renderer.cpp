@@ -11,6 +11,7 @@
 // - Index data is copied (with endian swap / primitive conversion) per draw.
 #include "renderer.h"
 #include "mp_mode.h"
+#include "mp_launch.h"
 
 #include <windows.h>
 
@@ -592,6 +593,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       uint64_t prewarm_frame = ~0ull;
       uint32_t prewarm_created = 0;
       uint32_t prewarm_scanned_jobs = ~0u;
+      bool defer_catalog = false;
       std::chrono::steady_clock::time_point prewarm_start;
       bool prewarm_logged = false;
       std::mutex pso_mutex;
@@ -4054,7 +4056,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       {
         return it->second.Get();
       }
-      if (REXCVAR_GET(ao2_native_gpu_async_pipelines) && !g_trace)
+      // During a switch the bulk queue is paused. Create just the requested
+      // menu PSOs inline so a missing pipeline never drops the first UI draw.
+      if (!g.defer_catalog && REXCVAR_GET(ao2_native_gpu_async_pipelines) && !g_trace)
       {
         // A previous draw may have requested this PSO early in a long
         // frame. Adopt completed work before dropping another draw.
@@ -4417,6 +4421,18 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       }
       g.prewarm_frame = g.frame_number;
       CollectPipelines();
+      if (g.defer_catalog)
+      {
+        // The curtain fades out on menu detection, with its own timeout.
+        // Explicit blocking precompilation must always be able to drain.
+        if (background && ao2::mp::TransitionVisible() &&
+            std::chrono::steady_clock::now() - g.prewarm_start < std::chrono::seconds(8))
+          return;
+        g.defer_catalog = false;
+        NativeLog("mode switch: resuming catalog after %.3f s, %zu pipelines ready\n",
+                  std::chrono::duration<double>(std::chrono::steady_clock::now() - g.prewarm_start).count(),
+                  g.pipelines.size());
+      }
       if (g.waiting_pipelines.empty())
       {
         if (!g.prewarm_logged && g.pso_queued.empty() && !g.prewarm_compiled.empty() &&
@@ -8951,6 +8967,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
   uint32_t RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog, bool multiplayer)
   {
     g.prewarm_start = std::chrono::steady_clock::now();
+    g.defer_catalog = ao2::mp::TransitionVisible();
     // Both guest images inherit the same working directory. DXBC can
     // be shared by content, but learned pipeline lists are mode-specific.
     g.storage_path = multiplayer ? "shader_cache/pipelines_mp.bin" : "shader_cache/pipelines.bin";

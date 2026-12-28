@@ -11,6 +11,9 @@ namespace ao2::mp
   // At start: when the game started itself again, waits for the old process to end.
   void WaitForPreviousProcess();
   void FinishSwitch();
+  bool TransitionVisible();
+  void MenuReady();
+  std::wstring TransitionEvent(unsigned long pid);
   // Any thread: the port's window reporting missing Versus files (when the
   // game's own popup could not be opened, menu_mouse.cpp).
   void ShowVersusNotice();
