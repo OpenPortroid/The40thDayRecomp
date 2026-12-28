@@ -1700,8 +1700,8 @@ namespace
                      L("Mouse speed while aiming, relative to the normal speed.",
                        "Скорость мыши при прицеливании относительно обычной."),
                      0.1, 3.0, "%.2f", 0.01, 1.0, true);
-      AO2_SLIDER_ROW(ao2_mouse_stick_sensitivity, L("Mouse in vehicles and turrets", "Мышь в технике и турелях"),
-                     L("Mouse speed where it acts as the right stick.", "Скорость мыши там, где она работает как правый стик."),
+      AO2_SLIDER_ROW(ao2_mouse_stick_sensitivity, L("Turret sensitivity", "Чувствительность турели"),
+                     L("Adjusts how fast the turret turns when you move the mouse.", "Настраивает скорость поворота турели при движении мышью."),
                      0.25, 3.0, "%.2f", 0.01, 1.0, true);
       AO2_TOGGLE_ROW(ao2_mouse_invert_y, L("Invert Y axis", "Инверсия оси Y"),
                      L("Moving the mouse up looks down.", "Мышь вверх - взгляд вниз."), true);

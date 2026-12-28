@@ -501,8 +501,8 @@ namespace AO40Launcher
               "Maus nach oben blickt nach unten (zusätzlich zur Invertierung im Spiel selbst).",
               "Ratón hacia arriba mira hacia abajo (además del ajuste de inversión del propio juego).",
               "Mouse in alto guarda in basso (in aggiunta all'inversione impostata nel gioco).");
-            a("Mouse in vehicles and turrets", "Мышь в технике и турелях", "Souris dans véhicules et tourelles",
-              "Maus in Fahrzeugen und Geschützen", "Ratón en vehículos y torretas", "Mouse su veicoli e torrette");
+            a("Turret sensitivity", "Чувствительность турели", "Sensibilité de la tourelle",
+              "Geschützempfindlichkeit", "Sensibilidad de la torreta", "Sensibilità della torretta");
 
             // --- Keyboard, Gamepad, Split-screen ---
             a("KEYBOARD", "КЛАВИАТУРА", "CLAVIER", "TASTATUR", "TECLADO", "TASTIERA");
@@ -814,6 +814,24 @@ namespace AO40Launcher
             a("PASTE", "ВСТАВИТЬ", "COLLER", "EINFÜGEN", "PEGAR", "INCOLLA");
 
             // --- Network: the connection check (NatCheck) ---
+            a("Steam is running. You are signed in.", "Steam запущен. Вход в аккаунт выполнен.",
+              "Steam est lancé. Tu es connecté à ton compte.", "Steam läuft. Du bist angemeldet.",
+              "Steam está abierto. Has iniciado sesión.", "Steam è in esecuzione. Accesso effettuato.");
+            a("Steam is not running. Start Steam and sign in.", "Steam не запущен. Откройте Steam и войдите в аккаунт.",
+              "Steam est fermé. Lance Steam et connecte-toi.", "Steam läuft nicht. Starte Steam und melde dich an.",
+              "Steam está cerrado. Abre Steam e inicia sesión.", "Steam non è in esecuzione. Avvia Steam e accedi.");
+            a("Steam is running. Sign in to your account.", "Steam запущен. Войдите в аккаунт.",
+              "Steam est lancé. Connecte-toi à ton compte.", "Steam läuft. Melde dich an.",
+              "Steam está abierto. Inicia sesión.", "Steam è in esecuzione. Accedi al tuo account.");
+            a("Could not check Steam. Open the Steam client and try again.", "Не удалось проверить Steam. Откройте клиент Steam и повторите проверку.",
+              "Vérification impossible. Ouvre Steam et réessaie.", "Prüfung fehlgeschlagen. Öffne Steam und versuche es erneut.",
+              "No se pudo comprobar Steam. Abre Steam y vuelve a intentarlo.", "Verifica non riuscita. Apri Steam e riprova.");
+            a("Checks whether Steam is running and you are signed in. This does not test access to online lobbies.",
+              "Проверяет, запущен ли Steam и выполнен ли вход в аккаунт. Доступ к сетевым лобби не проверяется.",
+              "Vérifie si Steam est lancé et si tu es connecté à ton compte. L’accès aux salons en ligne n’est pas testé.",
+              "Prüft, ob Steam läuft und du angemeldet bist. Der Zugriff auf Online-Lobbys wird nicht geprüft.",
+              "Comprueba si Steam está abierto y has iniciado sesión. No comprueba el acceso a las salas en línea.",
+              "Verifica se Steam è in esecuzione e se hai effettuato l’accesso. Non verifica l’accesso alle lobby online.");
             a("Connection check", "Проверка связи", "Test de connexion", "Verbindungstest", "Prueba de conexión", "Test di connessione");
             a("CHECK", "ПРОВЕРИТЬ", "TESTER", "PRÜFEN", "PROBAR", "VERIFICA");
             a("Finds out whether your router lets the game go straight to the partner (NAT) and measures the ping to " +
@@ -943,18 +961,12 @@ namespace AO40Launcher
               "El nombre que ve tu compañero (hasta 15 caracteres). Vacío: el nombre del equipo.",
               "Il nome che vede il tuo compagno (fino a 15 caratteri). Vuoto: il nome del computer.");
             a("Network", "Сеть", "Réseau", "Netzwerk", "Red", "Rete");
-            a("Play with anyone on the internet through the OpenPortroid server (openportroid.com). No VPN, no open ports: " +
-              "the server connects the two games directly or passes the game through itself.",
-              "Игра с кем угодно через интернет через сервер OpenPortroid (openportroid.com). Без VPN и открытых портов: " +
-              "сервер соединит две игры напрямую или пропустит игру через себя.",
-              "Jouer avec n'importe qui sur Internet via le serveur OpenPortroid (openportroid.com). Sans VPN ni ports ouverts : " +
-              "le serveur relie les deux jeux directement ou fait passer la partie par lui-même.",
-              "Mit jedem im Internet über den OpenPortroid-Server (openportroid.com) spielen. Ohne VPN und offene Ports: " +
-              "der Server verbindet beide Spiele direkt oder leitet das Spiel über sich.",
-              "Juega con cualquiera por internet a través del servidor OpenPortroid (openportroid.com). Sin VPN ni puertos abiertos: " +
-              "el servidor conecta los dos juegos directamente o pasa la partida a través de sí mismo.",
-              "Gioca con chiunque su internet tramite il server OpenPortroid (openportroid.com). Senza VPN né porte aperte: " +
-              "il server collega i due giochi direttamente o fa passare la partita attraverso sé.");
+            a("Both players select OpenPortroid and choose different player names. Start online co-op in Campaign and invite your partner by name. No VPN or port forwarding needed.",
+              "Оба игрока выбирают OpenPortroid и указывают разные имена. В кампании начните совместную игру по сети и пригласите напарника по имени. VPN и проброс портов не нужны.",
+              "Choisissez tous les deux OpenPortroid et des pseudos différents. Lance une partie en coopération en ligne dans la campagne et invite ton partenaire par son pseudo. Pas besoin de VPN ni de redirection de ports.",
+              "Wählt beide OpenPortroid und unterschiedliche Spielernamen. Starte eine Online-Koop-Partie in der Kampagne und lade deinen Partner über seinen Namen ein. VPN und Portfreigaben sind nicht nötig.",
+              "Ambos jugadores eligen OpenPortroid y nombres distintos. Inicia una partida cooperativa en línea en la campaña e invita a tu compañero por su nombre. No necesitas VPN ni abrir puertos.",
+              "Entrambi i giocatori scelgono OpenPortroid e nomi diversi. Avvia una partita cooperativa online nella campagna e invita il tuo compagno per nome. Non servono VPN né porte aperte.");
             a("NETWORK FOR CO-OP AND ONLINE PLAY", "СЕТЬ ДЛЯ КООПЕРАТИВА И ОНЛАЙН-ИГРЫ", "RÉSEAU POUR LA COOP ET LE JEU EN LIGNE",
               "NETZWERK FÜR KOOP UND ONLINE-SPIEL", "RED PARA COOPERATIVO Y JUEGO EN LÍNEA", "RETE PER COOPERATIVA E GIOCO ONLINE");
             a("Server online", "Сервер в сети", "Serveur en ligne", "Server online", "Servidor en línea", "Server online");
@@ -965,12 +977,18 @@ namespace AO40Launcher
               "El servidor no responde", "Il server non risponde");
             a("Checking the server…", "Проверка сервера…", "Vérification du serveur…", "Server wird geprüft…",
               "Comprobando el servidor…", "Controllo del server…");
-            a("Play through Steam with Steam friends and anyone in this game's Steam lobbies: no VPN, no open ports. Steam must be running. On the local network the host is found automatically.",
-              "Игра через Steam с друзьями из Steam и с кем угодно из Steam-лобби этой игры: без VPN и открытых портов. Steam должен быть запущен. В локальной сети хост находится сам.",
-              "Jouer via Steam avec tes amis Steam et n'importe qui dans les salons Steam de ce jeu : sans VPN ni ports ouverts. Steam doit être lancé. Sur le réseau local, l'hôte est trouvé automatiquement.",
-              "Über Steam mit Steam-Freunden und jedem in den Steam-Lobbys dieses Spiels spielen: ohne VPN oder offene Ports. Steam muss laufen. Im lokalen Netz wird der Host automatisch gefunden.",
-              "Jugar a través de Steam con tus amigos de Steam y con cualquiera en los lobbies de Steam de este juego: sin VPN ni puertos abiertos. Steam debe estar abierto. En la red local el anfitrión se encuentra solo.",
-              "Gioca tramite Steam con gli amici di Steam e con chiunque nelle lobby Steam di questo gioco: senza VPN né porte aperte. Steam deve essere avviato. Nella rete locale l'host viene trovato da solo.");
+            a("Start Steam before launching the game. Play with friends or join a public lobby. No VPN or port forwarding needed.",
+              "Запустите Steam перед игрой. Играйте с друзьями или заходите в открытые лобби. VPN и проброс портов не нужны.",
+              "Lance Steam avant le jeu. Joue avec tes amis ou rejoins un salon public. Pas besoin de VPN ni de redirection de ports.",
+              "Starte Steam vor dem Spiel. Spiele mit Freunden oder tritt einer öffentlichen Lobby bei. Kein VPN oder Portfreigaben nötig.",
+              "Abre Steam antes de iniciar el juego. Juega con amigos o entra en una sala pública. No necesitas VPN ni abrir puertos.",
+              "Avvia Steam prima del gioco. Gioca con gli amici o entra in una lobby pubblica. Non servono VPN né porte aperte.");
+            a("Both players select Steam. The host starts an online co-op session in Campaign. The other player can join via the Steam friends list or the in-game server list.",
+              "Оба игрока выбирают Steam. Хост запускает сетевую совместную игру в кампании. Второй игрок подключается через список друзей Steam или список серверов в игре.",
+              "Les deux joueurs choisissent Steam. L’hôte lance une partie en coopération en ligne dans la campagne. L’autre joueur le rejoint via les amis Steam ou la liste des serveurs du jeu.",
+              "Beide wählen Steam. Der Host startet eine Online-Koop-Partie in der Kampagne. Der zweite Spieler tritt über die Steam-Freundesliste oder die Serverliste im Spiel bei.",
+              "Ambos jugadores eligen Steam. El anfitrión inicia una partida cooperativa en línea en la campaña. El otro jugador se une desde la lista de amigos de Steam o de servidores del juego.",
+              "Entrambi i giocatori scelgono Steam. L’host avvia una partita cooperativa online nella campagna. Il secondo giocatore si unisce dalla lista amici di Steam o dalla lista dei server nel gioco.");
             a("The local network or a VPN (Radmin VPN, ZeroTier...). The host is found automatically; " +
               "if it is not, enter its address in the settings.",
               "Локальная сеть или VPN (Radmin VPN, ZeroTier...). Хост находится сам; " +
@@ -1429,12 +1447,12 @@ namespace AO40Launcher
               "Das Spiel aus Ihrem Disc-Image installieren oder Zusatzinhalte (DLC) hinzufügen.",
               "Instalar el juego desde tu imagen de disco o añadir contenido descargable (DLC).",
               "Installa il gioco dalla tua immagine disco o aggiungi contenuti scaricabili (DLC).");
-            a("Where the camera cannot be turned directly (turrets, vehicles, menus, online co-op) the mouse acts as the right stick; this is its sensitivity.",
-              "Там, где камеру нельзя повернуть напрямую (турели, техника, меню, сетевой кооператив), мышь работает как правый стик; это её чувствительность.",
-              "Là où la caméra ne peut pas être tournée directement (tourelles, véhicules, menus, coop en ligne), la souris agit comme le stick droit ; voici sa sensibilité.",
-              "Wo die Kamera nicht direkt gedreht werden kann (Geschütze, Fahrzeuge, Menüs, Online-Koop), wirkt die Maus als rechter Stick; das ist ihre Empfindlichkeit.",
-              "Donde la cámara no se puede girar directamente (torretas, vehículos, menús, cooperativo en línea), el ratón actúa como el stick derecho; esta es su sensibilidad.",
-              "Dove la telecamera non si può girare direttamente (torrette, veicoli, menu, cooperativa online) il mouse fa da levetta destra; questa è la sua sensibilità.");
+            a("Adjusts how fast the turret turns when you move the mouse.",
+              "Настраивает скорость поворота турели при движении мышью.",
+              "Règle la vitesse de rotation de la tourelle quand tu déplaces la souris.",
+              "Legt fest, wie schnell sich das Geschütz bei Mausbewegungen dreht.",
+              "Ajusta la velocidad de giro de la torreta al mover el ratón.",
+              "Regola la velocità di rotazione della torretta quando muovi il mouse.");
             a("Writes coop_debug.log in the game folder: the online co-op lobby, for investigating connection problems.",
               "Пишет coop_debug.log в папке игры: работа лобби сетевого кооператива, для разбора проблем с подключением.",
               "Écrit coop_debug.log dans le dossier du jeu : le salon de la coop en ligne, pour étudier les problèmes de connexion.",

@@ -223,6 +223,17 @@ namespace AO40Launcher
             {
                 pad.Poll(Form.ActiveForm == this);
                 TickCapture();
+                if (screen == UiScreen.Settings && tabNames[tab] == "NETWORK" &&
+                    S["net_mode"] == "steam" && DateTime.UtcNow >= nextSteamCheck)
+                {
+                    string previous = steamStatus;
+                    CheckSteam();
+                    if (previous != steamStatus)
+                    {
+                        LayoutRows(false);
+                        Invalidate();
+                    }
+                }
                 if (pad.Connected != padConnected || UpdateBusy)
                 {
                     padConnected = pad.Connected;
@@ -654,7 +665,7 @@ namespace AO40Launcher
             instSel = s;
             if (scr == UiScreen.Settings && tabNames[tab] == "NETWORK")
             {
-                NatCheck.Wait(15000); // the connection check's result, not "Checking…"
+                if (S["net_mode"] != "steam") NatCheck.Wait(15000); // the connection check's result, not "Checking…"
             }
             LayoutRows();
             if (SnapshotHover != null)
@@ -995,9 +1006,9 @@ namespace AO40Launcher
                 Toggle("Invert Y axis", "invert_y", "Mouse up looks down (on top of the inversion setting in the game itself)."),
                 new Row
                 {
-                    Kind = RowKind.Slider, Label = "Mouse in vehicles and turrets", Key = "stick_sens", Min = 0.25, Max = 3, Step = 0.01,
+                    Kind = RowKind.Slider, Label = "Turret sensitivity", Key = "stick_sens", Min = 0.25, Max = 3, Step = 0.01,
                     Format = times,
-                    Desc = "Where the camera cannot be turned directly (turrets, vehicles, menus, online co-op) the mouse acts as the right stick; this is its sensitivity."
+                    Desc = "Adjusts how fast the turret turns when you move the mouse."
                 },
                 Toggle("Toggle aim", "toggle_aim", "Press once to aim and again to stop aiming."),
                 Toggle("Smooth camera on the run", "dash_smooth", "Smooths camera turns while sprinting."),
@@ -1076,9 +1087,7 @@ namespace AO40Launcher
                     Kind = RowKind.Choice, Label = "Network", Key = "net_mode",
                     Values = Game.SteamAvailable ? new[] { "openportroid", "steam" } : new[] { "openportroid" },
                     Names = Game.SteamAvailable ? new[] { "OPENPORTROID", "STEAM" } : new[] { "OPENPORTROID" },
-                    Desc = Game.SteamAvailable
-                        ? "OpenPortroid: play with anyone on the internet through the OpenPortroid server, no VPN or open ports. Steam: Steam friends and lobbies through Steam (Steam must be running), and the local network."
-                        : "OpenPortroid: play with anyone on the internet through the OpenPortroid server, no VPN or open ports. Steam is not available yet."
+                    Desc = NetHints[0]
                 },
                 new Row
                 {
@@ -1099,7 +1108,9 @@ namespace AO40Launcher
                 {
                     Kind = RowKind.Info,
                     Visible = () => S["net_mode"] == "lan" || S["net_mode"] == "steam",
-                    Text = () => L.T("The role is chosen automatically: on Play the launcher looks for a host on the local network. If one is " +
+                    Text = () => S["net_mode"] == "steam"
+                        ? L.T("Both players select Steam. The host starts an online co-op session in Campaign. The other player can join via the Steam friends list or the in-game server list.")
+                        : L.T("The role is chosen automatically: on Play the launcher looks for a host on the local network. If one is " +
                                      "found you join it, otherwise you become the host. The second player presses Play a few seconds after " +
                                      "the first player's game has started. Then, in the game: Campaign → Online Private Co-op (the host invites, " +
                                      "the partner accepts with F6) or Online Public Co-op.")
@@ -1110,12 +1121,17 @@ namespace AO40Launcher
             Row netRow = online.First(r => r.Key == "net_mode");
             online.Remove(netRow);
             online.Insert(0, netRow);
-            // Under it, whether OpenPortroid suits this PC (NatCheck): NAT type and the server's ping.
+            // Keep the status and check button in the same positions for both modes.
             online.Insert(1, new Row
             {
                 Kind = RowKind.Info,
                 Text = () =>
                 {
+                    if (S["net_mode"] == "steam")
+                    {
+                        if (steamStatus == null) CheckSteam();
+                        return L.T(steamStatus);
+                    }
                     bool running;
                     var r = NatCheck.Get(RedrawLater, out running);
                     return NatCheck.Text(r, running);
@@ -1124,14 +1140,29 @@ namespace AO40Launcher
             online.Insert(2, new Row
             {
                 Kind = RowKind.Button, Label = "Connection check", ButtonText = () => "CHECK",
+                Visible = () => S["net_mode"] != "steam",
                 Click = () =>
                 {
                     NatCheck.Recheck(RedrawLater);
+                    LayoutRows(false);
                     Invalidate();
                 },
                 Desc = "Finds out whether your router lets the game go straight to the partner (NAT) and measures the ping to " +
                        "the OpenPortroid server, which carries the game when it cannot go straight. Asks two public STUN " +
                        "servers (Cloudflare, Google) for your address as they see it."
+            });
+
+            online.Insert(3, new Row
+            {
+                Kind = RowKind.Button, Label = "Connection check", ButtonText = () => "CHECK",
+                Visible = () => S["net_mode"] == "steam",
+                Click = () =>
+                {
+                    CheckSteam();
+                    LayoutRows(false);
+                    Invalidate();
+                },
+                Desc = "Checks whether Steam is running and you are signed in. This does not test access to online lobbies."
             });
 
             // Extras
@@ -1762,11 +1793,54 @@ namespace AO40Launcher
         // the game as a partner if one answered, otherwise as the host.
         // The player name's state on the OpenPortroid server, under the name on the Network page.
         // From a background thread: redraw on the UI thread.
+        string steamStatus;
+        DateTime nextSteamCheck;
+
+        void CheckSteam()
+        {
+            nextSteamCheck = DateTime.UtcNow.AddSeconds(2);
+            steamStatus = SteamClientStatus();
+        }
+
+        // Read the local session without initializing Steamworks or starting a game.
+        static string SteamClientStatus()
+        {
+            const string stopped = "Steam is not running. Start Steam and sign in.";
+            const string unknown = "Could not check Steam. Open the Steam client and try again.";
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam\ActiveProcess"))
+                {
+                    int pid = key == null ? 0 : (key.GetValue("pid") as int? ?? 0);
+                    if (pid <= 0) return stopped;
+                    using (var process = System.Diagnostics.Process.GetProcessById(pid))
+                    {
+                        if (!string.Equals(process.ProcessName, "steam", StringComparison.OrdinalIgnoreCase) || process.HasExited)
+                            return stopped;
+                    }
+                    return (key.GetValue("ActiveUser") as int? ?? 0) != 0
+                        ? "Steam is running. You are signed in."
+                        : "Steam is running. Sign in to your account.";
+                }
+            }
+            catch (ArgumentException) { return stopped; } // stale PID
+            catch (InvalidOperationException) { return stopped; }
+            catch (System.ComponentModel.Win32Exception) { return unknown; }
+            catch (System.Security.SecurityException) { return unknown; }
+            catch (UnauthorizedAccessException) { return unknown; }
+            catch (IOException) { return unknown; }
+        }
+
         void RedrawLater()
         {
             try
             {
-                BeginInvoke((Action)Invalidate);
+                BeginInvoke((Action)(() =>
+                {
+                    if (screen == UiScreen.Settings && tabNames[tab] == "NETWORK" && S["net_mode"] != "steam")
+                        LayoutRows(false);
+                    Invalidate();
+                }));
             }
             catch (InvalidOperationException)
             {
@@ -2878,9 +2952,8 @@ namespace AO40Launcher
         static readonly string[] NetNames = { "OPENPORTROID", "STEAM" };
         static readonly string[] NetHints =
         {
-            "Play with anyone on the internet through the OpenPortroid server (openportroid.com). No VPN, no open ports: " +
-            "the server connects the two games directly or passes the game through itself.",
-            "Play through Steam with Steam friends and anyone in this game's Steam lobbies: no VPN, no open ports. Steam must be running. On the local network the host is found automatically.",
+            "Both players select OpenPortroid and choose different player names. Start online co-op in Campaign and invite your partner by name. No VPN or port forwarding needed.",
+            "Start Steam before launching the game. Play with friends or join a public lobby. No VPN or port forwarding needed.",
         };
         const string SteamLockedHint = "Steam is not available yet: it comes in a later version. Until then play online through OpenPortroid.";
 
@@ -3187,7 +3260,7 @@ namespace AO40Launcher
                 }
                 else if (cur.Desc != null)
                 {
-                    Note(g, aside, null, L.T(cur.Desc), RowMeta(cur), aside.Height);
+                    Note(g, aside, null, L.T(cur.Key == "net_mode" && S["net_mode"] == "steam" ? NetHints[1] : cur.Desc), RowMeta(cur), aside.Height);
                 }
             }
             DrawMotionShade(g, new RectangleF(ColX - 8, RowsTop, W - ColX + 8, PanelBottom - RowsTop), 65, 1 - intro);

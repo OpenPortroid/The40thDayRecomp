@@ -85,7 +85,7 @@ REXCVAR_DEFINE_BOOL(ao2_mouse_dash_smooth, true, "Input",
                     "and the camera eases there, instead of jumping across the window");
 REXCVAR_DEFINE_BOOL(ao2_mouse_invert_y, false, "Input", "Invert mouse Y");
 REXCVAR_DEFINE_DOUBLE(ao2_mouse_stick_sensitivity, 1.0, "Input",
-                      "Mouse sensitivity where it drives the right stick (turrets, vehicles, menus): full stick "
+                      "Mouse sensitivity where it drives the right stick (turrets, menus): full stick "
                       "speed at 1500 mouse counts per second / this")
     .range(0.01, 10.0);
 REXCVAR_DEFINE_BOOL(ao2_predict_camera, true, "Input",
