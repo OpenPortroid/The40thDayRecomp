@@ -321,16 +321,19 @@ namespace AO40Launcher
                 {
                     assets = Path.Combine(game.DirectoryName, assets);
                 }
-                string suffix = StartsVersus(extra) ? "_mp" : "";
-                var catalog = new FileInfo(Path.Combine(assets, "shader_prewarm" + suffix + ".bin"));
-                var learned = new FileInfo(Path.Combine(cache, "pipelines" + suffix + ".bin"));
-                if ((!catalog.Exists || catalog.Length <= 12) && (!learned.Exists || learned.Length <= 12))
-                    return false;
+                bool NeedsPreparation(string suffix)
+                {
+                    var catalog = new FileInfo(Path.Combine(assets, "shader_prewarm" + suffix + ".bin"));
+                    var learned = new FileInfo(Path.Combine(cache, "pipelines" + suffix + ".bin"));
+                    if ((!catalog.Exists || catalog.Length <= 12) && (!learned.Exists || learned.Length <= 12))
+                        return false;
 
-                var ready = new FileInfo(Path.Combine(cache, "startup" + suffix + ".ready"));
-                return !ready.Exists || ready.Length == 0 || ready.LastWriteTimeUtc < game.LastWriteTimeUtc ||
-                    (catalog.Exists && ready.LastWriteTimeUtc < catalog.LastWriteTimeUtc) ||
-                    !Directory.EnumerateFiles(cache, "*.dxbc").Any();
+                    var ready = new FileInfo(Path.Combine(cache, "startup" + suffix + ".ready"));
+                    return !ready.Exists || ready.Length == 0 || ready.LastWriteTimeUtc < game.LastWriteTimeUtc ||
+                        (catalog.Exists && ready.LastWriteTimeUtc < catalog.LastWriteTimeUtc) ||
+                        !Directory.EnumerateFiles(cache, "*.dxbc").Any();
+                }
+                return (!StartsVersus(extra) && NeedsPreparation("")) || NeedsPreparation("_mp");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
             {

@@ -27,21 +27,23 @@ try {
 
     Set-Content "$cache\test.dxbc" x
     Set-Content "$cache\startup.ready" x
-    Set-Content "$cache\pipelines_mp.bin" ('B' * 15)
     Test-ShaderOffer '' $false
+    Set-Content "$cache\pipelines_mp.bin" ('B' * 15)
+    Test-ShaderOffer '' $true
     Test-ShaderOffer '--versus' $true
     Test-ShaderOffer '--versus=on' $true
-    Test-ShaderOffer '--versus=false' $false
-    Test-ShaderOffer '--no-versus' $false
-    Test-ShaderOffer '--test="x --versus y"' $false
+    Test-ShaderOffer '--versus=false' $true
+    Test-ShaderOffer '--no-versus' $true
+    Test-ShaderOffer '--test="x --versus y"' $true
     Test-ShaderOffer '--versus --ao2_native_gpu_startup_precompile=false' $false
 
     Set-Content "$cache\startup_mp.ready" x
     Test-ShaderOffer '--versus' $false
+    Test-ShaderOffer '' $false
     Set-Content "$root\shader_prewarm_mp.bin" ('C' * 15)
     (Get-Item "$root\shader_prewarm_mp.bin").LastWriteTimeUtc = [datetime]::UtcNow.AddMinutes(1)
     Test-ShaderOffer '--versus' $true
-    Test-ShaderOffer '' $false
+    Test-ShaderOffer '' $true
 } finally {
     $resolved = (Resolve-Path -LiteralPath $root).Path
     if ($resolved -eq (Join-Path $temp $name)) {

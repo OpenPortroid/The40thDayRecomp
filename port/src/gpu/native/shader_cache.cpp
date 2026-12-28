@@ -321,7 +321,7 @@ namespace ao2::gpu
     }
   }
 
-  void ShaderCache::WorkerMain(bool draws_only)
+  void ShaderCache::WorkerMain(bool draws_only, bool drain)
   {
     SetThreadDescription(GetCurrentThread(), draws_only ? L"Native GPU draw shaders" : L"Native GPU shaders");
     // Give visible draws precedence over speculative catalog work.
@@ -334,6 +334,9 @@ namespace ao2::gpu
       bool catalog;
       {
         std::unique_lock lock(jobs_mutex_);
+        // The entire startup catalog is queued before temporary workers start.
+        if (drain && jobs_.empty())
+          return;
         auto &cv = draws_only ? draw_cv_ : jobs_cv_;
         cv.wait(lock, [this, draws_only] {
           return stop_ || !draw_jobs_.empty() || ((!draws_only || startup_) && !jobs_.empty());
@@ -390,8 +393,15 @@ namespace ao2::gpu
       std::lock_guard lock(jobs_mutex_);
       startup_ = enabled;
     }
-    if (enabled)
-      draw_cv_.notify_all();
+    if (!enabled)
+    {
+      startup_workers_.clear();
+      return;
+    }
+    draw_cv_.notify_all();
+    const auto target = std::min(std::thread::hardware_concurrency(), pending_count());
+    for (size_t i = workers_.size(); i < target; ++i)
+      startup_workers_.emplace_back([this] { WorkerMain(false, true); });
   }
 
   void ShaderCache::WaitIdle()

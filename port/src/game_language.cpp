@@ -37,6 +37,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "startup_messages.h"
 
 #include <algorithm>
 #include <bit>
@@ -474,7 +475,7 @@ namespace ao2::lang
       std::string package;
       if (!ReadFile(source, package))
         return false;
-      std::string built = build(package, dump_dir);
+      std::string built = startup::RunWhilePumping([&] { return build(package, dump_dir); });
       if (built.empty() || !WriteFile(target, built))
         return false;
       WriteFile(stamp_path, stamp);

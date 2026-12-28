@@ -5,6 +5,7 @@
 namespace ao2::gpu
 {
   class ShaderCache;
+  struct ShaderPrewarmCounts;
 
-  void FinishShaderPrewarm(ShaderCache &shaders, uint32_t total, void *owner, bool multiplayer);
+  void FinishShaderPrewarm(ShaderCache &shaders, const ShaderPrewarmCounts &counts, void *owner);
 }

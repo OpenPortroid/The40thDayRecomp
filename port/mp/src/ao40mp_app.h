@@ -45,6 +45,10 @@ public:
 
   void OnPreSetup(rex::RuntimeConfig &config) override
   {
+    // Blocking shader preparation can create the D3D12 device before OnPostSetup.
+    rex::cvar::LoadConfig(utils::SettingsDir() / "graphics.toml");
+    const auto settings = utils::SettingsDir() / "versus.toml";
+    if (std::filesystem::exists(settings)) rex::cvar::LoadConfig(settings);
     if (rex::cvar::GetFlagByName("ao2_native_gpu") == "on")
       config.graphics = ao2::gpu::CreateNativeGraphicsSystem(true);
   }

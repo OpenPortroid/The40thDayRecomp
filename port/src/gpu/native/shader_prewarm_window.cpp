@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "../../game_language.h"
+#include "../../startup_messages.h"
 #include "../../mp_launch.h"
 #include "renderer.h"
 #include "shader_cache.h"
@@ -155,8 +156,9 @@ namespace ao2::gpu
     }
   }
 
-  void FinishShaderPrewarm(ShaderCache &shaders, uint32_t total, void *owner, bool multiplayer)
+  void FinishShaderPrewarm(ShaderCache &shaders, const ShaderPrewarmCounts &counts, void *owner)
   {
+    const auto total = counts.total;
     if (!total)
       return;
 
@@ -165,12 +167,26 @@ namespace ao2::gpu
     Progress progress{0, total + RendererPendingPipelines(false), GetProgressText(lang::Code())};
     HWND panel = nullptr;
     bool tried_panel = false;
+    std::vector<std::jthread> pipeline_workers;
+    // The first advance creates the D3D12 device and built-in pipelines.
+    // Wait for that exclusive renderer work before touching its queues again.
+    bool first = true;
+    bool draining = false;
     for (;;)
     {
       const uint32_t compiling = shaders.pending_count();
-      const uint32_t pending = compiling + RendererPendingPipelines(true);
+      const uint32_t pipelines = first
+          ? startup::RunWhilePumping([] { return RendererPendingPipelines(true); })
+          : RendererPendingPipelines(true);
+      first = false;
+      const uint32_t pending = compiling + pipelines;
       if (!pending)
         break;
+      if (!compiling && !draining)
+      {
+        RendererDrainStartupPipelines(pipeline_workers);
+        draining = true;
+      }
       if (progress.done != progress.total - pending)
       {
         progress.done = progress.total - pending;
@@ -183,20 +199,7 @@ namespace ao2::gpu
         tried_panel = true;
         panel = OpenProgressWindow(static_cast<HWND>(owner), progress);
       }
-      if (panel)
-      {
-        // Avoid reentering the game's startup while its runtime is being constructed.
-        MSG message;
-        while (PeekMessageW(&message, panel, 0, 0, PM_REMOVE))
-        {
-          if (message.message == WM_QUIT)
-          {
-            PostQuitMessage(int(message.wParam));
-            break;
-          }
-          DispatchMessageW(&message);
-        }
-      }
+      startup::PumpMessages();
       if (compiling)
         shaders.WaitIdleFor(std::chrono::milliseconds(50));
       else
@@ -208,8 +211,10 @@ namespace ao2::gpu
     if (shaders.persisted_count() == total)
     {
       // The launcher retries its offer after a build or catalog update.
-      std::ofstream(multiplayer ? "shader_cache/startup_mp.ready" : "shader_cache/startup.ready")
-          << total << '\n';
+      if (counts.campaign)
+        std::ofstream("shader_cache/startup.ready") << counts.campaign << '\n';
+      if (counts.versus)
+        std::ofstream("shader_cache/startup_mp.ready") << counts.versus << '\n';
     }
     NativeLog("startup shader compilation: %u ready (%u from disk), %u failed in %.2f s\n",
               shaders.compiled_count(), shaders.disk_hits(), shaders.failed_count(),

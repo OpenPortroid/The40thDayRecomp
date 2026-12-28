@@ -4287,7 +4287,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       std::fflush(g.storage);
     }
 
-    void LoadStorage(ShaderCache &shaders, const std::filesystem::path &path, bool learned)
+    void LoadStorage(ShaderCache &shaders, const std::filesystem::path &path, bool learned,
+                     std::unordered_set<uint64_t> *extraShaders = nullptr,
+                     std::unordered_set<uint64_t> *extraPipelines = nullptr)
     {
       FILE *f = nullptr;
       if (_wfopen_s(&f, path.c_str(), L"rb"))
@@ -4318,6 +4320,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
             break;
           }
           const uint64_t id = StoredShaderId(st.type, st.hash, st.modification);
+          if (extraShaders) extraShaders->insert(id);
           if (learned)
           {
             g.stored_shaders.insert(id);
@@ -4335,7 +4338,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
           {
             break;
           }
-          if (g.stored_pipelines.insert(StoredPipelineId(sp)).second)
+          const auto id = StoredPipelineId(sp);
+          if (extraPipelines ? (!g.stored_pipelines.contains(id) && extraPipelines->insert(id).second)
+                             : g.stored_pipelines.insert(id).second)
           {
             g.prewarm_pipelines.push_back(sp);
           }
@@ -4354,13 +4359,20 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       }
     }
 
-    void PsoThreadMain()
+    unsigned BackgroundPsoThreads()
+    {
+      return std::thread::hardware_concurrency() >= 8 ? 2u : 1u;
+    }
+
+    void PsoThreadMain(bool drain)
     {
       for (;;)
       {
         State::PsoJob job;
         {
           std::unique_lock lock(g.pso_mutex);
+          if (drain && g.pso_jobs.empty())
+            return;
           g.pso_cv.wait(lock, [] { return !g.draw_pso_jobs.empty() || !g.pso_jobs.empty(); });
           auto &queue = g.draw_pso_jobs.empty() ? g.pso_jobs : g.draw_pso_jobs;
           job = queue.front();
@@ -4389,7 +4401,7 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       }
       for (auto &done : completed)
       {
-        g.pso_queued.erase(done.first);
+        const auto queued = g.pso_queued.extract(done.first);
         if (g.pipelines.find(done.first) != g.pipelines.end())
         {
           continue;
@@ -4402,7 +4414,9 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
                     (unsigned long long)vs->shader->ucode_data_hash(),
                     ps ? (unsigned long long)ps->shader->ucode_data_hash() : 0ull);
         }
-        else if (g.storage_loaded)
+        // Only a draw in this mode can teach its cache a new pipeline.
+        // Joint startup also builds PSOs belonging exclusively to Versus.
+        else if (g.storage_loaded && queued && queued.mapped())
         {
           RecordPipeline(done.first, vs, ps);
         }
@@ -4501,9 +4515,8 @@ float4 ps(VO i) : SV_Target { return i.c * t.Sample(smp, i.uv); }
       if (!g.pso_thread_started)
       {
         g.pso_thread_started = true;
-        std::thread(PsoThreadMain).detach();
-        if (std::thread::hardware_concurrency() >= 8)
-          std::thread(PsoThreadMain).detach();
+        for (unsigned i = 0; i < BackgroundPsoThreads(); ++i)
+          std::thread(PsoThreadMain, false).detach();
       }
       State::PsoJob job;
       job.key = key;
@@ -8964,7 +8977,8 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
 
   // ------------------------------------------------------------ Draw
 
-  uint32_t RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog, bool multiplayer)
+  ShaderPrewarmCounts RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog,
+                                                  bool multiplayer, bool includeVersus)
   {
     g.prewarm_start = std::chrono::steady_clock::now();
     g.defer_catalog = ao2::mp::TransitionVisible();
@@ -8977,7 +8991,18 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     {
       LoadStorage(shaders, catalog, false);
     }
-    // Resolve only after both files are loaded. Never trust pointer
+    const auto primary = uint32_t(g.prewarm_compiled.size());
+    uint32_t versus = multiplayer ? primary : 0;
+    if (!multiplayer && includeVersus)
+    {
+      // Share compiled objects without marking MP records as saved by the campaign.
+      std::unordered_set<uint64_t> mpShaders, mpPipelines;
+      LoadStorage(shaders, "shader_cache/pipelines_mp.bin", false, &mpShaders, &mpPipelines);
+      LoadStorage(shaders, catalog.parent_path() / "shader_prewarm_mp.bin", false, &mpShaders, &mpPipelines);
+      versus = uint32_t(mpShaders.size());
+      NativeLog("startup Versus: %u shaders, %zu additional pipelines\n", versus, mpPipelines.size());
+    }
+    // Resolve only after all files are loaded. Never trust pointer
     // fields from disk, including those from truncated learned caches.
     g.waiting_pipelines.reserve(g.prewarm_pipelines.size());
     for (uint32_t i = 0; i < g.prewarm_pipelines.size(); ++i)
@@ -8996,7 +9021,7 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
     g.storage_loaded = true;
     NativeLog("pipeline storage: %zu shaders, %zu pipelines to prepare\n", g.prewarm_compiled.size(),
               g.prewarm_pipelines.size());
-    return uint32_t(g.prewarm_compiled.size());
+    return {uint32_t(g.prewarm_compiled.size()), multiplayer ? 0u : primary, versus};
   }
 
   // During startup the command thread has not started yet. Drain the same
@@ -9010,6 +9035,16 @@ float4 ao_upsample(float4 pos : SV_Position) : SV_Target {
       PrewarmStep(nullptr);
     }
     return uint32_t(g.waiting_pipelines.size() + g.pso_queued.size());
+  }
+
+  // Once all shaders are ready, the PSO queue can only shrink. Helpers
+  // exit on an empty queue and are joined before the command thread starts.
+  void RendererDrainStartupPipelines(std::vector<std::jthread> &workers)
+  {
+    const auto target = std::min<size_t>(std::thread::hardware_concurrency(), g.pso_queued.size());
+    for (size_t i = BackgroundPsoThreads(); i < target; ++i)
+      workers.emplace_back(PsoThreadMain, true);
+    NativeLog("startup PSO workers: %zu temporary, %u permanent\n", workers.size(), BackgroundPsoThreads());
   }
 
   static FILE *PendingDrawLog()

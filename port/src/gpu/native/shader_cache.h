@@ -99,7 +99,7 @@ namespace ao2::gpu
     };
 
     void Compile(const Job &job, HlslShaderTranslator &translator);
-    void WorkerMain(bool draws_only);
+    void WorkerMain(bool draws_only, bool drain = false);
 
     // Populated by the caller before handing each job to a worker.
     std::unordered_map<uint64_t, std::unique_ptr<ShaderEntry>, FastHash> shaders_;
@@ -114,6 +114,7 @@ namespace ao2::gpu
     std::condition_variable jobs_cv_, draw_cv_, idle_cv_;
     std::deque<Job> jobs_, draw_jobs_;
     std::vector<std::thread> workers_;
+    std::vector<std::jthread> startup_workers_;
     bool startup_ = false;
     bool stop_ = false;
   };

@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <thread>
+#include <vector>
 
 namespace ao2::gpu
 {
@@ -11,9 +13,15 @@ namespace ao2::gpu
   struct DrawPacket;
 
   // Queue cached shader variants before starting the command thread.
-  uint32_t RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog, bool multiplayer);
+  struct ShaderPrewarmCounts
+  {
+    uint32_t total, campaign, versus;
+  };
+  ShaderPrewarmCounts RendererStartShaderPrewarm(ShaderCache &shaders, const std::filesystem::path &catalog,
+                                                  bool multiplayer, bool includeVersus);
 
   uint32_t RendererPendingPipelines(bool advance);
+  void RendererDrainStartupPipelines(std::vector<std::jthread> &workers);
 
   // Game thread: the next campaign load can use spare loading frames.
   void RendererPrepareCampaignTargets(bool largeShadowMaps);

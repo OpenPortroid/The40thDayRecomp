@@ -17,11 +17,13 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <vector>
 
 #include <rex/cvar.h>
+#include <rex/filesystem.h>
 #include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
@@ -167,6 +169,25 @@ namespace ao2::gpu
 
   namespace
   {
+    bool NeedsVersusPrecompile(const std::filesystem::path &catalog, uint32_t total)
+    {
+      namespace fs = std::filesystem;
+      const fs::path ready = "shader_cache/startup_mp.ready";
+      uint32_t saved = 0;
+      if (!(std::ifstream(ready) >> saved) || saved != total)
+        return true;
+      std::error_code ec;
+      const auto stamp = fs::last_write_time(ready, ec);
+      if (ec || fs::last_write_time(rex::filesystem::GetExecutablePath(), ec) > stamp || ec)
+        return true;
+      if (fs::exists(catalog, ec) && fs::last_write_time(catalog, ec) > stamp)
+        return true;
+      for (fs::directory_iterator it(ready.parent_path(), ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".dxbc")
+          return false;
+      return true;
+    }
+
     FILE *g_log = nullptr;
     std::mutex g_log_mutex;
     std::atomic<void *> g_present_window{nullptr};
@@ -264,12 +285,14 @@ namespace ao2::gpu
         auto *runtime = rex::Runtime::instance();
         const auto catalog = runtime->game_data_root() /
             (multiplayer_ ? "shader_prewarm_mp.bin" : "shader_prewarm.bin");
-        const auto total = RendererStartShaderPrewarm(shaders_, catalog, multiplayer_);
-        if (REXCVAR_GET(ao2_native_gpu_startup_precompile))
+        const bool blocking = REXCVAR_GET(ao2_native_gpu_startup_precompile);
+        const auto counts = RendererStartShaderPrewarm(shaders_, catalog, multiplayer_, blocking);
+        const bool auto_mp = multiplayer_ && counts.total &&
+            rex::cvar::GetFlagSource("ao2_native_gpu_startup_precompile") == rex::cvar::Source::kDefault;
+        if (blocking || (auto_mp && NeedsVersusPrecompile(catalog, counts.versus)))
         {
           auto *window = runtime->display_window();
-          FinishShaderPrewarm(shaders_, total,
-                              window ? window->GetNativeWindowHandle() : nullptr, multiplayer_);
+          FinishShaderPrewarm(shaders_, counts, window ? window->GetNativeWindowHandle() : nullptr);
         }
         running_ = true;
         command_thread_ = rex::system::object_ref<rex::system::XHostThread>(

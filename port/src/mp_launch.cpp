@@ -54,6 +54,11 @@ namespace
                             "window_height", "ao2_native_gpu", "input_player1", "input_player2",
                             "ao2_native_gpu_startup_precompile", "ao2_native_gpu_async_pipelines", "audio_mute"})
     {
+      // A blocking campaign launch already prepared Versus. Recheck its marker on switch.
+      if (std::string_view(key) == "ao2_native_gpu_startup_precompile" &&
+          (rex::cvar::GetFlagSource(key) == rex::cvar::Source::kDefault ||
+           (versus && rex::cvar::Query<bool>(key))))
+        continue;
       auto value = rex::cvar::GetFlagByName(key);
       if (!value.empty()) append(rex::to_path(std::string("--") + key + "=" + value).wstring());
     }
