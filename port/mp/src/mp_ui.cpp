@@ -61,6 +61,7 @@ void MouseLook(bool active) {
 struct Row {
   float x, y, alpha;
   unsigned vertices;
+  float valueX = 0;
 };
 std::vector<Row> frame, rows;
 std::mutex lock;
@@ -70,8 +71,10 @@ int target = -1, selected = -1;
 std::atomic<bool> checkDialog{}, dialogPlaying{};
 bool confirm{};
 uint16_t pending{};
-Clock::time_point deadline{}, next{}, release{}, lastMenu{};
-uint16_t held = 0;
+Clock::time_point deadline{}, retry{}, lastMenu{};
+uint16_t rowAction = 0;
+int scroll = 0;
+bool releaseButton = false;
 
 int lastStep = -1;
 constexpr uint16_t up = 1, down = 2, accept = 0x1000, back = 0x2000;
@@ -79,13 +82,98 @@ bool Main() {
   return rows.size() == 8 && rows[0].vertices == 60 && rows[5].vertices == 42;
 }
 
+bool PrivateMatch() {
+  if (rows.size() != 6 || std::abs(rows[0].x - 165) > 32 ||
+      std::abs(rows[0].y - 216) > 24) return false;
+  for (size_t i = 1; i < rows.size(); ++i)
+    if (std::abs(rows[i].y - rows[i-1].y - 39.f) > 5.f) return false;
+  return true;
+}
+
+uint16_t Footer(float x, float y) {
+  if (y >= 580 && y <= 630) {
+    if (x >= 165 && x < 355) return accept;
+    if (x >= 945 && x < 1110) return back;
+    if (x >= 390 && x < 630) return 0x4000;
+    if (x >= 655 && x < 930) return 0x8000;
+  }
+  if (!Main() && !PrivateMatch() && y >= 540 && y < 580) {
+    if (x >= 265 && x < 450) return accept;
+    if (x >= 835 && x < 1020) return back;
+  }
+  return 0;
+}
+
+bool FrontendOptionsVisible() {
+  // Ao3Options has six labels, five after merging Video and Audio.
+  // Compare spacing in guest coordinates so this works with localized text.
+  if ((rows.size() != 5 && rows.size() != 6) || PrivateMatch()) return false;
+  if (std::abs(rows[0].x - 310.f) > 45.f || std::abs(rows[0].y - 220.f) > 25.f)
+    return false;
+  for (size_t i = 1; i < rows.size(); ++i)
+    if (std::abs(rows[i].y - rows[i - 1].y - 44.f) > 5.f) return false;
+  return true;
+}
+
 void Cancel() {
   target = lastStep = -1;
-  held = pending = 0;
+  pending = rowAction = 0;
+  scroll = 0;
   confirm = false;
 }
 
 bool optionsActive = false;
+bool weaponKits = false;
+int maskIndex = -1;
+std::atomic<bool> checkMasks{};
+int quickIndex = -1;
+std::atomic<bool> checkQuick{};
+
+int QuickMatchAt(float x, float y) {
+  // The five full-width strips end at the preview panel.
+  if (x < 140 || x >= 610 || y < 226 || y >= 422) return -1;
+  return int((y - 226) / 39.2f);
+}
+
+int MaskAt(float x, float y) {
+  constexpr float centres[] = {217, 291, 365, 473};
+  for (int row = 0; row < 4; ++row)
+    if (std::abs(y - centres[row]) <= 33)
+      for (int col = 0; col < 5; ++col)
+        if (std::abs(x - (320 + 76 * col)) <= 33) return row * 5 + col;
+  return -1;
+}
+
+uint16_t MaskStep(int from, int to) {
+  if (from / 5 != to / 5) return from < to ? down : up;
+  return from < to ? 8 : 4;
+}
+
+// Weapon Kits draws the kit and weapon names as a column, not a list
+// of selectable rows. Match the central labels or the paired stat columns.
+bool WeaponKitsVisible(const std::vector<Row>& labels) {
+  bool title = false, kit = false, rifle = false, pistol = false;
+  for (const auto &r : labels) {
+    if (std::abs(r.x - 565.f) < 30) {
+      title |= r.y >= 240 && r.y < 280;
+      kit |= r.y >= 280 && r.y < 315;
+      rifle |= r.y >= 315 && r.y < 380;
+    }
+    if (std::abs(r.x - 805.f) < 30 && r.y >= 310 && r.y < 380)
+      pistol = true;
+  }
+  return (kit && (title || rifle)) || (rifle && pistol && title);
+}
+
+uint16_t WeaponKitClick(float x, float y) {
+  if (x >= 300 && x < 525 && y >= 194 && y < 278) return up;
+  if (x >= 300 && x < 525 && y >= 387 && y < 465) return down;
+  if (y >= 466 && y < 510) {
+    if (x >= 295 && x < 425) return accept;
+    if (x >= 905 && x < 1015) return back;
+  }
+  return 0;
+}
 int cursorX = -1, cursorY = -1;
 bool moved = false, clicked = false;
 int wheel = 0;
@@ -237,28 +325,60 @@ class Listener : public rex::ui::WindowInputListener {
               window->GetActualPhysicalHeight());
     const float x = (e.x() - view.left) / view.scale;
     const float y = (e.y() - view.top) / view.scale;
+    if (maskIndex >= 0) {
+      if (!click && (confirm || pending)) return;
+      const int tile = MaskAt(x, y);
+      if (tile >= 0) {
+        target = tile;
+        confirm = click;
+        deadline = Clock::now() + 1200ms;
+      } else if (click) {
+        Cancel();
+        if (y >= 85 && y < 138 && x >= 815 && x < 1030) pending = 0x0200;
+        if (y >= 570 && y < 625 && x >= 230 && x < 370) pending = accept;
+        if (y >= 570 && y < 625 && x >= 930 && x < 1050) pending = back;
+        deadline = Clock::now() + 300ms;
+      }
+      return;
+    }
+    if (weaponKits) {
+      if (click) {
+        if (auto action = WeaponKitClick(x, y)) {
+          Cancel();
+          pending = action;
+          deadline = Clock::now() + 300ms;
+        }
+      }
+      return;
+    }
     if (optionsActive) {
+      // Keep the press coordinates until the viewport consumes the click.
+      if (clicked && !click) return;
       cursorX = int(x);
       cursorY = int(y);
       moved = true;
       clicked |= click;
       return;
     }
-    if (!click && (confirm || pending))
+    if (!click && (confirm || pending || scroll))
       return;
-    if (Main() && click && y >= 580 && y <= 630) {
+    if (click && Footer(x, y)) {
       Cancel();
-      if (x >= 165 && x < 310)
-        pending = accept;
-      else if (x >= 390 && x < 630)
-        pending = 0x4000;
-      else if (x >= 655 && x < 930)
-        pending = 0x8000;
-      else if (x >= 945 && x < 1100)
-        pending = back;
+      pending = Footer(x, y);
       deadline = Clock::now() + 300ms;
       return;
     }
+    if (quickIndex >= 0) {
+      const int mode = QuickMatchAt(x, y);
+      if (mode < 0) { Cancel(); return; }
+      target = mode;
+      confirm = click;
+      rowAction = accept;
+      deadline = Clock::now() + 900ms;
+      return;
+    }
+    const bool match = PrivateMatch();
+    const bool playlist = match && x >= 840 && x < 1125 && y >= 214 && y < 495;
     for (int i = 0; i < int(rows.size()); ++i) {
       auto &r = rows[i];
       // Split adjoining labels halfway between their baselines. Pause
@@ -266,12 +386,18 @@ class Listener : public rex::ui::WindowInputListener {
       const float top = i ? (rows[i - 1].y + r.y) * .5f + 18 : r.y - 4;
       const float bottom = i + 1 < int(rows.size()) ?
           (r.y + rows[i + 1].y) * .5f + 18 : r.y + 40;
-      if (x >= r.x - 25 && x <= r.x + std::max(175.f, r.vertices * 3.2f) &&
-          y >= std::max(top, r.y - 10) && y < std::min(bottom, r.y + 46)) {
-        if (target != i) lastStep = -1;
+      const float edge = match ? 590.f : std::max({r.x + 390.f, r.x + r.vertices * 3.2f, r.valueX + 140.f});
+      if ((playlist && i == 1) || (x >= r.x - 30 && x <= edge &&
+          y >= std::max(top, r.y - 10) && y < std::min(bottom, r.y + 46))) {
         target = i;
         confirm = click;
-        deadline = Clock::now() + 1800ms;
+        rowAction = accept;
+        // The two arrows flank the value, including the wide mode name.
+        if (match && (i == 0 || (i >= 2 && i <= 4)))
+          rowAction = x >= (i == 0 ? 325 : 420) && x < (i == 0 ? 460 : 485) ? 4 : 8;
+        else if (!match && r.valueX && x >= r.valueX - 40)
+          rowAction = x < r.valueX + 20 ? 4 : 8;
+        deadline = Clock::now() + 900ms;
         return;
       }
     }
@@ -300,13 +426,21 @@ class Listener : public rex::ui::WindowInputListener {
       return;
     {
       std::lock_guard guard(lock);
+      if (weaponKits || maskIndex >= 0) {
+        e.set_handled(true);
+        return;
+      }
       if (optionsActive) {
         wheel += e.scroll_y() > 0 ? 1 : -1;
         e.set_handled(true);
         return;
       }
     }
-    Press(e.scroll_y() > 0 ? up : down);
+    std::lock_guard guard(lock);
+    const int steps = scroll;
+    if (!steps) Cancel();
+    scroll = std::clamp(steps + (e.scroll_y() > 0 ? -1 : 1), -12, 12);
+    deadline = Clock::now() + 600ms;
     e.set_handled(true);
   }
   void OnKeyDown(rex::ui::KeyEvent &e) override {
@@ -454,6 +588,16 @@ void EndFrame() {
     }
   }
   std::lock_guard guard(lock);
+  static auto lastKits = Clock::time_point{};
+  const auto frameTime = Clock::now();
+  if (WeaponKitsVisible(frame)) lastKits = frameTime;
+  // The label can disappear briefly during the carousel animation.
+  const bool kits = frameTime - lastKits < 100ms;
+  if (kits != weaponKits) {
+    weaponKits = kits;
+    Cancel();
+    REXLOG_INFO("MP Weapon Kits mouse: {}", kits);
+  }
   rows.clear();
   std::sort(frame.begin(), frame.end(),
             [](auto &a, auto &b) { return a.x < b.x; });
@@ -471,9 +615,24 @@ void EndFrame() {
       rows.assign(begin, end);
     begin = end;
   }
-  frame.clear();
   std::sort(rows.begin(), rows.end(),
             [](auto &a, auto &b) { return a.y < b.y; });
+  // Only treat a second column as adjustable values when several rows
+  // have aligned text. A lone description or preview is not a control.
+  for (auto &row : rows) {
+    if (rows.size() > 20 || Main() || PrivateMatch()) break;
+    for (const auto &v : frame) {
+      if (v.x < row.x + 185 || v.x > row.x + 550 || std::abs(v.y - row.y) > 9) continue;
+      const auto aligned = std::any_of(frame.begin(), frame.end(), [&](const Row &other) {
+        return std::abs(other.x - v.x) < 6 && std::abs(other.y - v.y) > 15 &&
+            std::any_of(rows.begin(), rows.end(), [&](const Row &r) {
+              return std::abs(other.y - r.y) <= 9;
+            });
+      });
+      if (aligned) { row.valueX = v.x; break; }
+    }
+  }
+  frame.clear();
   selected = -1;
   for (int i = 0; i < int(rows.size()); ++i)
     if (rows[i].alpha > .86f) {
@@ -487,9 +646,20 @@ void EndFrame() {
   // Fast hover can keep multiple labels bright indefinitely. Track the
   // last confirmed layout independently of the animated selection.
   static std::vector<Row> layout;
+  // Quick Match uses an arrow instead of dimming the other labels. Keep
+  // polling after the main column vanishes, even if no list was detected.
+  static auto quickUntil = Clock::time_point{};
+  if (Main() || (rows.size() == 3 && selected >= 0)) quickUntil = now + 4s;
+  const bool other = Main() || PrivateMatch() || FrontendOptionsVisible() ||
+      weaponKits || maskIndex >= 0 || optionsActive || (rows.size() == 3 && selected >= 0);
+  checkQuick = !other && (quickIndex >= 0 || now < quickUntil);
+  if (other && quickIndex >= 0) {
+    quickIndex = -1;
+    Cancel();
+  }
   // A score and a notification can look like a two-item menu. Do not
   // release capture in gameplay until a real pause/dialog movie is playing.
-  const bool ambiguous = rows.size() == 2 && mp_mouse::Looking();
+  const bool ambiguous = quickIndex < 0 && maskIndex < 0 && !weaponKits && rows.size() == 2 && mp_mouse::Looking();
   checkDialog = ambiguous;
   if (ambiguous && !dialogPlaying) {
     layout.clear();
@@ -507,13 +677,28 @@ void EndFrame() {
   } else if (now - lastMenu >= 250ms) {
     layout.clear();
   }
-  bool menu = optionsActive || now - lastMenu < 250ms;
+  // Logo Selection has no highlighted text list. Probe GFx after leaving
+  // Player Setup and stop when its three native rows return.
+  static auto probeUntil = Clock::time_point{};
+  if (rows.size() == 3 && selected >= 0)
+    probeUntil = selected == 1 ? now + 3s : Clock::time_point{};
+  if (Main() || weaponKits || FrontendOptionsVisible()) probeUntil = {};
+  const bool probe = quickIndex < 0 && !weaponKits && !optionsActive && !Main() &&
+      !(rows.size() == 3 && selected >= 0) && !FrontendOptionsVisible() &&
+      (maskIndex >= 0 || now < probeUntil);
+  checkMasks = probe;
+  if (!probe && maskIndex >= 0) {
+    maskIndex = -1;
+    Cancel();
+  }
+  if (quickIndex >= 0) selected = quickIndex;
+  bool menu = quickIndex >= 0 || maskIndex >= 0 || weaponKits || optionsActive || now - lastMenu < 250ms;
   if (menu) ao2::mp::MenuReady();
   if (visible.exchange(menu) != menu && menu)
     REXLOG_INFO("MP menu: {} rows, selected {}, main {}", rows.size(), selected,
                 Main());
   MouseLook(!menu && !settings);
-  if (!menu || target >= int(rows.size()) || Clock::now() > deadline)
+  if (!menu || (maskIndex < 0 && quickIndex < 0 && target >= int(rows.size())) || Clock::now() > deadline)
     Cancel();
 }
 } // namespace mp_ui
@@ -528,6 +713,35 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
   }
   if (!user && state && !ctx.r3.u32 && uint32_t(ctx.lr) == 0x82F910B4)
     dialogPlaying = checkDialog && ao2::menusettings::VersusPauseVisible(base);
+  if (!user && state && !ctx.r3.u32 && uint32_t(ctx.lr) == 0x82F910B4 && checkQuick) {
+    int mode = -1, steps = 0;
+    const bool focused = window && window->HasFocus() && !ao2::menu::IsOpen();
+    {
+      std::lock_guard guard(lock);
+      if (focused && quickIndex >= 0 && Clock::now() <= deadline) {
+        mode = target;
+        steps = scroll;
+        scroll = 0;
+      }
+    }
+    const int index = ao2::menusettings::QuickMatchIndex(ctx, base, focused ? base + state : nullptr,
+                                                        mode, steps);
+    std::lock_guard guard(lock);
+    if (checkQuick && quickIndex != index) {
+      if (quickIndex < 0 || index < 0) Cancel();
+      quickIndex = selected = index;
+      REXLOG_INFO("MP Quick Match mouse: {}", index);
+    }
+  }
+  if (!user && state && !ctx.r3.u32 && uint32_t(ctx.lr) == 0x82F910B4 && checkMasks) {
+    const int index = ao2::menusettings::VersusMaskIndex(ctx, base);
+    std::lock_guard guard(lock);
+    if (checkMasks && index != maskIndex) {
+      if (index < 0 || maskIndex < 0) Cancel();
+      maskIndex = index;
+      REXLOG_INFO("MP mask selection: {}", index);
+    }
+  }
   if (!user && state && !ctx.r3.u32 && visible) {
     static std::once_flag seen;
     std::call_once(seen, [&] {
@@ -558,6 +772,16 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
       heldInvite = true;
     }
   }
+  if (!user && uint32_t(ctx.lr) == 0x82F910B4) {
+    static std::string_view previous;
+    const std::string_view gate = ctx.r3.u32 || !state ? "no pad state" :
+        !visible ? "menu not detected" : !window ? "no window" :
+        !window->HasFocus() ? "unfocused" : ao2::menu::IsOpen() ? "F1 open" : "polling";
+    if (gate != previous) {
+      REXLOG_INFO("MP Options viewport: {}", gate);
+      previous = gate;
+    }
+  }
   if (user || ctx.r3.u32 || !state || !visible || !window ||
       !window->HasFocus() || ao2::menu::IsOpen())
     return;
@@ -569,15 +793,40 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
     pad[4] |= 0x20;
   }
   // Only the viewport poll may call into ActionScript.
+  if (maskIndex >= 0) {
+    if (uint32_t(ctx.lr) != 0x82F910B4) return;
+    if (releaseButton) { releaseButton = false; return; }
+    if (pad[4] || pad[5] || now > deadline) { Cancel(); return; }
+    uint16_t action = pending;
+    if (target >= 0) {
+      if (lastStep == maskIndex && now < retry) return;
+      if (target != maskIndex) {
+        action = MaskStep(maskIndex, target);
+        lastStep = maskIndex;
+        retry = now + 120ms;
+      } else {
+        if (confirm) action = accept;
+        Cancel();
+      }
+    } else if (action) Cancel();
+    if (action) {
+      pad[4] = uint8_t(action >> 8);
+      pad[5] = uint8_t(action);
+      ++pad[3];
+      releaseButton = true;
+    }
+    return;
+  }
   if (uint32_t(ctx.lr) == 0x82F910B4) {
     if (optionsActive && pending == back) {
       pad[4] |= 0x20;
       Cancel();
     }
     const bool mainVisible = Main();
+    const bool optionsVisible = FrontendOptionsVisible();
     // Record the actual selection before the mouse synthesizes pad A.
     // Label positions vary with animation and the current viewport.
-    const bool threeRows = rows.size() == 3;
+    const bool threeRows = quickIndex < 0 && rows.size() == 3;
     const bool chooseOptions = !optionsActive && threeRows && selected == 1 &&
         ((pad[4] & (accept >> 8)) || (target == selected && confirm && now <= deadline));
     bool active = optionsActive;
@@ -587,14 +836,14 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
     wheel = 0;
     // GFx and resolution changes can wait for the renderer, which also takes lock.
     guard.unlock();
-    const bool consumed = ao2::menusettings::VersusPoll(ctx, base, pad, x, y, click, scroll, mainVisible, threeRows, chooseOptions, active);
+    const bool consumed = ao2::menusettings::VersusPoll(ctx, base, pad, x, y, click, scroll, mainVisible, optionsVisible, threeRows, chooseOptions, active);
     guard.lock();
     if (optionsActive != active) {
       Cancel();
       moved = clicked = false;
       wheel = 0;
       cursorX = cursorY = -1;
-      next = release = deadline = {};
+      retry = deadline = {};
       optionsActive = active;
       REXLOG_INFO("MP Options input: {}, main {}", active, mainVisible);
     }
@@ -603,29 +852,28 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
       return;
     }
   }
-  if (now < release && held) {
-    pad[4] |= uint8_t(held >> 8);
-    pad[5] |= uint8_t(held);
-    return;
-  }
-  if (now < next || now > deadline || (selected < 0 && !pending))
+  // Only the viewport consumes synthetic presses. Always send a neutral
+  // poll between them and wait for the renderer to acknowledge movement.
+  if (uint32_t(ctx.lr) != 0x82F910B4) return;
+  if (releaseButton) { releaseButton = false; return; }
+  if (now > deadline || (selected < 0 && !pending))
     return;
   if (pad[4] || pad[5]) {
     Cancel();
     return;
   }
+  // A click can arrive while a hover step is still being rendered.
+  // Never apply it to the old selection in the middle of that step.
+  if (!pending && lastStep == selected && now < retry) return;
   uint16_t button = pending;
-  if (target >= 0 && target != selected) {
-    if (uint32_t(ctx.lr) != 0x82F910B4)
-      return;
-    static Clock::time_point retry;
-    if (lastStep != selected && Main()) {
+  if (scroll || (target >= 0 && target != selected)) {
+    if (quickIndex >= 0) return; // New pointer event during the GFx poll.
+    if (!scroll && lastStep != selected && Main()) {
       lastStep = selected;
-      retry = now + 150ms;
+      retry = now + 90ms;
       const int steps = target - selected;
       // Let the renderer catch up before dispatching another batch from
       // a stale selection. Point() keeps the most recent target meanwhile.
-      next = now + 50ms;
       // TU3 viewport poll keeps its viewport in r28 across XInputGetState.
       // Dispatch all transitions now. Confirm only after the highlight matches.
       guard.unlock();
@@ -633,23 +881,28 @@ extern "C" REX_FUNC(mp_sub_825AAC98) {
       return;
     }
     // Some screens only process pad state. Fall back if focus never moved.
-    if (now < retry) return;
-    retry = now + 150ms;
-    button = target > selected ? down : up;
+    lastStep = selected;
+    retry = now + 90ms;
+    button = (scroll ? scroll > 0 : target > selected) ? down : up;
+    if (scroll) scroll += scroll > 0 ? -1 : 1;
   } else {
     if (target >= 0 && confirm)
-      button = accept;
+      button = rowAction;
     Cancel();
   }
   if (!button)
     return;
+  if (button == 0x8000 && GetFlagByName("ao2_net_mode") == "lan" &&
+      InMatchLobby(base) && ao2::ea::LocalMpRoom().gid) {
+    guard.unlock();
+    MpGuide(true);
+    return;
+  }
   pad[4] = uint8_t(button >> 8);
   pad[5] = uint8_t(button);
   pad[6] = pad[7] = 0;
   ++pad[3];
-  held = button;
-  release = now + 42ms;
-  next = now + 110ms;
+  releaseButton = true;
 }
 
 // TU3 MP XInviteGetAcceptedInfo (XMsg 0xFC/0x58023). Both the notification

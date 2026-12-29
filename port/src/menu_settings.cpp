@@ -1819,8 +1819,12 @@ namespace
   // a campaign vtable or a stale movie player during a screen transition.
   struct MovieState
   {
+    uint32_t masks = 0;
+    uint32_t lobby = 0;
     uint32_t frontend = 0, ingame = 0, pauseView = 0;
+    uint32_t optionsView = 0, optionsFlags = 0, dialogView = 0;
     bool pause = false;
+    bool operator==(const MovieState &) const = default;
   };
 
   MovieState PlayingMovies(uint8_t *base)
@@ -1860,15 +1864,29 @@ namespace
       std::string_view name(reinterpret_cast<const char *>(base + path), length - 1);
       uint32_t view = LoadU32(base, player + 52);
       if (!view || !IsReadableRange(base, view, 40) || LoadU32(base, view) != 0x82080D30) continue;
-      if (name.ends_with("/Ao3OptionsIngame")) state.ingame = view;
+      if (name.ends_with("/Ao3Frontend")) state.lobby = view;
+      else if (name.ends_with("/Ao3CharacterSelection")) state.masks = view;
+      else if (name.ends_with("/Ao3OptionsIngame")) state.ingame = view;
       // TU3 match movies have flags 0x02140000 even while displayed.
-      // Only the preloaded frontend uses bit 0x1000 to signal activation.
-      else if (name.ends_with("/Ao3Options") && (LoadU32(base, player + 40) & 0x1000))
-        state.frontend = view;
+      // Frontend Options can also render with 0x02140000. Keep the
+      // unflagged candidate for verification against the rendered list.
+      else if (name.ends_with("/Ao3Options"))
+      {
+        const auto flags = LoadU32(base, player + 40);
+        if (flags & 0x1000) state.frontend = view;
+        if (!state.frontend || state.frontend == view)
+        {
+          state.optionsView = view;
+          state.optionsFlags = flags;
+        }
+      }
       else if (name.ends_with("/Ao3Pause")) state.pauseView = view;
       else if (name.ends_with("/Ao3QuitVerification") ||
                name.ends_with("/Ao3OptionsControl") || name.ends_with("/Ao3ErrorDialog"))
+      {
         state.pause = true;
+        state.dialogView = view;
+      }
     }
     return state;
   }
@@ -1927,9 +1945,11 @@ namespace
     bool settings = false, failed = false;
     int first = 0;
     int video = 0, target = -1, previous = -1;
+    int stepFrom = 0, scrollSteps = 0;
+    bool releaseStep = false;
     double top[7]{};
     bool confirm = false;
-    uint64_t nextMove = 0, expires = 0;
+    uint64_t nextMove = 0, expires = 0, checkLayout = 0;
     Presses keys;
     std::vector<double> saved;
     void Restore(PPCContext &ctx, uint8_t *base)
@@ -2018,6 +2038,68 @@ namespace
   }
 }
 
+int ao2::menusettings::QuickMatchIndex(PPCContext &ctx, uint8_t *base, uint8_t *pad, int target, int wheel)
+{
+  static Presses keys;
+  static uint32_t previousView = 0;
+  static int highlighted = -1;
+  const auto view = PlayingMovies(base).lobby;
+  if (!view || Number(ctx, base, view, "_root.QuickMatch._currentframe", 1) <= 1 ||
+      !IsTrue(GetVariable(ctx, base, view, "_root.QuickMatch._visible"))) return -1;
+  const std::string list = "_root.QuickMatch.ScrollList.";
+  int index = int(Number(ctx, base, view, list + "IndexOfList", -1));
+  if (index < 0 || index >= 5) return -1;
+  if (!pad) return index;
+  if (previousView != view) {
+    keys = {};
+    previousView = view;
+    highlighted = -1;
+  }
+  // MoveListUp/Down rotate the labels. Keep initList's original order and
+  // change only the playlist index used by the preview and confirmation.
+  const int stick = LoadS16(pad + 10);
+  const auto pressed = keys.Update((pad[5] & (kUp | kDown)) |
+      (stick > kStickDeadzone ? kUp : stick < -kStickDeadzone ? kDown : 0));
+  pad[5] &= ~(kUp | kDown);
+  pad[10] = pad[11] = 0;
+  int next = target >= 0 ? target : index + wheel;
+  if (pressed) next = index + ((pressed & kUp) ? -1 : 1);
+  next = std::clamp(next, 0, 4);
+  if (next != index) {
+    const int previous = index;
+    SetNumber(ctx, base, view, list + "IndexOfList", next);
+    index = int(Number(ctx, base, view, list + "IndexOfList", index));
+    if (index != previous)
+      Invoke(ctx, base, view, "_global.UnrealDataProvider.playSound", {"Play_FE_Gen_Toggle_Small"});
+  }
+  if (highlighted != index || wheel || pressed) {
+    const auto item = list + "ListItem" + std::to_string(index + 1);
+    const auto y = GetVariable(ctx, base, view, item + "._y");
+    if (y.type == kTypeNumber) {
+      SetNumber(ctx, base, view, list + "Selector._y", y.n);
+      SetNumber(ctx, base, view, list + "ArrowOverItem", index + 1);
+      for (int i = 0; i < 5; ++i)
+        SetNumber(ctx, base, view, list + "ListItem" + std::to_string(i + 1) + "._alpha",
+                  i == index ? 100 : 65);
+      highlighted = index;
+    }
+  }
+  return index;
+}
+
+int ao2::menusettings::VersusMaskIndex(PPCContext &ctx, uint8_t *base)
+{
+  const auto view = PlayingMovies(base).masks;
+  if (!view) return -1;
+  // selectPattern stores the actual highlighted clip, including locked
+  // patterns. mSelectionIndex instead describes the equipped mask.
+  auto clip = GetVariable(ctx, base, view, "_root.SelectedMaskClip._name");
+  if (clip.type != kTypeString || !clip.s.starts_with("Pattern")) return -1;
+  for (int i = 0; i < 20; ++i)
+    if (clip.s == "Pattern" + std::to_string(i)) return i;
+  return -1;
+}
+
 bool ao2::menusettings::VersusPauseVisible(uint8_t *base)
 {
   const auto movies = PlayingMovies(base);
@@ -2025,7 +2107,7 @@ bool ao2::menusettings::VersusPauseVisible(uint8_t *base)
 }
 
 bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad, int x, int y, bool click,
-                                    int wheel, bool mainVisible, bool threeRows, bool chooseOptions, bool &active)
+                                    int wheel, bool mainVisible, bool optionsVisible, bool threeRows, bool chooseOptions, bool &active)
 {
   static VersusOptions s;
   static uint16_t suppress = 0;
@@ -2036,7 +2118,7 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
   pad[5] = uint8_t(buttons);
   // A preloaded Options movie can keep playing behind the frontend.
   // The rendered main list owns input as soon as it returns.
-  const auto movies = mainVisible ? MovieState{} : PlayingMovies(base);
+  auto movies = mainVisible ? MovieState{} : PlayingMovies(base);
   // The pause movie can stay loaded behind Options. Once our own list
   // replaces the three native labels it must retain input until Back.
   // First entry creates Ao3OptionsIngame. On Back it can remain loaded
@@ -2044,6 +2126,14 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
   static uint32_t dismissed = 0;
   static uint64_t requestedUntil = 0;
   const auto nowMs = GetTickCount64();
+  // R opens Player Setup while the previous Ao3Options can retain 0x1000.
+  // Use that flag only to choose a candidate, never to claim mouse input.
+  static uint64_t lastList = 0;
+  if (optionsVisible || s.settings) lastList = nowMs;
+  const bool sameList = active && movies.optionsView == s.view &&
+      (s.settings || (!threeRows && nowMs - lastList <= 100));
+  movies.frontend = !movies.pauseView && !movies.ingame && (optionsVisible || sameList)
+      ? movies.optionsView : 0u;
   if (mainVisible || (!movies.pauseView && !movies.ingame))
   {
     dismissed = 0;
@@ -2055,9 +2145,54 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
   const bool matchOptions = movies.ingame && !movies.pause &&
       ((s.settings && s.view == movies.ingame) || requested ||
        (threeRows && movies.ingame != dismissed));
+  // Controls can outlive its parent Ao3Options. A rendered options list
+  // proves that the cached dialog no longer owns input. Our custom pages
+  // hide those labels, so retain ownership only for the same pair of views.
+  static uint32_t backgroundDialog = 0;
+  if (!movies.frontend || movies.frontend != s.view || movies.dialogView != backgroundDialog)
+    backgroundDialog = 0;
+  if (movies.frontend && optionsVisible && !movies.pauseView && !movies.ingame && !s.settings)
+    backgroundDialog = movies.dialogView;
+  // Allow the renderer to catch up after Back, but release input if the
+  // same Controls movie is reopened without allocating a new view.
+  if (nowMs - lastList > 100) backgroundDialog = 0;
+  const bool blocked = movies.pause && !backgroundDialog;
   auto view = matchOptions ? movies.ingame :
-              (movies.pauseView || movies.pause || movies.ingame) ? 0u : movies.frontend;
+              (movies.pauseView || blocked || movies.ingame) ? 0u : movies.frontend;
   bool open = view && Number(ctx, base, view, "_root.Setup_Option1._width") > 0;
+  const char *reason = mainVisible ? "main list (scan skipped)" :
+      view ? (!open ? "Setup_Option1 missing or zero width" :
+              matchOptions ? "match options" : backgroundDialog ? "frontend options over cached dialog" : "frontend options") :
+      movies.pause ? "dialog or controls" : movies.pauseView ? "pause loaded" :
+      movies.ingame ? "match options not selected" :
+      movies.optionsView ? "cached options behind native menu" : "no eligible options movie";
+  struct Trace
+  {
+    MovieState movies;
+    uint32_t view;
+    bool main, open, custom;
+    bool operator==(const Trace &) const = default;
+  };
+  static Trace last{};
+  const Trace trace{movies, view, mainVisible, open, s.settings};
+  // Player Setup -> Options lands on Player Setup. The same Enter/A
+  // must not select it again, even before the first list frame arrives.
+  if (movies.frontend && (movies.frontend != last.movies.frontend ||
+                          (view == movies.frontend && !active)) && (buttons & kA))
+  {
+    suppress |= kA;
+    buttons &= ~kA;
+    pad[4] = uint8_t(buttons >> 8);
+    REXLOG_INFO("MP Options: held Enter/A suppressed on entry {:08X}", movies.frontend);
+  }
+  if (trace != last)
+  {
+    REXLOG_INFO("MP Options GFx: {}, view {:08X}->{:08X}, Ao3Options {:08X} flags {:08X}, "
+                "ingame {:08X}, pause {:08X}, dialog {:08X}, active {}, custom {}, page {}",
+                reason, s.view, view, movies.optionsView, movies.optionsFlags, movies.ingame,
+                movies.pauseView, movies.dialogView, active, s.settings, s.page);
+    last = trace;
+  }
   if (!open || view != s.view)
   {
     if (active)
@@ -2074,8 +2209,9 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     active = false;
   }
   if (!open) return false;
-  if (matchOptions && !active && !s.failed)
+  if (matchOptions && !active)
   {
+    if (nowMs < s.checkLayout) return false;
     // Ao3OptionsIngame is the Controls / Video / Audio screen in a match.
     // Present all pages on entry, even when the native transition consumed A.
     requestedUntil = 0;
@@ -2088,7 +2224,7 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     if (!active)
     {
       s.settings = false;
-      s.failed = true;
+      s.checkLayout = nowMs + 100;
       return false;
     }
     suppress |= buttons & kA;
@@ -2104,33 +2240,65 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     // Ao3Options has Player Setup before Controls. Ao3OptionsIngame
     // starts with Controls. Keep the game's own actions and selector.
     const std::string option = "_root.Setup_Option";
-    if (!active)
-    {
-      s.video = movies.ingame ? 2 : 3;
-      if (Number(ctx, base, view, option + std::to_string(s.video) + "._alpha") <= 0)
-        return false;
-      active = true;
-      pressed = 0;
-    }
+    s.video = 3;
     const int audio = s.video + 1;
-    const int count = s.video == 3 ? 6 : 3;
+    constexpr int count = 6;
     auto row = [&](int i) { return option + std::to_string(i); };
-    if (s.previous < 0)
+    // The timeline can repopulate the same view after the initial poll
+    // or a return from Player Setup. Keep hit testing in sync with it.
+    if (s.previous < 0 || nowMs >= s.checkLayout)
     {
+      const auto label = row(s.video) + ".PlaylistName.text";
+      const auto text = GetVariable(ctx, base, view, label);
+      const auto alpha = Number(ctx, base, view, row(s.video) + "._alpha");
+      const auto audioVisible = IsTrue(GetVariable(ctx, base, view, row(audio) + "._visible"));
+      double top[7]{};
+      int missing = 0;
       for (int i = 1; i <= count; ++i)
-        s.top[i] = Number(ctx, base, view, row(i) + "._y");
-      // Derive both positions from unchanged clips on every entry.
-      // Audio remains in the native navigation order but has no hitbox.
-      if (count == 6)
       {
-        s.top[5] = s.top[4];
-        s.top[6] = s.top[4] + (s.top[4] - s.top[3]);
-        for (int i : {5, 6})
-          SetNumber(ctx, base, view, row(i) + "._y", s.top[i]);
+        const auto yPos = GetVariable(ctx, base, view, row(i) + "._y");
+        if (yPos.type != kTypeNumber) { missing = i; break; }
+        top[i] = yPos.n;
       }
-      SetString(ctx, base, view, row(s.video) + ".PlaylistName.text", Utf8("SETTINGS", "НАСТРОЙКИ"));
-      SetBool(ctx, base, view, row(audio) + "._visible", false);
-      s.previous = 0;
+      const bool ready = !missing && text.type == kTypeString && !text.s.empty() &&
+                         top[4] > top[3] && alpha > 0;
+      struct LayoutTrace
+      {
+        uint32_t view;
+        std::string label;
+        int missing;
+        bool audio, ready;
+        bool operator==(const LayoutTrace &) const = default;
+      };
+      static LayoutTrace previous{};
+      const LayoutTrace layout{view, text.type == kTypeString ? text.s : "<missing>",
+                               missing, audioVisible, ready};
+      if (layout != previous)
+      {
+        REXLOG_INFO("MP Options rows: view {:08X}, Video '{}', alpha {}, Audio visible {}, "
+                    "y3..6 [{}, {}, {}, {}], missing row {}, ready {}",
+                    view, layout.label, alpha, audioVisible, top[3], top[4], top[5], top[6], missing, ready);
+        previous = layout;
+      }
+      if (!ready)
+        return false;
+      for (int i = 1; i <= audio; ++i) s.top[i] = top[i];
+      s.top[5] = top[4];
+      s.top[6] = top[4] + (top[4] - top[3]);
+      for (int i : {5, 6})
+        if (std::abs(top[i] - s.top[i]) > 0.1)
+          SetNumber(ctx, base, view, row(i) + "._y", s.top[i]);
+      if (text.s != "Recomp Settings")
+        SetString(ctx, base, view, label, "Recomp Settings");
+      if (audioVisible)
+        SetBool(ctx, base, view, row(audio) + "._visible", false);
+      s.checkLayout = nowMs + 100;
+      if (s.previous < 0) s.previous = 0;
+      if (!active)
+      {
+        active = true;
+        pressed = 0;
+      }
     }
     // Audio and the first shifted item share a coordinate. Read the
     // native highlight independently of the arrow we reposition below.
@@ -2141,24 +2309,31 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
       if (current) { current = 0; break; }
       current = i;
     }
-    if (current && current != audio && count == 6)
+    if (current && current != audio)
     {
       const auto arrow = Number(ctx, base, view, "_root.Selector._y");
       if (std::abs(arrow - s.top[current]) > 12)
         SetNumber(ctx, base, view, "_root.Selector._y", s.top[current] - 0.85);
     }
     const auto now = GetTickCount64();
-    if (buttons & kB) { s.target = -1; return true; }
+    if (buttons & kB) { s.target = -1; s.scrollSteps = 0; return true; }
     if (now > s.expires || pressed || wheel) s.target = -1;
-    if (x >= 0 && (!s.confirm || s.target < 0 || click))
+    if (pressed || click) s.scrollSteps = 0;
+    if (!click) s.scrollSteps = std::clamp(s.scrollSteps + wheel, -5, 5);
+    if (x >= 0 && (!wheel || click) && (!s.confirm || s.target < 0 || click))
     {
       s.target = -1;
+      // The clip origin is the centre of the printed row (44 units apart).
+      const double half = (s.top[audio] - s.top[s.video]) * 0.5;
       for (int i = 1; i <= count; ++i)
       {
         if (i == audio) continue;
         const double top = s.top[i];
-        if (x >= 280 && x < 1020 && y >= top - 4 && y < top + 39)
+        const double bottom = i == count ? top + half :
+            (top + s.top[i == s.video ? i + 2 : i + 1]) * 0.5;
+        if (x >= 260 && x < 1020 && y >= s.top[1] - half && y < bottom)
         {
+          s.scrollSteps = 0;
           s.target = i;
           s.confirm = click;
           s.expires = now + 1500;
@@ -2173,21 +2348,29 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     }
     // Never dispatch a burst of InputKey calls from a mouse move. Feed
     // one direction, release, then observe the actual native highlight.
+    const bool release = s.releaseStep;
+    s.releaseStep = false;
     if (!current)
     {
       pad[4] &= ~0x10;
       return true;
     }
-    if (current == audio || (s.target > 0 && s.target != current) || wheel)
+    if (current == audio || (s.target > 0 && s.target != current) || s.scrollSteps)
     {
-      int dir = wheel ? (wheel > 0 ? kUp : kDown) :
+      int dir = s.scrollSteps ? (s.scrollSteps > 0 ? kUp : kDown) :
                 s.target > 0 ? (s.target < current ? kUp : kDown) :
                 (s.previous == s.video ? kDown : kUp);
       std::memset(pad + 4, 0, 12);
-      if (now >= s.nextMove)
+      // Advance as soon as GFx acknowledges a step. Only retry a stuck
+      // highlight after the timeout, with a neutral poll between presses.
+      if (!release && (current != s.stepFrom || now >= s.nextMove))
       {
         pad[5] = uint8_t(dir);
         ++pad[3];
+        s.stepFrom = current;
+        s.releaseStep = true;
+        if (current != audio && s.scrollSteps)
+          s.scrollSteps += s.scrollSteps > 0 ? -1 : 1;
         s.nextMove = now + 85;
       }
       if (current != audio) s.previous = current;
@@ -2198,7 +2381,8 @@ bool ao2::menusettings::VersusPoll(PPCContext &ctx, uint8_t *base, uint8_t *pad,
     s.target = -1;
     if (current != s.video)
     {
-      if (pressed & kA) { pad[4] |= 0x10; ++pad[3]; }
+      // Only a mouse confirmation needs a synthetic pad packet.
+      if ((pressed & kA) && !(buttons & kA)) { pad[4] |= 0x10; ++pad[3]; }
       return true;
     }
     pad[4] &= ~0x10;
