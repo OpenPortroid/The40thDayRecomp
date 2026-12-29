@@ -1072,7 +1072,7 @@ bool MpGuide(bool invite) {
     ao2::menu::OpenWindow("mp_friends", [] { return FriendsWindow(); }, true);
   else if (GetFlagByName("ao2_net_mode") == "openportroid")
     ao2::menu::OpenWindow("mp_friends", [] { return FriendsWindow(true); }, true);
-  else if (ao2::steam::MpRunning()) ao2::steam::OpenMpGuide(invite);
+  else if (ao2::steam::MpRunning()) ao2::steam::OpenGuide(invite);
   else if (GetFlagByName("ao2_net_mode") == "lan")
     ao2::menu::OpenWindow("mp_lan_invite", LanInviteWindow, true);
   else {

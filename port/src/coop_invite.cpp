@@ -15,9 +15,8 @@
 //   reached through the address its own announcement came from, so one of
 //   the two only needs to be reachable (VPN / LAN / forwarded port).
 // - The game's invite / friends UI (XamShowGameInviteUI sub_82E964E8,
-//   XamShowFriendsUI sub_82E96498) opens the players window (perf_host.h
-//   OpenWindow) instead: the players found, an Invite button each, an address
-//   field for anyone not found.
+//   XamShowFriendsUI sub_82E96498) opens the Steam overlay when Steam is
+//   running. Other connections use the port's players window.
 // - An invite carries the lobby game this machine hosts on its built-in EA
 //   server (ea_server.cpp FindHostedGame: XB360SESS = the Live session id,
 //   the host's XNADDR and XUID). The invited player sees a notice (perf_host.h
@@ -745,9 +744,19 @@ namespace
 
   void OnPacket(const Address &from, const std::string &type, const Fields &f);
 
+  enum class GuideInput { Ready, WaitRelease, WaitPress };
+  std::atomic<GuideInput> guide_input{GuideInput::Ready};
+
+  bool TakeGuidePress()
+  {
+    auto expected = GuideInput::Ready;
+    return !ao2::steam::OverlayBlocksInput() &&
+           guide_input.compare_exchange_strong(expected, GuideInput::WaitRelease);
+  }
+
   // The game this player hosts, for its Steam lobby (steam_net.cpp: a hosted
   // game gets one, its players and place count; none when it hosts nothing).
-  void UpdateSteamLobby()
+  bool UpdateSteamLobby()
   {
     ao2::steam::Hosting steam;
     ao2::ea::HostedGame hosted;
@@ -766,6 +775,7 @@ namespace
     steam.mode = "campaign";
     steam.name = LocalName();
     ao2::steam::SetHosting(steam);
+    return steam.on;
   }
 
   // HELLO to the broadcast addresses, the configured and the known players.
@@ -3160,6 +3170,21 @@ namespace ao2::invite
     std::thread(Loop).detach();
   }
 
+  void NoteGuideInput(bool blocked, uint16_t buttons)
+  {
+    // The title can keep asking for the guide after Steam closes. Only
+    // rearm on a new A/X/Y press (including mouse clicks mapped to pad).
+    if (blocked)
+      guide_input = GuideInput::WaitRelease;
+    else if (buttons & 0xD000)
+    {
+      auto expected = GuideInput::WaitPress;
+      guide_input.compare_exchange_strong(expected, GuideInput::Ready);
+    }
+    else if (guide_input == GuideInput::WaitRelease)
+      guide_input = GuideInput::WaitPress;
+  }
+
   void ShowPlayers()
   {
     if (!g_started)
@@ -3552,7 +3577,16 @@ extern "C" REX_FUNC(sub_82E964E8)
     return;
   }
   Log("game asks for the invite UI (user %u)", ctx.r3.u32);
-  ao2::invite::ShowPlayers();
+  if (ao2::steam::Running())
+  {
+    if (TakeGuidePress())
+    {
+      UpdateSteamLobby();
+      ao2::steam::OpenGuide(true);
+    }
+  }
+  else
+    ao2::invite::ShowPlayers();
   ctx.r3.u64 = 0; // ERROR_SUCCESS
 }
 
@@ -3566,7 +3600,19 @@ extern "C" REX_FUNC(sub_82E96498)
     return;
   }
   Log("game asks for the friends UI (user %u)", ctx.r3.u32);
-  ao2::invite::ShowPlayers();
+  if (ao2::steam::Running())
+  {
+    // Campaign TU3 calls ShowFriendsUI from the lobby's Invite button.
+    // Publish the host now, even before the next presence update.
+    if (TakeGuidePress())
+    {
+      const bool hosting = UpdateSteamLobby();
+      Log("Steam campaign guide: %s", hosting ? "invite" : "friends");
+      ao2::steam::OpenGuide(hosting);
+    }
+  }
+  else
+    ao2::invite::ShowPlayers();
   ctx.r3.u64 = 0;
 }
 

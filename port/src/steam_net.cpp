@@ -2104,7 +2104,7 @@ namespace ao2::steam
 
   bool MpRunning() { return g_running && multiplayer; }
 
-  void OpenMpGuide(bool invite)
+  void OpenGuide(bool invite)
   {
     std::lock_guard lock(shared().mutex);
     auto &sh = shared();
@@ -2392,7 +2392,7 @@ namespace ao2::steam
   void LeaveMpRoom() {}
   bool MpRunning() { return false; }
   bool JoinFromBrowser(uint64_t) { return false; }
-  void OpenMpGuide(bool) {}
+  void OpenGuide(bool) {}
   void StartMpSearch(bool) {}
   void CancelMpSearch() {}
   bool NativeQuickSearch() { return false; }

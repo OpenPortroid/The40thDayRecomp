@@ -62,6 +62,7 @@
 #include "keyboard_prompts.h"
 #include "perf_overlay.h"
 #include "subtitles.h"
+#include "steam_net.h"
 #include "ui_theme.h"
 
 REXCVAR_DECLARE(std::string, ao2_players_key);
@@ -95,7 +96,7 @@ namespace
   // The game gets no input: a port window is open.
   bool Blocking()
   {
-    return g_modal.load(std::memory_order_relaxed) > 0;
+    return g_modal.load(std::memory_order_relaxed) > 0 || ao2::steam::OverlayBlocksInput();
   }
 
   // The thread reads the pads for a port window (ao2::menu::ReadPadsHere):

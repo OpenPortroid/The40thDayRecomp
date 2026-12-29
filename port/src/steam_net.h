@@ -25,7 +25,7 @@ namespace ao2::steam
   void LeaveMpRoom();
   bool MpRunning();
   bool JoinFromBrowser(uint64_t lobby);
-  void OpenMpGuide(bool invite);
+  void OpenGuide(bool invite);
   void StartMpSearch(bool quick);
   void CancelMpSearch();
   bool NativeQuickSearch();

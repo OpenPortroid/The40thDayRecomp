@@ -11,8 +11,10 @@ namespace ao2::invite
   // players and carries invites. Call once at startup, after ao2::ea::Start.
   void Start();
 
-  // Any thread: opens the players window (find players, invite, answer
-  // invites) - what the game's "Invite friend" / friends list buttons open.
+  // Require a fresh menu press after dismissing the Steam overlay.
+  void NoteGuideInput(bool blocked, uint16_t buttons);
+
+  // The port's players window for non-Steam connections.
   void ShowPlayers();
   // Any thread: the players key - closes the window when it is open, opens it
   // otherwise.

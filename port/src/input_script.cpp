@@ -338,6 +338,7 @@ extern "C" REX_FUNC(sub_82E93980)
   __imp__sub_82E93980(ctx, base);
   if (ao2::steam::OverlayBlocksInput())
   {
+    if (user == 0) ao2::invite::NoteGuideInput(true, 0);
     if (state && ctx.r3.u32 == 0)
       std::memset(base + state + 4, 0, 12);
     return;
@@ -354,6 +355,8 @@ extern "C" REX_FUNC(sub_82E93980)
   {
     ao2::menusettings::FilterPad(ctx, base, state);
   }
+  if (user == 0 && state && ctx.r3.u32 == 0 && ao2::steam::Running())
+    ao2::invite::NoteGuideInput(false, uint16_t(base[state + 4]) << 8);
 }
 
 static void PadPoll(PPCContext &ctx, uint8_t *base, uint32_t user, uint32_t state, uint32_t caller)

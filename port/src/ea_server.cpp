@@ -194,6 +194,15 @@ namespace ao2::ea
       return std::string(fallback);
     }
 
+    // Theater quotes names containing spaces. Keep the original wire value
+    // for replies, but compare the actual name with the local gamertag.
+    std::string_view PlayerName(std::string_view value)
+    {
+      if (value.size() >= 2 && value.front() == '"' && value.back() == '"')
+        return value.substr(1, value.size() - 2);
+      return value;
+    }
+
     bool PrivateGame(const Fields &fields)
     {
       std::string v = Get(fields, "B-U-Private");
@@ -1969,7 +1978,7 @@ namespace ao2::ea
           {
             auto name = Get(f, "USER");
             for (const auto &[id, game] : st.games)
-              if (game.host && !game.host->closed() && game.host->name() == name)
+              if (game.host && !game.host->closed() && PlayerName(game.host->name()) == PlayerName(name))
               {
                 if (gid) { gid = 0; break; }
                 gid = id;
@@ -3384,7 +3393,7 @@ namespace ao2::ea
     std::lock_guard lock(st.mutex);
     for (const auto &[gid, g] : st.games)
     {
-      if (!g.host || g.host->closed() || g.host->name() != host_name || g.xnaddr.empty())
+      if (!g.host || g.host->closed() || PlayerName(g.host->name()) != PlayerName(host_name) || g.xnaddr.empty())
       {
         continue;
       }
